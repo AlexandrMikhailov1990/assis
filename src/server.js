@@ -8,7 +8,11 @@ const sender = require('./sender');
 const scheduler = require('./scheduler');
 
 const app = express();
+app.set('trust proxy', true);
 app.use(express.json({ limit: '5mb' }));
+
+// Проверка работоспособности для хостинга (без авторизации)
+app.get('/api/health', (req, res) => res.json({ ok: true }));
 
 // ---------- Базовая авторизация (опционально) ----------
 if (process.env.ADMIN_PASSWORD) {
@@ -435,6 +439,13 @@ app.get('/{*splat}', (req, res) => res.sendFile(path.join(__dirname, '..', 'publ
 
 const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || '0.0.0.0';
+if (process.env.SEED_DEMO === '1' && require('./seed').seedIfEmpty()) {
+  console.log('База пустая — добавлены демо-данные (SEED_DEMO=1)');
+}
+if (!process.env.ADMIN_PASSWORD) {
+  console.warn('⚠️  ADMIN_PASSWORD не задан — интерфейс открыт без пароля. Для публичного сервера обязательно задайте пароль!');
+}
+
 app.listen(port, host, () => {
   console.log(`Сервис рассылок запущен: http://localhost:${port}`);
   scheduler.start(Number(process.env.SCHEDULER_INTERVAL_SEC) || 15);

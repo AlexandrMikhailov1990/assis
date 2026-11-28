@@ -1,0 +1,15 @@
+services:
+  mailer:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Задайте ADMIN_PASSWORD в файле .env}
+      SEED_DEMO: ${SEED_DEMO:-0}
+    volumes:
+      - mailer-data:/data
+
+volumes:
+  mailer-data:
