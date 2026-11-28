@@ -85,6 +85,14 @@ CREATE INDEX IF NOT EXISTS idx_deliveries_campaign ON deliveries(campaign_id, st
 // ---------- Настройки ----------
 const DEFAULT_SETTINGS = {
   dry_run: '1', // тестовый режим: сообщения не отправляются по-настоящему
+  email_provider: 'smtp', // smtp | gas | emailjs
+  email_from_name: '',
+  gas_url: '',
+  gas_secret: '',
+  emailjs_service_id: '',
+  emailjs_template_id: '',
+  emailjs_public_key: '',
+  emailjs_private_key: '',
   smtp_host: '',
   smtp_port: '587',
   smtp_secure: '0',
@@ -96,7 +104,7 @@ const DEFAULT_SETTINGS = {
   vk_api_version: '5.199',
 };
 
-const SECRET_KEYS = ['smtp_pass', 'telegram_token', 'vk_token'];
+const SECRET_KEYS = ['smtp_pass', 'telegram_token', 'vk_token', 'gas_secret', 'emailjs_private_key'];
 
 function getSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();

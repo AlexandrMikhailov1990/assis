@@ -946,13 +946,15 @@ async function viewTemplates() {
 async function viewSettings() {
   const s = await api('/settings');
   const conf = Object.fromEntries(META.channels.map((c) => [c.id, c.configured]));
+  let prov = s.email_provider || 'smtp';
+  if (META.demo && prov === 'smtp') prov = 'gas';
   const secret = (k, label, ph) => `<label class="field"><span>${label}</span><input type="password" name="${k}" placeholder="${s[k + '_set'] ? '•••••••• (сохранено, оставьте пустым чтобы не менять)' : esc(ph)}" autocomplete="new-password"></label>`;
   const testRow = (ch, ph) => `<div class="inline mt"><label class="field" style="margin:0"><span>Тестовое сообщение</span><input type="text" id="test_${ch}" placeholder="${ph}"></label><button type="button" class="btn" data-test="${ch}">Отправить тест</button></div>`;
 
   app.innerHTML = `
     <div class="page-head"><div><h1>Настройки</h1><div class="sub">Подключение каналов доставки</div></div></div>
-    ${META.demo ? `<div class="warn" style="margin:0 0 16px">🌐 Это браузерная демо-версия. Из браузера можно по-настоящему отправлять только в <b>Telegram</b>: токен хранится только у вас в браузере.
-      Email и ВКонтакте работают только в тестовом режиме, для реальной отправки через них нужна <a href="https://github.com/AlexandrMikhailov1990/assis/blob/main/docs/DEPLOY.md" target="_blank">серверная версия</a>.</div>` : ''}
+    ${META.demo ? `<div class="warn" style="margin:0 0 16px">🌐 Это браузерная демо-версия. По-настоящему отправлять можно в <b>Email</b> (через Google Apps Script или EmailJS) и в <b>Telegram</b>. Ключи хранятся только у вас в браузере.
+      ВКонтакте работает только в тестовом режиме, для реальной отправки через него нужна <a href="https://github.com/AlexandrMikhailov1990/assis/blob/main/docs/DEPLOY.md" target="_blank">серверная версия</a>.</div>` : ''}
     <form id="sForm">
       <div class="card">
         <label class="check"><input type="checkbox" name="dry_run" ${s.dry_run === '1' ? 'checked' : ''}> <b>Тестовый режим</b></label>
@@ -960,18 +962,79 @@ async function viewSettings() {
       </div>
 
       <div class="card settings-section">
-        <h2><span class="status-dot ${conf.email ? 'on' : ''}"></span>✉️ Email (SMTP)</h2>
-        <div class="grid grid-3">
-          <label class="field"><span>SMTP-сервер</span><input type="text" name="smtp_host" value="${esc(s.smtp_host)}" placeholder="smtp.yandex.ru"></label>
-          <label class="field"><span>Порт</span><input type="number" name="smtp_port" value="${esc(s.smtp_port)}" placeholder="587"></label>
-          <label class="field"><span>Шифрование</span><select name="smtp_secure"><option value="0" ${s.smtp_secure !== '1' ? 'selected' : ''}>STARTTLS (порт 587)</option><option value="1" ${s.smtp_secure === '1' ? 'selected' : ''}>SSL/TLS (порт 465)</option></select></label>
+        <h2><span class="status-dot ${conf.email ? 'on' : ''}"></span>✉️ Email</h2>
+        <div class="field-label">Способ отправки</div>
+        <div class="options" style="margin-bottom:14px">
+          <label class="option-card"><input type="radio" name="email_provider" value="gas" ${prov === 'gas' ? 'checked' : ''}>
+            <div><div class="t">Google Apps Script</div><div class="d">Бесплатно, с вашего Gmail<br>~100 писем в сутки</div></div></label>
+          <label class="option-card"><input type="radio" name="email_provider" value="emailjs" ${prov === 'emailjs' ? 'checked' : ''}>
+            <div><div class="t">EmailJS</div><div class="d">Gmail, Яндекс, Mail.ru, SMTP<br>200 писем в месяц бесплатно</div></div></label>
+          <label class="option-card" ${META.demo ? 'style="opacity:.55" title="Браузер не умеет SMTP — нужна серверная версия"' : ''}><input type="radio" name="email_provider" value="smtp" ${prov === 'smtp' ? 'checked' : ''} ${META.demo ? 'disabled' : ''}>
+            <div><div class="t">SMTP</div><div class="d">Любая почта или сервис рассылок<br>${META.demo ? 'только в серверной версии' : 'без ограничений приложения'}</div></div></label>
         </div>
-        <div class="grid grid-3">
-          <label class="field"><span>Логин</span><input type="text" name="smtp_user" value="${esc(s.smtp_user)}" placeholder="user@yandex.ru" autocomplete="off"></label>
-          ${secret('smtp_pass', 'Пароль (пароль приложения)', 'пароль')}
-          <label class="field"><span>Отправитель (From)</span><input type="text" name="smtp_from" value="${esc(s.smtp_from)}" placeholder="Компания &lt;user@yandex.ru&gt;"></label>
+
+        <div data-prov="gas" ${prov === 'gas' ? '' : 'hidden'}>
+          <div class="grid grid-2">
+            <label class="field"><span>Адрес веб-приложения</span><input type="text" name="gas_url" value="${esc(s.gas_url)}" placeholder="https://script.google.com/macros/s/…/exec"></label>
+            ${secret('gas_secret', 'Секрет (как в скрипте)', 'замените-на-свой-секрет')}
+          </div>
+          <details class="howto">
+            <summary>📖 Как подключить (5 минут)</summary>
+            <ol class="steps">
+              <li>Откройте <a href="https://script.google.com/home/projects/create" target="_blank">script.google.com</a> под Gmail-аккаунтом, с которого будут уходить письма. Откроется новый проект.</li>
+              <li>Удалите всё в редакторе и вставьте скрипт ниже (кнопка «Скопировать»). В строке <code>const SECRET</code> замените текст в кавычках на свой секрет и сохраните (💾 или Ctrl+S).</li>
+              <li>Нажмите <b>Начать развертывание</b> (Deploy) → <b>Новое развертывание</b> → ⚙️ тип <b>Веб-приложение</b>.</li>
+              <li>Запуск от имени: <b>Я</b>. У кого есть доступ: <b>Все</b> (Anyone). Нажмите <b>Начать развертывание</b>.</li>
+              <li>Google попросит доступ. Нажмите «Предоставить доступ» и выберите аккаунт. Если появится «Приложение не проверено», нажмите «Дополнительные настройки» → «Перейти на страницу…» → «Разрешить».</li>
+              <li>Скопируйте <b>URL веб-приложения</b> (заканчивается на <code>/exec</code>) в поле выше, а секрет — в поле «Секрет». Сохраните и отправьте тест.</li>
+            </ol>
+            <div class="code-box"><button type="button" class="btn sm" id="copyGas">📋 Скопировать скрипт</button><pre id="gasScript">${esc(META.gas_script || '')}</pre></div>
+            <div class="hint">Лимит Google: около 100 получателей в сутки для обычного Gmail и 1500 для Google Workspace. Если поменяли скрипт, сделайте «Управление развертываниями» → ✏️ → Версия: «Новая».</div>
+          </details>
         </div>
-        <div class="hint">Для Яндекс/Mail.ru/Gmail создайте «пароль приложения» в настройках безопасности почты.</div>
+
+        <div data-prov="emailjs" ${prov === 'emailjs' ? '' : 'hidden'}>
+          <div class="grid grid-3">
+            <label class="field"><span>Service ID</span><input type="text" name="emailjs_service_id" value="${esc(s.emailjs_service_id)}" placeholder="service_xxxxxxx"></label>
+            <label class="field"><span>Template ID</span><input type="text" name="emailjs_template_id" value="${esc(s.emailjs_template_id)}" placeholder="template_xxxxxxx"></label>
+            <label class="field"><span>Public Key</span><input type="text" name="emailjs_public_key" value="${esc(s.emailjs_public_key)}" placeholder="AbCdEf123…"></label>
+          </div>
+          ${secret('emailjs_private_key', 'Private Key (необязательно, нужен для серверной версии)', 'необязательно')}
+          <details class="howto">
+            <summary>📖 Как подключить (5 минут)</summary>
+            <ol class="steps">
+              <li>Зарегистрируйтесь на <a href="https://dashboard.emailjs.com/sign-up" target="_blank">emailjs.com</a> (бесплатно).</li>
+              <li><b>Email Services</b> → <b>Add New Service</b> → выберите свою почту (Gmail, Yandex, Mail.ru, Outlook…) или «SMTP server» и подключите её. Скопируйте <b>Service ID</b>.</li>
+              <li><b>Email Templates</b> → <b>Create New Template</b>. На вкладке <b>Content</b>:
+                <ul>
+                  <li>Subject: <code>{{subject}}</code></li>
+                  <li>Content: <code>{{{message_html}}}</code> (три фигурные скобки) или просто <code>{{message}}</code></li>
+                </ul>
+                Справа: <b>To Email</b> — <code>{{to_email}}</code>, <b>From Name</b> — <code>{{from_name}}</code>. Сохраните и скопируйте <b>Template ID</b>.</li>
+              <li><b>Account</b> → <b>General</b>: скопируйте <b>Public Key</b>.</li>
+              <li>Для серверной версии: <b>Account → Security</b> включите «Allow EmailJS API for non-browser applications» и укажите <b>Private Key</b>.</li>
+            </ol>
+            <div class="hint">Бесплатный тариф — 200 писем в месяц, не больше 1 письма в секунду (рассылка идёт с паузами автоматически).</div>
+          </details>
+        </div>
+
+        <div data-prov="smtp" ${prov === 'smtp' ? '' : 'hidden'}>
+          <div class="grid grid-3">
+            <label class="field"><span>SMTP-сервер</span><input type="text" name="smtp_host" value="${esc(s.smtp_host)}" placeholder="smtp.yandex.ru"></label>
+            <label class="field"><span>Порт</span><input type="number" name="smtp_port" value="${esc(s.smtp_port)}" placeholder="587"></label>
+            <label class="field"><span>Шифрование</span><select name="smtp_secure"><option value="0" ${s.smtp_secure !== '1' ? 'selected' : ''}>STARTTLS (порт 587)</option><option value="1" ${s.smtp_secure === '1' ? 'selected' : ''}>SSL/TLS (порт 465)</option></select></label>
+          </div>
+          <div class="grid grid-3">
+            <label class="field"><span>Логин</span><input type="text" name="smtp_user" value="${esc(s.smtp_user)}" placeholder="user@yandex.ru" autocomplete="off"></label>
+            ${secret('smtp_pass', 'Пароль (пароль приложения)', 'пароль')}
+            <label class="field"><span>Отправитель (From)</span><input type="text" name="smtp_from" value="${esc(s.smtp_from)}" placeholder="Компания &lt;user@yandex.ru&gt;"></label>
+          </div>
+          <div class="hint">Для Яндекс/Mail.ru/Gmail создайте «пароль приложения» в настройках безопасности почты.</div>
+        </div>
+
+        <div data-prov="gas emailjs" ${prov !== 'smtp' ? '' : 'hidden'}>
+          <label class="field mt"><span>Имя отправителя</span><input type="text" name="email_from_name" value="${esc(s.email_from_name)}" placeholder="Магазин Ромашка"></label>
+        </div>
         ${testRow('email', 'you@example.com')}
       </div>
 
@@ -1006,6 +1069,23 @@ async function viewSettings() {
     </form>`;
 
   const form = $('#sForm');
+  const showProv = () => {
+    const p = form.elements.email_provider.value;
+    $$('[data-prov]', form).forEach((el) => (el.hidden = !el.dataset.prov.split(' ').includes(p)));
+  };
+  $$('input[name=email_provider]', form).forEach((r) => r.addEventListener('change', showProv));
+  $('#copyGas').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(META.gas_script);
+      toast('Скрипт скопирован', 'success');
+    } catch (e) {
+      const range = document.createRange();
+      range.selectNodeContents($('#gasScript'));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      toast('Нажмите Ctrl+C, чтобы скопировать');
+    }
+  };
   const collect = () => {
     const fd = new FormData(form);
     const body = Object.fromEntries(fd);
@@ -1026,8 +1106,8 @@ async function viewSettings() {
     b.disabled = true;
     try {
       await api('/settings', { method: 'PUT', body: collect() });
-      await api(`/settings/test/${ch}`, { method: 'POST', body: { address: $(`#test_${ch}`).value } });
-      toast('Тестовое сообщение отправлено ✓', 'success');
+      const r = await api(`/settings/test/${ch}`, { method: 'POST', body: { address: $(`#test_${ch}`).value } });
+      toast(`Тестовое сообщение отправлено ✓${r.info ? ' ' + r.info : ''}`, 'success');
       await refreshMeta();
     } catch (err) {
       toast(`Ошибка: ${err.message}`, 'error');

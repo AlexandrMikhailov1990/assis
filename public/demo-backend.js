@@ -2,7 +2,8 @@
  * Браузерная версия сервера (для GitHub Pages).
  * Реализует тот же REST API, что и src/server.js, но хранит данные в localStorage
  * и выполняет рассылки прямо во вкладке браузера.
- * Реальная отправка возможна только в Telegram (его API разрешает запросы из браузера).
+ * Реальная отправка возможна в Telegram и Email (через Google Apps Script или EmailJS) —
+ * эти сервисы разрешают запросы из браузера.
  */
 (function () {
   'use strict';
@@ -13,14 +14,17 @@
   const clone = (o) => JSON.parse(JSON.stringify(o));
 
   const CHANNELS = {
-    email: { id: 'email', label: 'Email', contactField: 'email', validate: (a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a), configured: (s) => Boolean(s.smtp_host && s.smtp_from) },
+    email: { id: 'email', label: 'Email', contactField: 'email', validate: (a) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a), configured: (s) => Boolean(EP.PROVIDERS[s.email_provider] && EP.PROVIDERS[s.email_provider].isConfigured(s)) },
     telegram: { id: 'telegram', label: 'Telegram', contactField: 'telegram_chat_id', validate: (a) => /^-?\d+$/.test(a) || /^@[A-Za-z0-9_]{4,}$/.test(a), configured: (s) => Boolean(s.telegram_token) },
     vk: { id: 'vk', label: 'ВКонтакте', contactField: 'vk_user_id', validate: (a) => /^-?\d+$/.test(a), configured: (s) => Boolean(s.vk_token) },
   };
+  const EP = window.EmailProviders; // public/email-providers.js
   const CHANNEL_IDS = Object.keys(CHANNELS);
-  const SECRET_KEYS = ['smtp_pass', 'telegram_token', 'vk_token'];
+  const SECRET_KEYS = ['smtp_pass', 'telegram_token', 'vk_token', 'gas_secret', 'emailjs_private_key'];
   const DEFAULT_SETTINGS = {
-    dry_run: '1', smtp_host: '', smtp_port: '587', smtp_secure: '0', smtp_user: '', smtp_pass: '', smtp_from: '',
+    dry_run: '1', email_provider: 'gas', email_from_name: '', gas_url: '', gas_secret: '',
+    emailjs_service_id: '', emailjs_template_id: '', emailjs_public_key: '', emailjs_private_key: '',
+    smtp_host: '', smtp_port: '587', smtp_secure: '0', smtp_user: '', smtp_pass: '', smtp_from: '',
     telegram_token: '', vk_token: '', vk_api_version: '5.199',
   };
   const VARIABLES = [
@@ -38,6 +42,7 @@
   function load() {
     try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
     if (!S) { S = emptyState(); seed(); save(); }
+    S.settings = { ...DEFAULT_SETTINGS, ...S.settings };
   }
   let saveTimer;
   function save() {
@@ -196,12 +201,18 @@
       }
       return;
     }
+    if (ch === 'email') {
+      const prov = EP.PROVIDERS[S.settings.email_provider];
+      if (!prov) throw new Error('SMTP недоступен в браузерной версии — выберите в настройках Google Apps Script или EmailJS');
+      return prov.send(S.settings, address, msg);
+    }
     throw new Error(`В браузерной версии отправка через «${CHANNELS[ch].label}» недоступна — нужен сервер (см. docs/DEPLOY.md)`);
   }
 
   // ---------- Отправка рассылок ----------
   const running = new Set();
-  const FATAL_RE = /Нет связи|Unauthorized|недоступна/i;
+  const FATAL_RE = /Нет связи|Unauthorized|недоступна|недоступен/i;
+  const isFatal = (m) => FATAL_RE.test(m) || EP.FATAL_RE.test(m);
 
   async function processCampaign(id) {
     if (running.has(id)) return;
@@ -242,15 +253,19 @@
           d.attempts++;
           if (!channel.validate(d.address)) { Object.assign(d, { status: 'failed', error: `Некорректный адрес: ${d.address}` }); continue; }
           const ct = byId(S.contacts, d.contact_id) || { name: d.contact_name };
-          const msg = { subject: render(c.subject, ct), text: render(c.body, ct) };
+          const msg = { subject: render(c.subject, ct), text: render(c.body, ct), toName: ct.name || '' };
           try {
-            if (dry) await sleep(40); else { await realSend(ch, d.address, msg); await sleep(50); }
+            if (dry) await sleep(40);
+            else {
+              await realSend(ch, d.address, msg);
+              await sleep(ch === 'email' ? (EP.PROVIDERS[S.settings.email_provider] || {}).delayMs || 200 : 50);
+            }
             Object.assign(d, { status: 'sent', error: null, sent_at: nowIso() });
             streak = { error: null, count: 0 };
           } catch (e) {
             const m = String(e.message || e).slice(0, 500);
             Object.assign(d, { status: 'failed', error: m });
-            streak = !FATAL_RE.test(m) ? { error: null, count: 0 } : streak.error === m ? { error: m, count: streak.count + 1 } : { error: m, count: 1 };
+            streak = !isFatal(m) ? { error: null, count: 0 } : streak.error === m ? { error: m, count: streak.count + 1 } : { error: m, count: 1 };
             if (streak.count >= 5) {
               pending.slice(i + 1).forEach((p) => Object.assign(p, { status: 'failed', error: `${m} (отправка по каналу прервана после 5 одинаковых ошибок подряд)`, attempts: p.attempts + 1 }));
               break;
@@ -279,6 +294,8 @@
 
   on('GET', '/meta', () => ({
     dry_run: S.settings.dry_run === '1',
+    email_provider: S.settings.email_provider,
+    gas_script: EP.GAS_SCRIPT,
     variables: VARIABLES,
     channels: Object.values(CHANNELS).map((c) => ({ id: c.id, label: c.label, contactField: c.contactField, configured: c.configured(S.settings) })),
     demo: true,
@@ -300,10 +317,11 @@
     const addr = trimOrNull(body.address);
     if (!addr) throw bad('Укажите адрес для тестового сообщения');
     if (!ch.validate(addr)) throw bad('Некорректный адрес');
+    let r;
     try {
-      await realSend(ch.id, addr, { subject: 'Тестовое сообщение', text: `Это тестовое сообщение от сервиса рассылок.\nКанал: ${ch.label}\nВремя: ${new Date().toLocaleString('ru-RU')}` });
+      r = await realSend(ch.id, addr, { subject: 'Тестовое сообщение', text: `Это тестовое сообщение от сервиса рассылок.\nКанал: ${ch.label}\nВремя: ${new Date().toLocaleString('ru-RU')}` });
     } catch (e) { throw bad(e.message, 502); }
-    return { ok: true };
+    return { ok: true, info: (r && r.info) || null };
   });
   on('GET', '/telegram/chats', async () => {
     if (!CHANNELS.telegram.configured(S.settings)) throw bad('Укажите токен Telegram-бота в настройках');

@@ -1,12 +1,14 @@
 const { db, getSettings } = require('./db');
 const { getChannel } = require('./channels');
 const { render } = require('./template');
+const { FATAL_RE: EMAIL_FATAL_RE } = require('../public/email-providers');
 
 const now = () => new Date().toISOString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const running = new Set();
 // Ошибки, которые повторятся для всех получателей канала (сеть, авторизация)
-const FATAL_RE = /Нет связи|Unauthorized|Invalid login|authentication|auth failed|VK 5:|ECONN|ETIMEDOUT|ENOTFOUND|EAUTH|EDNS|Greeting never received|Connection timeout/i;
+const FATAL_RE_BASE = /Нет связи|Unauthorized|Invalid login|authentication|auth failed|VK 5:|ECONN|ETIMEDOUT|ENOTFOUND|EAUTH|EDNS|Greeting never received|Connection timeout/i;
+const isFatal = (msg) => FATAL_RE_BASE.test(msg) || EMAIL_FATAL_RE.test(msg);
 
 function parseCampaign(c) {
   if (!c) return c;
@@ -102,7 +104,7 @@ async function processCampaign(id) {
             continue;
           }
           const contact = getContact.get(d.contact_id) || { name: d.contact_name };
-          const message = { subject: render(campaign.subject, contact), text: render(campaign.body, contact) };
+          const message = { subject: render(campaign.subject, contact), text: render(campaign.body, contact), toName: contact.name || '' };
           try {
             if (dryRun) await sleep(20);
             else await sender.send(d.address, message);
@@ -111,14 +113,14 @@ async function processCampaign(id) {
           } catch (e) {
             const msg = String(e.message || e).slice(0, 500);
             update.run('failed', msg, null, d.id);
-            streak = !FATAL_RE.test(msg) ? { error: null, count: 0 } : streak.error === msg ? { error: msg, count: streak.count + 1 } : { error: msg, count: 1 };
+            streak = !isFatal(msg) ? { error: null, count: 0 } : streak.error === msg ? { error: msg, count: streak.count + 1 } : { error: msg, count: 1 };
             if (streak.count >= 5 && i < pending.length - 1) {
               db.prepare("UPDATE deliveries SET status = 'failed', error = ?, attempts = attempts + 1 WHERE campaign_id = ? AND channel = ? AND status = 'pending'")
                 .run(`${msg} (отправка по каналу прервана после 5 одинаковых ошибок подряд)`, id, ch);
               break;
             }
           }
-          if (!dryRun) await sleep(channel.delayMs);
+          if (!dryRun) await sleep(channel.delayFor ? channel.delayFor(settings) : channel.delayMs);
         }
       } finally {
         if (sender) sender.close();
