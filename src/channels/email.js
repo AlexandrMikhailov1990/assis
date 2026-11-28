@@ -1,27 +1,11 @@
 const nodemailer = require('nodemailer');
+const { PROVIDERS, textToHtml } = require('../../public/email-providers');
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
+const provider = (s) => s.email_provider || 'smtp';
 
-function textToHtml(text) {
-  return `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5">${escapeHtml(text).replace(/\n/g, '<br>')}</div>`;
-}
-
-module.exports = {
-  id: 'email',
-  label: 'Email',
-  contactField: 'email',
+const smtp = {
+  isConfigured: (s) => Boolean(s.smtp_host && s.smtp_from),
   delayMs: 100,
-
-  isConfigured(s) {
-    return Boolean(s.smtp_host && s.smtp_from);
-  },
-
-  validateAddress(addr) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr);
-  },
-
   createSender(s) {
     const transporter = nodemailer.createTransport({
       host: s.smtp_host,
@@ -29,10 +13,10 @@ module.exports = {
       secure: s.smtp_secure === '1',
       auth: s.smtp_user ? { user: s.smtp_user, pass: s.smtp_pass } : undefined,
       pool: true,
+      maxConnections: 3,
       connectionTimeout: 15000,
       greetingTimeout: 10000,
       socketTimeout: 30000,
-      maxConnections: 3,
     });
     return {
       async send(address, { subject, text }) {
@@ -43,10 +27,41 @@ module.exports = {
           text,
           html: textToHtml(text),
         });
+        return {};
       },
       close() {
         transporter.close();
       },
+    };
+  },
+};
+
+module.exports = {
+  id: 'email',
+  label: 'Email',
+  contactField: 'email',
+  delayFor(s) {
+    return provider(s) === 'smtp' ? smtp.delayMs : PROVIDERS[provider(s)].delayMs;
+  },
+
+  isConfigured(s) {
+    const p = provider(s);
+    if (p === 'smtp') return smtp.isConfigured(s);
+    return Boolean(PROVIDERS[p] && PROVIDERS[p].isConfigured(s));
+  },
+
+  validateAddress(addr) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr);
+  },
+
+  createSender(s) {
+    const p = provider(s);
+    if (p === 'smtp') return smtp.createSender(s);
+    const prov = PROVIDERS[p];
+    if (!prov) throw new Error(`Неизвестный способ отправки email: ${p}`);
+    return {
+      send: (address, msg) => prov.send(s, address, msg),
+      close() {},
     };
   },
 };

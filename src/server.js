@@ -4,6 +4,7 @@ const express = require('express');
 const { db, getSettings, saveSettings, publicSettings } = require('./db');
 const { channels, CHANNEL_IDS, getChannel } = require('./channels');
 const { VARIABLES, render } = require('./template');
+const { GAS_SCRIPT } = require('../public/email-providers');
 const sender = require('./sender');
 const scheduler = require('./scheduler');
 
@@ -45,6 +46,8 @@ app.get('/api/meta', h((req, res) => {
   const s = getSettings();
   res.json({
     dry_run: s.dry_run === '1',
+    email_provider: s.email_provider,
+    gas_script: GAS_SCRIPT,
     variables: VARIABLES,
     channels: Object.values(channels).map((c) => ({
       id: c.id, label: c.label, contactField: c.contactField, configured: c.isConfigured(s),
@@ -69,8 +72,9 @@ app.post('/api/settings/test/:channel', h(async (req, res) => {
   if (!address) throw bad('Укажите адрес для тестового сообщения');
   if (!channel.validateAddress(address)) throw bad('Некорректный адрес');
   const sndr = channel.createSender(s);
+  let result;
   try {
-    await sndr.send(address, {
+    result = await sndr.send(address, {
       subject: 'Тестовое сообщение',
       text: `Это тестовое сообщение от сервиса рассылок.\nКанал: ${channel.label}\nВремя: ${new Date().toLocaleString('ru-RU')}`,
     });
@@ -79,7 +83,7 @@ app.post('/api/settings/test/:channel', h(async (req, res) => {
   } finally {
     sndr.close();
   }
-  res.json({ ok: true });
+  res.json({ ok: true, info: (result && result.info) || null });
 }));
 
 app.get('/api/telegram/chats', h(async (req, res) => {

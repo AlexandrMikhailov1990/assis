@@ -211,3 +211,9 @@ code { background: var(--gray-bg); padding: 1px 5px; border-radius: 4px; font-si
 ol.steps { padding-left: 18px; margin: 6px 0; color: var(--muted); font-size: 13px; }
 .banner.demo { background: #e8edfd; color: #2c3e91; border-bottom-color: #cfd8f7; }
 .banner .btn.link { font-size: inherit; }
+details.howto { margin-top: 6px; background: #f7f8fc; border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+details.howto summary { cursor: pointer; font-weight: 600; color: var(--primary); }
+details.howto ul { margin: 4px 0; padding-left: 18px; }
+.code-box { position: relative; margin-top: 8px; }
+.code-box .btn { position: absolute; top: 8px; right: 8px; }
+.code-box pre { background: #151b2e; color: #e3e8f7; padding: 14px; border-radius: 8px; overflow: auto; font-size: 12px; max-height: 320px; margin: 0; }

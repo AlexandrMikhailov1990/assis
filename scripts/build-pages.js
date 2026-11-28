@@ -12,7 +12,7 @@ fs.cpSync(src, out, { recursive: true });
 const indexPath = path.join(out, 'index.html');
 let html = fs.readFileSync(indexPath, 'utf8');
 if (!html.includes('<script src="app.js"></script>')) throw new Error('В index.html не найден <script src="app.js">');
-html = html.replace('<script src="app.js"></script>', '<script src="demo-backend.js"></script>\n  <script src="app.js"></script>');
+html = html.replace('<script src="app.js"></script>', '<script src="email-providers.js"></script>\n  <script src="demo-backend.js"></script>\n  <script src="app.js"></script>');
 fs.writeFileSync(indexPath, html);
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
 
