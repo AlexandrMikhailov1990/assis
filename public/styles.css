@@ -209,3 +209,5 @@ textarea { resize: vertical; min-height: 140px; }
 .err-text { color: var(--red); font-size: 12px; }
 code { background: var(--gray-bg); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 ol.steps { padding-left: 18px; margin: 6px 0; color: var(--muted); font-size: 13px; }
+.banner.demo { background: #e8edfd; color: #2c3e91; border-bottom-color: #cfd8f7; }
+.banner .btn.link { font-size: inherit; }

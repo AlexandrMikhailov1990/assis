@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Рассыльщик — email, Telegram, ВКонтакте</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📨</text></svg>">
-  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="layout">
@@ -27,11 +27,16 @@
         🧪 Включён <b>тестовый режим</b> — сообщения не отправляются по-настоящему, но статистика записывается.
         <a href="#/settings">Выключить в настройках</a>
       </div>
+      <div id="demoBanner" class="banner demo" hidden>
+        🌐 <b>Демо-версия в браузере.</b> Данные хранятся только на этом компьютере. Реальная отправка работает только для Telegram.
+        <button class="btn link" id="demoReset">Сбросить демо-данные</button> ·
+        <a href="https://github.com/AlexandrMikhailov1990/assis/blob/main/docs/DEPLOY.md" target="_blank">Как запустить полную версию</a>
+      </div>
       <div id="app" class="content"></div>
     </main>
   </div>
   <div id="modalRoot"></div>
   <div id="toasts"></div>
-  <script src="/app.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

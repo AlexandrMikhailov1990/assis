@@ -11,6 +11,14 @@ let META = { channels: [], variables: [], dry_run: false };
 let refreshTimer = null;
 
 async function api(path, opts = {}) {
+  // Браузерная демо-версия (GitHub Pages): запросы обрабатываются локально
+  if (window.DEMO_API) {
+    try {
+      return await window.DEMO_API(path, opts);
+    } catch (e) {
+      throw new Error(e.message || 'Ошибка');
+    }
+  }
   const res = await fetch('/api' + path, {
     method: opts.method || 'GET',
     headers: opts.body ? { 'Content-Type': 'application/json' } : {},
@@ -142,6 +150,7 @@ async function router() {
 async function refreshMeta() {
   META = await api('/meta');
   $('#dryRunBanner').hidden = !META.dry_run;
+  $('#demoBanner').hidden = !META.demo;
   const sched = await api('/campaigns?status=scheduled').catch(() => []);
   const b = $('#scheduledBadge');
   b.hidden = !sched.length;
@@ -942,6 +951,8 @@ async function viewSettings() {
 
   app.innerHTML = `
     <div class="page-head"><div><h1>Настройки</h1><div class="sub">Подключение каналов доставки</div></div></div>
+    ${META.demo ? `<div class="warn" style="margin:0 0 16px">🌐 Это браузерная демо-версия. Из браузера можно по-настоящему отправлять только в <b>Telegram</b>: токен хранится только у вас в браузере.
+      Email и ВКонтакте работают только в тестовом режиме, для реальной отправки через них нужна <a href="https://github.com/AlexandrMikhailov1990/assis/blob/main/docs/DEPLOY.md" target="_blank">серверная версия</a>.</div>` : ''}
     <form id="sForm">
       <div class="card">
         <label class="check"><input type="checkbox" name="dry_run" ${s.dry_run === '1' ? 'checked' : ''}> <b>Тестовый режим</b></label>
@@ -1025,6 +1036,14 @@ async function viewSettings() {
 }
 
 // ---------- Старт ----------
+$('#demoReset').onclick = async () => {
+  if (!(await confirmDialog('Удалить все ваши данные в демо-версии и вернуть демо-данные?', 'Сбросить', true))) return;
+  window.DEMO_RESET();
+  toast('Демо-данные восстановлены', 'success');
+  await refreshMeta();
+  location.hash = '#/';
+  router();
+};
 window.addEventListener('hashchange', router);
 refreshMeta().then(router).catch((e) => { app.innerHTML = `<div class="error-box">Не удалось подключиться к серверу: ${esc(e.message)}</div>`; });
 setInterval(() => refreshMeta().catch(() => {}), 30000);
