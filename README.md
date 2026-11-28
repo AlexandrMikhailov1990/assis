@@ -44,6 +44,8 @@ npm start              # http://localhost:3000
 
 📖 **Пошаговая инструкция: [docs/SETUP.md](docs/SETUP.md)**
 
+📮 **Рассылка с почты Яндекса: [docs/YANDEX.md](docs/YANDEX.md)**
+
 | Канал | Что нужно | Важно |
 |---|---|---|
 | Email | Один из вариантов: Google Apps Script (адрес скрипта и секрет), EmailJS (3 ключа) или SMTP (сервер, логин, пароль приложения) | SMTP работает только в серверной версии; Google Apps Script и EmailJS работают и на GitHub Pages |

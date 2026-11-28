@@ -968,7 +968,7 @@ async function viewSettings() {
           <label class="option-card"><input type="radio" name="email_provider" value="gas" ${prov === 'gas' ? 'checked' : ''}>
             <div><div class="t">Google Apps Script</div><div class="d">Бесплатно, с вашего Gmail<br>~100 писем в сутки</div></div></label>
           <label class="option-card"><input type="radio" name="email_provider" value="emailjs" ${prov === 'emailjs' ? 'checked' : ''}>
-            <div><div class="t">EmailJS</div><div class="d">Gmail, Яндекс, Mail.ru, SMTP<br>200 писем в месяц бесплатно</div></div></label>
+            <div><div class="t">EmailJS</div><div class="d">Яндекс, Mail.ru, Gmail, SMTP<br>200 писем в месяц бесплатно</div></div></label>
           <label class="option-card" ${META.demo ? 'style="opacity:.55" title="Браузер не умеет SMTP — нужна серверная версия"' : ''}><input type="radio" name="email_provider" value="smtp" ${prov === 'smtp' ? 'checked' : ''} ${META.demo ? 'disabled' : ''}>
             <div><div class="t">SMTP</div><div class="d">Любая почта или сервис рассылок<br>${META.demo ? 'только в серверной версии' : 'без ограничений приложения'}</div></div></label>
         </div>
@@ -1004,7 +1004,8 @@ async function viewSettings() {
             <summary>📖 Как подключить (5 минут)</summary>
             <ol class="steps">
               <li>Зарегистрируйтесь на <a href="https://dashboard.emailjs.com/sign-up" target="_blank">emailjs.com</a> (бесплатно).</li>
-              <li><b>Email Services</b> → <b>Add New Service</b> → выберите свою почту (Gmail, Yandex, Mail.ru, Outlook…) или «SMTP server» и подключите её. Скопируйте <b>Service ID</b>.</li>
+              <li><b>Email Services</b> → <b>Add New Service</b> → выберите свою почту (Yandex, Mail.ru, Gmail, Outlook…) или «SMTP server» и подключите её. Скопируйте <b>Service ID</b>.
+                Для <b>Яндекса</b> нужен пароль приложения: <a href="https://github.com/AlexandrMikhailov1990/assis/blob/main/docs/YANDEX.md" target="_blank">инструкция для Яндекса</a>.</li>
               <li><b>Email Templates</b> → <b>Create New Template</b>. На вкладке <b>Content</b>:
                 <ul>
                   <li>Subject: <code>{{subject}}</code></li>
@@ -1019,6 +1020,12 @@ async function viewSettings() {
         </div>
 
         <div data-prov="smtp" ${prov === 'smtp' ? '' : 'hidden'}>
+          <div class="options" style="margin-bottom:10px">
+            <span class="muted small" style="align-self:center">Заполнить для:</span>
+            <button type="button" class="btn sm" data-smtp-preset="yandex">Яндекс</button>
+            <button type="button" class="btn sm" data-smtp-preset="mailru">Mail.ru</button>
+            <button type="button" class="btn sm" data-smtp-preset="gmail">Gmail</button>
+          </div>
           <div class="grid grid-3">
             <label class="field"><span>SMTP-сервер</span><input type="text" name="smtp_host" value="${esc(s.smtp_host)}" placeholder="smtp.yandex.ru"></label>
             <label class="field"><span>Порт</span><input type="number" name="smtp_port" value="${esc(s.smtp_port)}" placeholder="587"></label>
@@ -1029,7 +1036,7 @@ async function viewSettings() {
             ${secret('smtp_pass', 'Пароль (пароль приложения)', 'пароль')}
             <label class="field"><span>Отправитель (From)</span><input type="text" name="smtp_from" value="${esc(s.smtp_from)}" placeholder="Компания &lt;user@yandex.ru&gt;"></label>
           </div>
-          <div class="hint">Для Яндекс/Mail.ru/Gmail создайте «пароль приложения» в настройках безопасности почты.</div>
+          <div class="hint">Для Яндекс/Mail.ru/Gmail создайте «пароль приложения» в настройках безопасности почты. <a href="https://github.com/AlexandrMikhailov1990/assis/blob/main/docs/YANDEX.md" target="_blank">Инструкция для Яндекса</a></div>
         </div>
 
         <div data-prov="gas emailjs" ${prov !== 'smtp' ? '' : 'hidden'}>
@@ -1074,6 +1081,15 @@ async function viewSettings() {
     $$('[data-prov]', form).forEach((el) => (el.hidden = !el.dataset.prov.split(' ').includes(p)));
   };
   $$('input[name=email_provider]', form).forEach((r) => r.addEventListener('change', showProv));
+  const PRESETS = { yandex: 'smtp.yandex.ru', mailru: 'smtp.mail.ru', gmail: 'smtp.gmail.com' };
+  $$('[data-smtp-preset]', form).forEach((b) => (b.onclick = () => {
+    form.elements.smtp_host.value = PRESETS[b.dataset.smtpPreset];
+    form.elements.smtp_port.value = '465';
+    form.elements.smtp_secure.value = '1';
+    const user = form.elements.smtp_user.value.trim();
+    if (user && !form.elements.smtp_from.value.trim()) form.elements.smtp_from.value = user;
+    toast('Сервер заполнен. Укажите логин (полный адрес почты) и пароль приложения');
+  }));
   $('#copyGas').onclick = async () => {
     try {
       await navigator.clipboard.writeText(META.gas_script);

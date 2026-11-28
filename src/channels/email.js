@@ -3,6 +3,21 @@ const { PROVIDERS, textToHtml } = require('../../public/email-providers');
 
 const provider = (s) => s.email_provider || 'smtp';
 
+// Понятные подсказки к частым ошибкам SMTP (в первую очередь Яндекса)
+function explainSmtpError(e) {
+  const m = String((e && e.message) || e);
+  if (/Invalid user or password|authentication failed|535|EAUTH/i.test(m)) {
+    return `Почта отклонила логин или пароль: нужен пароль приложения (не обычный пароль), а в настройках почты должен быть включён доступ почтовых программ. (${m})`;
+  }
+  if (/not owned by auth user|Sender address rejected/i.test(m)) {
+    return `Адрес отправителя (From) должен совпадать с логином. (${m})`;
+  }
+  if (/suspicion of SPAM|5\.7\.1/i.test(m)) {
+    return `Почтовый сервер отклонил письмо как подозрительное на спам — уменьшите объём или измените текст. (${m})`;
+  }
+  return m;
+}
+
 const smtp = {
   isConfigured: (s) => Boolean(s.smtp_host && s.smtp_from),
   delayMs: 100,
@@ -20,13 +35,17 @@ const smtp = {
     });
     return {
       async send(address, { subject, text }) {
-        await transporter.sendMail({
-          from: s.smtp_from,
-          to: address,
-          subject: subject || '(без темы)',
-          text,
-          html: textToHtml(text),
-        });
+        try {
+          await transporter.sendMail({
+            from: s.smtp_from,
+            to: address,
+            subject: subject || '(без темы)',
+            text,
+            html: textToHtml(text),
+          });
+        } catch (e) {
+          throw new Error(explainSmtpError(e));
+        }
         return {};
       },
       close() {
