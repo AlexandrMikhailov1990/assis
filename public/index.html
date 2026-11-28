@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Рассыльщик — email, Telegram, ВКонтакте</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📨</text></svg>">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">📨 <span>Рассыльщик</span></div>
+      <nav>
+        <a href="#/" data-nav="dashboard"><i>📊</i><span>Обзор</span></a>
+        <a href="#/campaigns/new" data-nav="new" class="nav-primary"><i>✉️</i><span>Новая рассылка</span></a>
+        <a href="#/scheduled" data-nav="scheduled"><i>⏰</i><span>Запланированные</span><b class="badge" id="scheduledBadge" hidden></b></a>
+        <a href="#/campaigns" data-nav="campaigns"><i>📋</i><span>Все рассылки</span></a>
+        <a href="#/contacts" data-nav="contacts"><i>👥</i><span>Контакты</span></a>
+        <a href="#/groups" data-nav="groups"><i>🗂️</i><span>Группы</span></a>
+        <a href="#/templates" data-nav="templates"><i>📝</i><span>Шаблоны</span></a>
+        <a href="#/settings" data-nav="settings"><i>⚙️</i><span>Настройки</span></a>
+      </nav>
+    </aside>
+    <main>
+      <div id="dryRunBanner" class="banner" hidden>
+        🧪 Включён <b>тестовый режим</b> — сообщения не отправляются по-настоящему, но статистика записывается.
+        <a href="#/settings">Выключить в настройках</a>
+      </div>
+      <div id="app" class="content"></div>
+    </main>
+  </div>
+  <div id="modalRoot"></div>
+  <div id="toasts"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
