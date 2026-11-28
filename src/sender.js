@@ -7,7 +7,7 @@ const now = () => new Date().toISOString();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const running = new Set();
 // Ошибки, которые повторятся для всех получателей канала (сеть, авторизация)
-const FATAL_RE_BASE = /Нет связи|Unauthorized|Invalid login|authentication|auth failed|VK 5:|ECONN|ETIMEDOUT|ENOTFOUND|EAUTH|EDNS|Greeting never received|Connection timeout/i;
+const FATAL_RE_BASE = /Нет связи|Почта отклонила логин|должен совпадать с логином|Unauthorized|Invalid login|authentication|auth failed|VK 5:|ECONN|ETIMEDOUT|ENOTFOUND|EAUTH|EDNS|Greeting never received|Connection timeout/i;
 const isFatal = (msg) => FATAL_RE_BASE.test(msg) || EMAIL_FATAL_RE.test(msg);
 
 function parseCampaign(c) {
