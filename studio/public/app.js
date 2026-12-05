@@ -9,7 +9,7 @@ function loadScenes(){
   try {
     const saved=JSON.parse(localStorage.getItem(STORAGE_KEY));
     if(!Array.isArray(saved) || !saved.length || saved.length>100) return LumaCore.defaultScenes();
-    return saved.filter(s=>s && typeof s.id==='string' && typeof s.name==='string' && Array.isArray(s.objects)).map(s=>({id:s.id,name:s.name.slice(0,40),frame:LumaFrames.sceneStyle(s.frame),cameraFrame:LumaFrames.cameraStyle(s.cameraFrame),background:typeof s.background==='string' && /^[a-z0-9:-]{1,100}$/.test(s.background)?s.background:'studio',objects:s.objects.filter(o=>o && typeof o.id==='string' && ['text','screen','camera','game','chat'].includes(o.type) && [o.x,o.y,o.w,o.h].every(Number.isFinite)).slice(0,50).map(o=>({...o,...LumaCore.clampRect(o),text:String(o.text||'').slice(0,120)}))}));
+    return saved.filter(s=>s && typeof s.id==='string' && typeof s.name==='string' && Array.isArray(s.objects)).map(s=>({id:s.id,name:s.name.slice(0,40),frame:LumaFrames.sceneStyle(s.frame),cameraFrame:LumaFrames.cameraStyle(s.cameraFrame),background:typeof s.background==='string' && /^[a-z0-9:-]{1,100}$/.test(s.background)?s.background:'studio',objects:s.objects.filter(o=>o && typeof o.id==='string' && ['text','screen','camera','game','chat','chat-line'].includes(o.type) && [o.x,o.y,o.w,o.h].every(Number.isFinite)).slice(0,50).map(o=>({...o,...LumaCore.clampRect(o),text:String(o.text||'').slice(0,120)}))}));
   } catch {return LumaCore.defaultScenes();}
 }
 const scenes=loadScenes(); if(!scenes.length) scenes.push(...LumaCore.defaultScenes());
@@ -51,7 +51,7 @@ function scene(){return state.scenes.find(s=>s.id===state.scene) || state.scenes
 function selectedObject(){return scene().objects.find(o=>o.id===state.selected);}
 function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.scenes));}catch{toast('Не удалось сохранить сцены в локальном хранилище.');}}
 function uid(){return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,9)}`;}
-const objectLabels={text:'Текст',screen:'Экран',camera:'Камера',chat:'Чат',game:'Игра'};
+const objectLabels={text:'Текст',screen:'Экран',camera:'Камера',chat:'Чат','chat-line':'Чат в строку',game:'Игра'};
 function rounded(x,y,w,h,r=12){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 const raceBackground=new Image();raceBackground.src='/race-bg.png';
 function formatRaceTime(seconds){return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;}
@@ -106,6 +106,27 @@ function drawRace(o,game,now){
   }
   ctx.restore();
 }
+// The bottom overlay always shows the newest Twitch message, without wrapping.
+function fitChatLine(text,maxWidth){
+  const chars=Array.from(String(text||'').replace(/\s+/gu,' ').trim());
+  if(maxWidth<=0)return '';
+  if(ctx.measureText(chars.join('')).width<=maxWidth)return chars.join('');
+  if(ctx.measureText('…').width>maxWidth)return '';
+  let low=0,high=chars.length;
+  while(low<high){const mid=Math.ceil((low+high)/2);if(ctx.measureText(chars.slice(0,mid).join('')+'…').width<=maxWidth)low=mid;else high=mid-1;}
+  return chars.slice(0,low).join('')+'…';
+}
+function drawChatLine(o,m,color){
+  if(!m)return; // No placeholder is broadcast before the first message.
+  ctx.fillStyle='rgba(18,17,17,.86)';rounded(o.x,o.y,o.w,o.h,Math.min(12,o.h/2,o.w/2));ctx.fill();
+  ctx.fillStyle=color;ctx.fillRect(o.x,o.y,4,o.h);
+  const padding=Math.min(18,o.w*.06),space=Math.max(4,Math.min(12,o.w*.02)),available=Math.max(0,o.w-padding*2);
+  const size=Math.max(12,Math.min(28,o.h*.48));ctx.textAlign='left';ctx.textBaseline='middle';
+  const chatColor=LumaCore.viewerColor(m.color,m.login);ctx.fillStyle=chatColor;ctx.shadowColor=LumaCore.isDarkColor(chatColor)?'rgba(255,255,255,.8)':'rgba(0,0,0,.8)';ctx.shadowBlur=4;
+  ctx.font=`bold ${size}px Arial`;const name=fitChatLine(`${m.user}:`,Math.max(0,available*.35));const nameWidth=ctx.measureText(name).width;
+  ctx.fillText(name,o.x+padding,o.y+o.h/2);
+  ctx.font=`${size}px Arial`;const message=fitChatLine(m.text,Math.max(0,available-nameWidth-space));ctx.fillText(message,o.x+padding+nameWidth+space,o.y+o.h/2);
+}
 function drawObject(o,color){
   if(!LumaCore.isSceneObjectVisible(o,state.game))return;
   ctx.save();ctx.beginPath();ctx.rect(o.x,o.y,o.w,o.h);ctx.clip();
@@ -122,6 +143,8 @@ function drawObject(o,color){
     }
     else {ctx.fillStyle='#252320';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.fillStyle='#a6a29a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='20px Arial';ctx.fillText(o.type==='screen'?'Подключите экран':'Подключите камеру',o.x+o.w/2,o.y+o.h/2,o.w-20);}
     if(o.type==='camera')LumaFrames.drawCamera(ctx,o,LumaFrames.cameraStyle(scene().cameraFrame),color,voiceLevels,videoPreferences.chromaEnabled);
+  } else if(o.type==='chat-line') {
+    drawChatLine(o,state.messages[state.messages.length-1],color);
   } else if(o.type==='chat') {
     ctx.fillStyle='rgba(18,17,17,.82)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=color;ctx.font='bold 22px Arial';ctx.fillText('ЧАТ TWITCH',o.x+20,o.y+16,o.w-40);
     ctx.font='18px Arial';let y=o.y+52; for(const m of state.messages.slice(-Math.max(0,Math.floor((o.h-55)/30)))){if(y+25>o.y+o.h)break;const chatColor=LumaCore.viewerColor(m.color,m.login);ctx.fillStyle=chatColor;ctx.shadowColor=LumaCore.isDarkColor(chatColor)?'rgba(255,255,255,.8)':'rgba(0,0,0,.8)';ctx.shadowBlur=4;ctx.fillText(m.user+':',o.x+20,y,Math.min(o.w*.3,120));ctx.fillText(m.text,o.x+Math.min(o.w*.33,145),y,Math.max(10,o.w-Math.min(o.w*.33,145)-15));ctx.shadowBlur=0;y+=30;}
@@ -198,7 +221,7 @@ $('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
 $('#addSceneBtn').onclick=()=>{$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
 $('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,background:'studio',frame:'none',cameraFrame:'auto',objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
 $('#deleteSceneBtn').onclick=()=>{if(state.scenes.length===1)return toast('Должна остаться хотя бы одна сцена.');if(!confirm(`Удалить сцену «${scene().name}»?`))return;state.scenes=state.scenes.filter(s=>s.id!==state.scene);state.scene=state.scenes[0].id;state.selected=null;saveScenes();renderScenes();renderEditor();};
-function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},game:state.game?.type==='race'?{x:80,y:45,w:1120,h:630}:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
+function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},'chat-line':{x:40,y:640,w:1200,h:56},game:state.game?.type==='race'?{x:80,y:45,w:1120,h:630}:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
 $$('[data-add]').forEach(b=>b.onclick=()=>addObject(b.dataset.add));
 $('#objectSelect').onchange=e=>{state.selected=e.target.value||null;renderEditor();};
 $('#objectText').oninput=e=>{const o=selectedObject();if(o?.type==='text'){o.text=e.target.value;saveScenes();renderLayers();const opt=[...$('#objectSelect').options].find(option=>option.value===o.id);if(opt)opt.textContent=objectName(o);}};
