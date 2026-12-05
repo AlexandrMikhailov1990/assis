@@ -39,7 +39,8 @@
         tx.oncomplete=()=>resolve(result);tx.onabort=()=>reject(new Error('Не удалось сохранить изменение фона.'));tx.onerror=()=>reject(new Error('Не удалось сохранить изменение фона.'));
       });
     }
-    return {list:()=>transaction('readonly',s=>s.getAll()),put:item=>transaction('readwrite',s=>s.put(item)),remove:id=>transaction('readwrite',s=>s.delete(id))};
+    async function replaceAll(items){const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction('images','readwrite'),store=tx.objectStore('images');store.clear();for(const item of items)store.put(item);tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(new Error('Не удалось восстановить фоны.'));});}
+    return {list:()=>transaction('readonly',s=>s.getAll()),put:item=>transaction('readwrite',s=>s.put(item)),remove:id=>transaction('readwrite',s=>s.delete(id)),replaceAll};
   }
   return {presets,MAX_FILE_SIZE,MAX_PIXELS,validateFile,validateDimensions,createStore};
 });

@@ -14,7 +14,9 @@ function loadScenes(){
   } catch {return LumaCore.defaultScenes();}
 }
 const scenes=loadScenes(); if(!scenes.length) scenes.push(...LumaCore.defaultScenes());
-const state = { scene:scenes[0].id, scenes, theme:'amber', screen:null, camera:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null, editing:false, selected:null, chatSocket:null, messages:[], game:null };
+let initialScene=scenes[0].id;try{const saved=localStorage.getItem('luma-active-scene-v1');if(scenes.some(s=>s.id===saved))initialScene=saved;}catch{}
+let initialTheme='amber';try{const saved=localStorage.getItem('luma-theme-v1');if(['amber','violet','minimal'].includes(saved))initialTheme=saved;}catch{}
+const state = { scene:initialScene, scenes, theme:initialTheme, screen:null, camera:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null, editing:false, selected:null, chatSocket:null, messages:[], game:null };
 // Each studio instance has a private, ephemeral channel; only scene names/IDs travel over it.
 let scenePanelToken='',scenePanelChannel=null,scenePanelWindow=null;
 try{if(globalThis.crypto?.getRandomValues && typeof BroadcastChannel==='function'){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);scenePanelToken=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');scenePanelChannel=new BroadcastChannel(`luma-scenes-${scenePanelToken}`);}}catch{}
@@ -60,7 +62,7 @@ function videoFor(stream) { const video = document.createElement('video'); video
 function cover(img, x, y, w, h, crop) { const iw = img.videoWidth || img.naturalWidth || img.width, ih = img.videoHeight || img.naturalHeight || img.height; if (!iw || !ih) return; const r=LumaCore.coverSourceRect(iw,ih,w,h,crop);ctx.drawImage(img,r.x,r.y,r.w,r.h,x,y,w,h); }
 function scene(){return state.scenes.find(s=>s.id===state.scene) || state.scenes[0];}
 function selectedObject(){return scene().objects.find(o=>o.id===state.selected);}
-function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.scenes));}catch{toast('Не удалось сохранить сцены в локальном хранилище.');}broadcastScenes();}
+function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.scenes));localStorage.setItem('luma-active-scene-v1',state.scene);}catch{toast('Не удалось сохранить сцены в локальном хранилище.');}broadcastScenes();}
 function uid(){return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,9)}`;}
 const objectLabels={text:'Текст',screen:'Экран',camera:'Камера',chat:'Чат','chat-line':'Чат в строку',game:'Игра'};
 function rounded(x,y,w,h,r=12){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
@@ -206,7 +208,7 @@ $('#backgroundUpload').onchange=async e=>{
   try{LumaBackgrounds.validateFile(file);preview=await previewImage(file);const item={id:`custom:${uid()}`,name:file.name.slice(0,60)||'Мой фон',blob:file};await backgroundStore.put(item);const entry={id:item.id,name:item.name,url:preview.url,custom:true};backgroundItems.push(entry);backgroundImages.set(entry.id,preview.img);if(state.scenes.includes(targetScene)){targetScene.background=entry.id;saveScenes();}renderBackgrounds();toast('Фон загружен и сохранён на этом устройстве.');}
   catch(error){if(preview)URL.revokeObjectURL(preview.url);toast(error.message || 'Не удалось сохранить фон.');}
 };
-backgroundStore.list().then(items=>{for(const item of items){if(typeof item.id!=='string' || !item.id.startsWith('custom:') || !item.blob)continue;const url=URL.createObjectURL(item.blob);backgroundItems.push({id:item.id,name:String(item.name||'Мой фон').slice(0,60),url,custom:true});}renderBackgrounds();}).catch(()=>{toast('Загруженные фоны недоступны: проверьте локальное хранилище.');});
+const backgroundsReady=backgroundStore.list().then(items=>{for(const item of items){if(typeof item.id!=='string' || !item.id.startsWith('custom:') || !item.blob)continue;const url=URL.createObjectURL(item.blob);backgroundItems.push({id:item.id,name:String(item.name||'Мой фон').slice(0,60),url,custom:true});}renderBackgrounds();}).catch(()=>{toast('Загруженные фоны недоступны: проверьте локальное хранилище.');});
 function renderFrames(){
   $('#sceneFrame').value=LumaFrames.sceneStyle(scene().frame);$('#cameraFrame').value=LumaFrames.cameraStyle(scene().cameraFrame);
   const options=LumaFrames.voiceSettings(scene().voiceSettings);$('#voiceColorMode').value=options.mode;$('#voiceColorStart').value=options.start;$('#voiceColorEnd').value=options.end;
@@ -222,7 +224,7 @@ function renderScenes(){
   state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>switchScene(s.id);container.append(b);});
   $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();renderBackgrounds();renderFrames();broadcastScenes();
 }
-function switchScene(id){if(!state.scenes.some(s=>s.id===id))return;const dialog=$('#objectSettingsDialog');if(dialog?.open)dialog.close();state.scene=id;state.selected=null;renderScenes();renderEditor();}
+function switchScene(id){if(!state.scenes.some(s=>s.id===id))return;const dialog=$('#objectSettingsDialog');if(dialog?.open)dialog.close();state.scene=id;state.selected=null;try{localStorage.setItem('luma-active-scene-v1',id);}catch{toast('Не удалось сохранить выбранную сцену.');}renderScenes();renderEditor();}
 function objectName(o){return objectLabels[o.type]+(o.type==='text'?`: ${o.text.slice(0,24)}`:'')+(o.type==='game'&&!LumaCore.isSceneObjectVisible(o,state.game)?' (скрыта)':'');}
 function renderLayers(){
   const objects=scene().objects,list=$('#layerList');list.replaceChildren();
@@ -256,14 +258,15 @@ previewWrap.addEventListener('pointermove',e=>{if(!drag)return;const o=selectedO
 function stopDrag(){if(drag){drag=null;saveScenes();}}previewWrap.addEventListener('pointerup',stopDrag);previewWrap.addEventListener('pointercancel',stopDrag);
 previewWrap.addEventListener('dblclick',e=>{if(!state.editing || e.target.id==='resizeHandle')return;const o=objectAt(point(e));if(!o)return;state.selected=o.id;renderEditor();openObjectSettings(o);});
 renderScenes();renderEditor();draw();
-$$('.theme').forEach(button => button.addEventListener('click',()=>{state.theme=button.dataset.theme; $$('.theme').forEach(el=>el.classList.toggle('selected',el===button));}));
+function renderTheme(){$$('.theme').forEach(el=>el.classList.toggle('selected',el.dataset.theme===state.theme));}
+$$('.theme').forEach(button => button.addEventListener('click',()=>{state.theme=button.dataset.theme;try{localStorage.setItem('luma-theme-v1',state.theme);}catch{toast('Не удалось сохранить тему.');}renderTheme();}));renderTheme();
 function showSection(name,scroll=true){
   const view=LumaNavigation.select(name);if(!view)return;
   const panels=LumaNavigation.views.studio.panels;for(const id of panels)document.getElementById(id).hidden=!view.panels.includes(id);
   const bottom=$('.bottom-grid'),main=$('.main-column'),right=$('.right-column'),workspace=$('.workspace');
   bottom.hidden=$('#sourcesSection').hidden && $('#audioSection').hidden;
   main.hidden=$('#previewSection').hidden && $('#scenesSection').hidden && bottom.hidden;
-  right.hidden=['framesSection','videoSettingsSection','platformsSection','chatSection','twitchSettingsSection','backgroundsSection','themesSection','studioTip'].every(id=>document.getElementById(id).hidden);
+  right.hidden=['framesSection','videoSettingsSection','platformsSection','chatSection','twitchSettingsSection','backgroundsSection','themesSection','backupSection','studioTip'].every(id=>document.getElementById(id).hidden);
   workspace.classList.toggle('single-column',main.hidden||right.hidden);
   $$('.nav').forEach(button=>{const active=button.dataset.go===name;button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
   $('#breadcrumbSection').textContent=view.label;$('#pageTitle').textContent=view.title;$('#pageDescription').textContent=view.description;
@@ -525,7 +528,7 @@ setInterval(()=>{
 },1000);
 
 // Twitch chat is a separate read-only connection; tokens are never persisted.
-let chatJoined=false;
+let chatJoined=false, chatCredentials=null;
 $('#chatConnectBtn').onclick=()=>{if(state.chatSocket){state.chatSocket.close();return;}$('#chatToken').value='';$('#chatDialog').showModal();};
 $('#closeChatDialog').onclick=()=>{$('#chatToken').value='';$('#chatDialog').close();};
 $('#chatDialog').addEventListener('close',()=>{$('#chatToken').value='';});
@@ -540,12 +543,12 @@ $('#chatForm').onsubmit=e=>{
   if(!/^[a-z0-9_]{1,25}$/.test(channel)||!/^[a-z0-9_]{1,25}$/.test(login)||!/^[a-z0-9]+$/i.test(token)){toast('Проверьте логин канала, логин аккаунта и OAuth-токен.');return;}
   if(state.chatSocket)state.chatSocket.close();
   let socket;try{socket=new WebSocket('wss://irc-ws.chat.twitch.tv:443');}catch{token='';toast('Не удалось открыть соединение с Twitch.');return;}
-  state.chatSocket=socket;chatJoined=false;chatUi('Подключение…');$('#chatToken').value='';$('#chatDialog').close();
+  state.chatSocket=socket;chatCredentials={channel,login,token};chatJoined=false;chatUi('Подключение…');$('#chatToken').value='';$('#chatDialog').close();
   const joinTimeout=setTimeout(()=>{if(state.chatSocket===socket && !chatJoined){toast('Не удалось войти в чат. Проверьте канал и разрешение chat:read.');socket.close();}},20000);
   socket.onopen=()=>{socket.send('CAP REQ :twitch.tv/tags twitch.tv/commands');socket.send(`PASS oauth:${token}`);token='';socket.send(`NICK ${login}`);socket.send(`JOIN #${channel}`);};
   socket.onmessage=e=>{for(const line of String(e.data).split(/\r?\n/)){const m=LumaCore.parseIrc(line);if(!m)continue;if(m.type==='ping')socket.send(`PONG :${m.payload.replace(/^:/,'')}`);else if(m.type==='joined'){chatJoined=true;clearTimeout(joinTimeout);chatUi('Подключён');}else if(m.type==='message'){if(!chatJoined){chatJoined=true;clearTimeout(joinTimeout);chatUi('Подключён');}appendChat(m);}else if(m.type==='notice'){toast('Twitch: '+m.message);if(/authentication failed|improperly formatted auth/i.test(m.message))socket.close();}}};
   socket.onerror=()=>toast('Ошибка подключения к Twitch. Проверьте сеть и данные авторизации.');
-  socket.onclose=()=>{clearTimeout(joinTimeout);token='';if(state.chatSocket===socket){state.chatSocket=null;chatJoined=false;chatUi('Не подключён');}};
+  socket.onclose=()=>{clearTimeout(joinTimeout);token='';if(state.chatSocket===socket){state.chatSocket=null;chatCredentials=null;chatJoined=false;chatUi('Не подключён');}};
 };
 function updateGameVisibility(){
   const button=$('#gameVisibilityBtn'),hint=$('#gameVisibilityHint');
@@ -611,8 +614,8 @@ $('#twitchMakeAuthLink').onclick=()=>{
 $('#twitchConnectForm').onsubmit=async e=>{
   e.preventDefault();const generation=++twitchGeneration;const button=$('#twitchConnectSubmit');button.disabled=true;$('#twitchConnectMessage').textContent='Подключаемся к Twitch…';
   try{
-    const api=LumaTwitch.create($('#twitchClientId').value,$('#twitchManageToken').value,fetch);const data=await api.load();if(generation!==twitchGeneration)return;
-    twitchSettings={api};setTwitchFields(data);$('#twitchSettingsForm').hidden=false;$('#twitchSettingsConnect').hidden=true;$('#twitchSettingsStatus').textContent='Подключено';closeTwitchDialog();twitchMessage('Настройки загружены. Изменения применяются кнопкой «Сохранить на Twitch».');
+    const credentials={clientId:$('#twitchClientId').value.trim(),token:$('#twitchManageToken').value.trim().replace(/^oauth:/i,'')};const api=LumaTwitch.create(credentials.clientId,credentials.token,fetch);const data=await api.load();if(generation!==twitchGeneration)return;
+    twitchSettings={api,credentials};setTwitchFields(data);$('#twitchSettingsForm').hidden=false;$('#twitchSettingsConnect').hidden=true;$('#twitchSettingsStatus').textContent='Подключено';closeTwitchDialog();twitchMessage('Настройки загружены. Изменения применяются кнопкой «Сохранить на Twitch».');
   }catch(error){if(generation===twitchGeneration)$('#twitchConnectMessage').textContent=error.message;}
   finally{button.disabled=false;}
 };
@@ -641,4 +644,59 @@ $('#twitchSettingsForm').onsubmit=async e=>{
     Object.assign(session.initial,patch);if('game_id' in patch)session.initial.game_name=selectedName;
     twitchMessage('Изменения отправлены на Twitch.');
   }catch(error){if(twitchSettings===session)twitchMessage(error.message);}finally{button.disabled=false;$('#twitchRefresh').disabled=false;}
+};
+
+// Encrypted backup is opt-in and never stores its password or credentials in localStorage.
+let backupMode='',backupFile=null;
+function backupBusy(){return liveWanted||liveStarting||recordStarting||!!state.socket||!!state.liveRecorder||!!state.recordRecorder;}
+function openBackupDialog(mode){
+  backupMode=mode;$('#backupPassword').value='';$('#backupPasswordConfirm').value='';$('#backupConfirmLabel').hidden=mode!=='export';$('#backupPasswordConfirm').required=mode==='export';$('#backupStatus').textContent='';
+  $('#backupTitle').textContent=mode==='export'?'Экспорт настроек':'Импорт настроек';$('#backupDescription').textContent=mode==='export'?'Создайте пароль для зашифрованной копии. В неё попадут сцены, фоны и доступные ключи и токены текущего сеанса.':'Введите пароль файла. Перед заменой настроек появится подтверждение.';$('#backupSubmit').textContent=mode==='export'?'Создать файл':'Восстановить';$('#backupDialog').showModal();
+}
+$('#backupExportBtn').onclick=()=>openBackupDialog('export');
+$('#backupImportBtn').onclick=()=>{if(backupBusy()){toast('Остановите эфир и запись перед импортом.');return;}$('#backupFile').value='';$('#backupFile').click();};
+$('#backupFile').onchange=e=>{backupFile=e.target.files?.[0]||null;e.target.value='';if(!backupFile)return;if(backupFile.size>LumaBackup.MAX_FILE){toast('Файл резервной копии слишком большой.');backupFile=null;return;}openBackupDialog('import');};
+$('#closeBackupDialog').onclick=()=>$('#backupDialog').close();
+$('#backupDialog').addEventListener('cancel',e=>{if($('#backupSubmit').disabled)e.preventDefault();});
+$('#backupDialog').addEventListener('close',()=>{$('#backupPassword').value='';$('#backupPasswordConfirm').value='';backupFile=null;});
+async function collectBackup(){
+  await backgroundsReady;const saved=await backgroundStore.list(),images=[];if(saved.reduce((sum,item)=>sum+(item.blob?.size||0),0)>Math.floor(LumaBackup.MAX_PLAINTEXT*3/4))throw Error('Фоны слишком большие для одной резервной копии.');for(const item of saved){LumaBackgrounds.validateFile(item.blob);images.push({id:item.id,name:item.name,type:item.blob.type,data:LumaBackup.encode(new Uint8Array(await item.blob.arrayBuffer()))});}
+  const audio=mixer?[...mixer.sources.values()].filter(item=>item.kind==='input'&&typeof item.deviceId==='string').map(item=>({deviceId:item.deviceId,name:item.name,volume:item.volume,muted:item.muted,voice:item.id===voiceSourceId})):[];
+  return {schema:1,scenes:state.scenes,active:state.scene,theme:state.theme,video:videoPreferences,showBrand,collapsed:LumaPanels.snapshot(),backgrounds:images,destinations:state.destinations,chat:chatCredentials,twitch:twitchSettings?.credentials||null,audio};
+}
+async function prepareBackup(data){
+  await backgroundsReady;const backup=LumaBackup.validate(data,{core:LumaCore,video:LumaVideo,frames:LumaFrames,backgrounds:LumaBackgrounds,panelIds:LumaNavigation.views.studio.panels});const staged=[];
+  try{for(const image of backup.images){const bytes=LumaBackup.decode(image.data),blob=new Blob([bytes],{type:image.type});LumaBackgrounds.validateFile(blob);const preview=await previewImage(blob);staged.push({id:image.id,name:image.name,blob,url:preview.url,img:preview.img});}return {backup,staged};}
+  catch(error){for(const item of staged)URL.revokeObjectURL(item.url);throw error;}
+}
+async function applyBackup(backup,staged){
+  if(backupBusy())throw Error('Остановите эфир и запись перед импортом.');
+  const keys=[STORAGE_KEY,VIDEO_STORAGE,BRAND_STORAGE,'luma-theme-v1','luma-collapsed-panels-v1','luma-active-scene-v1'],oldValues=keys.map(key=>localStorage.getItem(key)),oldBackgrounds=await backgroundStore.list();
+  if(backupBusy())throw Error('Остановите эфир и запись перед импортом.');
+  try{
+    await backgroundStore.replaceAll(staged.map(({id,name,blob})=>({id,name,blob})));
+    if(backupBusy())throw Error('Остановите эфир и запись перед импортом.');
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(backup.scenes));localStorage.setItem(VIDEO_STORAGE,JSON.stringify(backup.video));localStorage.setItem(BRAND_STORAGE,String(backup.showBrand));localStorage.setItem('luma-theme-v1',backup.theme);localStorage.setItem('luma-collapsed-panels-v1',JSON.stringify(backup.collapsed));localStorage.setItem('luma-active-scene-v1',backup.active);
+  }catch(error){try{await backgroundStore.replaceAll(oldBackgrounds);keys.forEach((key,i)=>oldValues[i]===null?localStorage.removeItem(key):localStorage.setItem(key,oldValues[i]));}catch{throw Error('Не удалось восстановить настройки или откатить изменения. Проверьте хранилище и резервную копию.');}throw error;}
+  for(const item of backgroundItems.filter(x=>x.custom)){URL.revokeObjectURL(item.url);backgroundImages.delete(item.id);}backgroundItems.splice(0,backgroundItems.length,...LumaBackgrounds.presets.map(item=>({...item})));for(const item of staged){backgroundItems.push({id:item.id,name:item.name,url:item.url,custom:true});backgroundImages.set(item.id,item.img);}
+  state.scenes=backup.scenes;state.scene=backup.active;state.selected=null;state.theme=backup.theme;state.destinations=backup.destinations;showBrand=backup.showBrand;videoPreferences={...backup.video};applyVideoSize();syncVideoControls();LumaPanels.restore(backup.collapsed);renderTheme();renderScenes();renderEditor();updatePlatforms();
+  if(state.chatSocket)state.chatSocket.close();if(twitchSettings)$('#twitchDisconnect').click();
+  if(backup.chat){$('#chatChannel').value=backup.chat.channel;$('#chatLogin').value=backup.chat.login;$('#chatToken').value=backup.chat.token;$('#chatForm').onsubmit({preventDefault(){}});}
+  if(backup.twitch){$('#twitchClientId').value=backup.twitch.clientId;$('#twitchManageToken').value=backup.twitch.token;$('#twitchConnectForm').onsubmit({preventDefault(){}});}
+  let failures=0;if(mixer){for(const id of [...mixer.sources.keys()])mixer.remove(id);mixer.setMonitor(false);}$('#audioMonitor').checked=false;voiceSourceId='';audioTestSourceId='';renderAudio();
+  for(const audio of backup.audio){const before=new Set(mixer?[...mixer.sources.keys()]:[]);if(await addAudioInput(audio.deviceId,audio.name)){const item=[...mixer.sources.values()].find(it=>!before.has(it.id));if(item){mixer.setVolume(item.id,audio.volume);mixer.setMuted(item.id,audio.muted);if(audio.voice)voiceSourceId=item.id;}}else failures++;}renderAudio();
+  return failures;
+}
+$('#backupForm').onsubmit=async e=>{
+  e.preventDefault();const button=$('#backupSubmit'),status=$('#backupStatus'),password=$('#backupPassword').value;if(button.disabled)return;button.disabled=true;$('#closeBackupDialog').disabled=true;status.textContent='Обрабатываем файл…';let staged=[];
+  try{
+    if(backupMode==='export'){
+      if(password!==$('#backupPasswordConfirm').value)throw Error('Пароли не совпадают.');const snapshot=await collectBackup();LumaBackup.validate(snapshot,{core:LumaCore,video:LumaVideo,frames:LumaFrames,backgrounds:LumaBackgrounds,panelIds:LumaNavigation.views.studio.panels});const text=await LumaBackup.encrypt(snapshot,password);const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`luma-backup-${new Date().toISOString().slice(0,10)}.lumabackup`;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);$('#backupDialog').close();toast('Зашифрованный файл подготовлен. Сохраните его и пароль в безопасном месте.');
+    }else{
+      if(!backupFile)throw Error('Выберите файл резервной копии.');if(backupBusy())throw Error('Остановите эфир и запись перед импортом.');const payload=await LumaBackup.decrypt(await backupFile.text(),password);const prepared=await prepareBackup(payload);staged=prepared.staged;
+      if(!confirm('Заменить текущие сцены, фоны, настройки и подключения данными из файла? Подключённые аудиоисточники будут заменены; может потребоваться разрешение микрофона. Эфир автоматически не запускается.'))return;
+      const failures=await applyBackup(prepared.backup,staged);staged=[];$('#backupDialog').close();toast(failures?'Настройки восстановлены. Некоторые аудиовходы не подключились; проверьте микшер.':'Настройки восстановлены. Проверьте источники, звук и подключения перед эфиром.');
+    }
+  }catch(error){status.textContent=error.message||'Не удалось обработать резервную копию.';}
+  finally{for(const item of staged)URL.revokeObjectURL(item.url);button.disabled=false;$('#closeBackupDialog').disabled=false;}
 };

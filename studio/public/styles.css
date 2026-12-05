@@ -31,3 +31,5 @@ label.mirror-camera-toggle{display:flex;align-items:center;gap:9px;margin:12px 0
 .chat-panel .chat-scene-settings{margin-top:7px}#objectSettingsChat select{width:100%;margin:8px 0 2px;padding:10px;background:#151514;border:1px solid #45423e;border-radius:6px;color:#eee;font:inherit}#objectSettingsChat .chat-layout-hint{margin:6px 0 12px;font-size:11px;line-height:1.5}
 
 .game-audio-steps{padding-left:20px;color:#d1ccc1;font-size:12px;line-height:1.6}.game-audio-steps li{margin:7px 0}#gameAudioDialog{max-height:calc(100vh - 24px);overflow:auto}#audioTestSource{margin-bottom:8px}
+
+.backup-controls{padding:0 13px 15px}.backup-controls p,.backup-controls small{color:#aaa39a;font-size:11px;line-height:1.5}.backup-controls .wide-button{display:block;width:100%;margin:7px 0}#backupDialog{max-height:calc(100vh - 24px);overflow:auto}#backupStatus{color:#efb67e}

@@ -15,5 +15,5 @@
       button.addEventListener('click',()=>set(section.id,!body.hidden));
     });
   }
-  root.LumaPanels={init,expand:id=>set(id,false)};
+  root.LumaPanels={init,expand:id=>set(id,false),snapshot:()=>({...collapsed}),restore:values=>{for(const id of panels.keys())set(id,values?.[id]===true);}};
 })(globalThis);

@@ -1,0 +1,21 @@
+const test=require('node:test'),assert=require('node:assert/strict'),{webcrypto}=require('node:crypto');const backup=require('../public/backup'),core=require('../public/core'),video=require('../public/video-settings'),frames=require('../public/frames'),backgrounds=require('../public/backgrounds'),navigation=require('../public/navigation');
+const deps={core,video,frames,backgrounds,panelIds:navigation.views.studio.panels};
+function sample(){return {schema:1,scenes:core.defaultScenes(),backgrounds:[],video:{resolution:'720',fps:30},active:'live',theme:'violet',showBrand:false,collapsed:{audioSection:true},destinations:{twitch:{url:'rtmps://live.twitch.tv/app',key:'SECRETKEY'}},chat:{channel:'channel',login:'login',token:'secrettoken'},twitch:{clientId:'client',token:'managetoken'},audio:[{deviceId:'id',name:'Mic',volume:.4,muted:true,voice:true}]};}
+test('encrypted backup round trips, hides credentials and rejects wrong passwords or tampering',async()=>{
+ const content=sample(),first=await backup.encrypt(content,'strong-password',webcrypto),second=await backup.encrypt(content,'strong-password',webcrypto);assert(!first.includes('SECRETKEY'));assert(!first.includes('secrettoken'));assert.notEqual(first,second);assert.deepEqual(await backup.decrypt(first,'strong-password',webcrypto),content);await assert.rejects(backup.decrypt(first,'wrong-password',webcrypto),/Неверный пароль/);const data=JSON.parse(first);data.data=(data.data[0]==='A'?'B':'A')+data.data.slice(1);await assert.rejects(backup.decrypt(JSON.stringify(data),'strong-password',webcrypto),/повреждён/);await assert.rejects(backup.encrypt(content,'short',webcrypto),/не менее/);
+});
+test('backup validates schema, identifiers and credential targets before applying',()=>{
+ const data=sample(),out=backup.validate(data,deps);assert.equal(out.scenes.length,3);assert.equal(out.destinations.twitch.key,'SECRETKEY');assert.equal(out.active,'live');assert.equal(out.audio[0].volume,.4);assert.equal(out.collapsed.audioSection,true);
+ for(const change of [x=>x.schema=9,x=>x.scenes[0].objects[0].type='bad',x=>x.scenes[0].background='custom:missing',x=>x.destinations.twitch.url='https://bad.example',x=>x.chat.token='bad token',x=>x.audio[0].volume=20]){const value=sample();change(value);assert.throws(()=>backup.validate(value,deps));}
+});
+test('custom background IDs require matching images and invalid ciphertext rejected',async()=>{
+ const data=sample();data.scenes[0].background='custom:abc-123';data.backgrounds=[{id:'custom:abc-123',name:'Фон',type:'image/png',data:'AQ=='}];assert.equal(backup.validate(data,deps).images.length,1);data.backgrounds.push({...data.backgrounds[0]});assert.throws(()=>backup.validate(data,deps));await assert.rejects(backup.decrypt('{"format":"wrong"}','long-password',webcrypto),/не поддерживается/);
+});
+
+test('failed import rolls back local settings and original background store',async()=>{
+ const fs=require('node:fs'),vm=require('node:vm'),app=fs.readFileSync(require.resolve('../public/app.js'),'utf8'),code=app.slice(app.indexOf('async function applyBackup('),app.indexOf("$('#backupForm').onsubmit"));
+ const keys=['scenes','video','brand','theme','collapsed','active'],values=new Map(keys.map(k=>[k,'old-'+k]));let failed=false;const localStorage={getItem:k=>values.get(k)??null,setItem(k,v){if(k==='video'&&!failed){failed=true;throw Error('quota');}values.set(k,v)},removeItem:k=>values.delete(k)};
+ const before=[{id:'custom:old'}];let stored=before;const backgroundStore={list:async()=>before,replaceAll:async items=>{stored=items}};
+ const sandbox={backupBusy:()=>false,STORAGE_KEY:'scenes',VIDEO_STORAGE:'video',BRAND_STORAGE:'brand',localStorage:{getItem:k=>localStorage.getItem(k==='luma-theme-v1'?'theme':k==='luma-collapsed-panels-v1'?'collapsed':k==='luma-active-scene-v1'?'active':k),setItem:(k,v)=>localStorage.setItem(k==='luma-theme-v1'?'theme':k==='luma-collapsed-panels-v1'?'collapsed':k==='luma-active-scene-v1'?'active':k,v),removeItem:k=>localStorage.removeItem(k)},backgroundStore};
+ vm.runInNewContext(code,sandbox);await assert.rejects(sandbox.applyBackup({scenes:[],video:{}},[{id:'custom:new'}]),/quota/);assert.equal(stored,before);for(const k of keys)assert.equal(values.get(k),'old-'+k);
+});
