@@ -70,6 +70,7 @@ function drawRace(o,game,now){
   ctx.fillText(footer,500,524,920);ctx.restore();
 }
 function drawObject(o,color){
+  if(!LumaCore.isSceneObjectVisible(o,state.game))return;
   ctx.save();ctx.beginPath();ctx.rect(o.x,o.y,o.w,o.h);ctx.clip();
   if(o.type==='text') {
     const size=Math.max(16,Math.min(72,o.h*.62));ctx.fillStyle='#fff8ef';ctx.font=`700 ${size}px Manrope, Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(o.text||'Текст',o.x+o.w/2,o.y+o.h/2,o.w-12);
@@ -89,7 +90,7 @@ function drawObject(o,color){
     drawRace(o,state.game,Date.now());
   } else if(o.type==='game') {
     ctx.fillStyle='rgba(25,20,19,.93)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=2;rounded(o.x+1,o.y+1,o.w-2,o.h-2);ctx.stroke();ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=color;ctx.font=`bold ${Math.max(14,Math.min(22,o.h*.10))}px Arial`;ctx.fillText('ИГРА ДЛЯ ЧАТА TWITCH',o.x+o.w/2,o.y+o.h*.18,o.w-20);
-    ctx.fillStyle='#fff';ctx.font=`bold ${Math.max(16,Math.min(34,o.h*.15))}px Arial`;ctx.fillText(state.game?.question || 'Игра скоро начнётся',o.x+o.w/2,o.y+o.h*.43,o.w-30);
+    ctx.fillStyle='#fff';ctx.font=`bold ${Math.max(16,Math.min(34,o.h*.15))}px Arial`;ctx.fillText(state.game.question,o.x+o.w/2,o.y+o.h*.43,o.w-30);
     ctx.font=`${Math.max(13,Math.min(22,o.h*.10))}px Arial`;ctx.fillStyle='#e7c8ab';const hint=state.game ? state.game.winner ? `Победитель: ${state.game.winner} · Ответ: ${state.game.answer}` : state.game.type==='guess'?'Напишите в чат: !число 5':'Напишите в чат: !ответ ваш ответ' : 'Ожидаем новый раунд';ctx.fillText(hint,o.x+o.w/2,o.y+o.h*.72,o.w-30);
   }
   ctx.restore();
@@ -102,13 +103,13 @@ function draw() {
 function renderScenes(){
   const container=$('#scenes');container.replaceChildren();
   state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>{state.scene=s.id;state.selected=null;renderScenes();renderEditor();};container.append(b);});
-  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;
+  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();
 }
 function renderEditor(){
   $('#editorPanel').hidden=!state.editing;$('#editBtn').classList.toggle('selected',state.editing);$('#editBtn').textContent=state.editing?'✓ Готово':'✎ Редактировать';
-  const select=$('#objectSelect');select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Выберите объект';select.append(empty);scene().objects.forEach(o=>{const option=document.createElement('option');option.value=o.id;option.textContent=objectLabels[o.type]+(o.type==='text'?`: ${o.text.slice(0,24)}`:'');select.append(option);});select.value=state.selected||'';
+  const select=$('#objectSelect');select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Выберите объект';select.append(empty);scene().objects.forEach(o=>{const option=document.createElement('option');option.value=o.id;option.textContent=objectLabels[o.type]+(o.type==='text'?`: ${o.text.slice(0,24)}`:'')+(o.type==='game'&&!LumaCore.isSceneObjectVisible(o,state.game)?' (скрыта)':'');select.append(option);});select.value=state.selected||'';
   const o=selectedObject();$('#objectText').hidden=!o || o.type!=='text';if(o?.type==='text')$('#objectText').value=o.text;$('#deleteObjectBtn').disabled=!o;
-  const box=$('#selectionBox');box.hidden=!state.editing || !o;if(o && state.editing){box.style.left=`${o.x/1280*100}%`;box.style.top=`${o.y/720*100}%`;box.style.width=`${o.w/1280*100}%`;box.style.height=`${o.h/720*100}%`;$('#selectionName').textContent=objectLabels[o.type];}
+  const box=$('#selectionBox');box.hidden=!state.editing || !o || !LumaCore.isSceneObjectVisible(o,state.game);if(o && state.editing && !box.hidden){box.style.left=`${o.x/1280*100}%`;box.style.top=`${o.y/720*100}%`;box.style.width=`${o.w/1280*100}%`;box.style.height=`${o.h/720*100}%`;$('#selectionName').textContent=objectLabels[o.type];}
 }
 $('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
 $('#addSceneBtn').onclick=()=>{$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
@@ -121,7 +122,7 @@ $('#objectText').oninput=e=>{const o=selectedObject();if(o?.type==='text'){o.tex
 $('#deleteObjectBtn').onclick=()=>{scene().objects=scene().objects.filter(o=>o.id!==state.selected);state.selected=null;saveScenes();renderScenes();renderEditor();};
 let drag=null;const previewWrap=$('.preview-wrap');
 function point(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*1280/r.width,y:(e.clientY-r.top)*720/r.height};}
-previewWrap.addEventListener('pointerdown',e=>{if(!state.editing)return;const p=point(e);const resize=e.target.id==='resizeHandle';let o=resize?selectedObject():[...scene().objects].reverse().find(o=>p.x>=o.x && p.x<=o.x+o.w && p.y>=o.y && p.y<=o.y+o.h);state.selected=o?.id||null;renderEditor();if(!o)return;e.preventDefault();drag={start:p,original:{...o},resize};previewWrap.setPointerCapture(e.pointerId);});
+previewWrap.addEventListener('pointerdown',e=>{if(!state.editing)return;const p=point(e);const resize=e.target.id==='resizeHandle';let o=resize?selectedObject():[...scene().objects].reverse().find(o=>LumaCore.isSceneObjectVisible(o,state.game) && p.x>=o.x && p.x<=o.x+o.w && p.y>=o.y && p.y<=o.y+o.h);state.selected=o?.id||null;renderEditor();if(!o)return;e.preventDefault();drag={start:p,original:{...o},resize};previewWrap.setPointerCapture(e.pointerId);});
 previewWrap.addEventListener('pointermove',e=>{if(!drag)return;const o=selectedObject();if(!o)return;const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y,r=drag.original;Object.assign(o,LumaCore.clampRect(drag.resize?{x:r.x,y:r.y,w:Math.min(1280-r.x,r.w+dx),h:Math.min(720-r.y,r.h+dy)}:{x:r.x+dx,y:r.y+dy,w:r.w,h:r.h}));renderEditor();});
 function stopDrag(){if(drag){drag=null;saveScenes();}}previewWrap.addEventListener('pointerup',stopDrag);previewWrap.addEventListener('pointercancel',stopDrag);
 renderScenes();renderEditor();draw();
@@ -230,6 +231,22 @@ $('#chatForm').onsubmit=e=>{
   socket.onerror=()=>toast('Ошибка подключения к Twitch. Проверьте сеть и данные авторизации.');
   socket.onclose=()=>{clearTimeout(joinTimeout);token='';if(state.chatSocket===socket){state.chatSocket=null;chatJoined=false;chatUi('Не подключён');}};
 };
+function updateGameVisibility(){
+  const button=$('#gameVisibilityBtn'),hint=$('#gameVisibilityHint');
+  const objects=scene().objects.filter(o=>o.type==='game');
+  const visible=objects.some(o=>LumaCore.isSceneObjectVisible(o,state.game));
+  button.disabled=!state.game;
+  button.setAttribute('aria-pressed',String(visible));
+  button.textContent=!state.game?'Игра не запущена':visible?'Скрыть игру со сцены':'Показать игру на сцене';
+  hint.textContent=!state.game?'Игра появится на сцене после запуска.':visible?'Скрытие не останавливает игру.':state.game.active?'Игра скрыта на текущей сцене; раунд продолжается.':'Игра скрыта на текущей сцене; результат сохранён до остановки.';
+}
+$('#gameVisibilityBtn').onclick=()=>{
+  if(!state.game)return;
+  const visible=scene().objects.some(o=>o.type==='game' && LumaCore.isSceneObjectVisible(o,state.game));
+  if(!visible && !scene().objects.some(o=>o.type==='game'))addObject('game');
+  LumaCore.setSceneGameVisibility(scene(),!visible);saveScenes();renderScenes();renderEditor();
+  toast(visible?(state.game.active?'Игра скрыта с текущей сцены; раунд продолжается.':'Игра скрыта с текущей сцены.'):'Игра показана на текущей сцене.');
+};
 function updateRaceUi(){
   const game=state.game;if(!game||game.type!=='race')return;
   const before=game.phase,beforeHeat=game.heatIndex;LumaCore.tickRace(game,Date.now());
@@ -248,7 +265,8 @@ $('#gameBtn').onclick=()=>{
   if(type==='race')updateRaceUi();else $('#gameStatus').textContent=type==='guess'?'Раунд запущен · команда !число 1–10':'Раунд запущен · команда !ответ ...';
   $('#gameStop').hidden=false;$('#gameBtn').textContent='Новый раунд';
   if(!scene().objects.some(o=>o.type==='game'))addObject('game');
+  LumaCore.setSceneGameVisibility(scene(),true);saveScenes();renderScenes();renderEditor();
   toast(chatJoined?'Игра добавлена на сцену. Зрители могут участвовать в чате Twitch.':'Игра добавлена на сцену. Подключите чат Twitch для участия зрителей.');
 };
-$('#gameStop').onclick=()=>{if(state.game?.active && !confirm('Остановить текущую игру?'))return;state.game=null;$('#raceResults').replaceChildren();$('#raceResults').dataset.count='0';$('#raceResults').hidden=true;$('#gameStatus').textContent='Игра остановлена';$('#gameBtn').textContent='Начать игру';$('#gameStop').hidden=true;};
+$('#gameStop').onclick=()=>{if(state.game?.active && !confirm('Остановить текущую игру?'))return;state.game=null;$('#raceResults').replaceChildren();$('#raceResults').dataset.count='0';$('#raceResults').hidden=true;$('#gameStatus').textContent='Игра остановлена';$('#gameBtn').textContent='Начать игру';$('#gameStop').hidden=true;updateGameVisibility();renderEditor();};
 setInterval(updateRaceUi,250);

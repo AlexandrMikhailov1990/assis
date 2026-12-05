@@ -95,6 +95,14 @@
     const end=game.phase==='registration'?game.registrationEndsAt:game.phase==='racing'?game.heats[game.heatIndex].endsAt:now;
     return Math.max(0,Math.ceil((end-now)/1000));
   }
+  function isSceneObjectVisible(object,game) {
+    return object.type!=='game' || (!!game && object.hidden!==true);
+  }
+  function setSceneGameVisibility(scene,visible) {
+    const objects=scene.objects.filter(object=>object.type==='game');
+    objects.forEach(object=>{object.hidden=!visible;});
+    return objects.length;
+  }
   function clampRect(rect) {
     const w=Math.max(80,Math.min(1280,rect.w)), h=Math.max(40,Math.min(720,rect.h));
     return {x:Math.max(0,Math.min(1280-w,rect.x)),y:Math.max(0,Math.min(720-h,rect.y)),w,h};
@@ -115,5 +123,5 @@
     const outW=w*scale,outH=h*scale;
     return {x:(dw-outW)/2,y:(dh-outH)/2,w:outW,h:outH};
   }
-  return { defaultScenes, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS };
+  return { defaultScenes, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS, isSceneObjectVisible, setSceneGameVisibility };
 });

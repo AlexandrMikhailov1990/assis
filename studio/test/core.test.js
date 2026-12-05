@@ -71,3 +71,22 @@ test('heat count and duration cover exact multiples and partial heats', () => {
     assert.equal(new Set(g.heats.flatMap(h=>h.players.map(p=>p.login))).size,n);
   }
 });
+test('game object is invisible when no game is running, but other scene objects remain visible', () => {
+  const {isSceneObjectVisible}=require('../public/core');
+  assert.equal(isSceneObjectVisible({type:'game'},null),false);
+  assert.equal(isSceneObjectVisible({type:'game'},{type:'race',active:true}),true);
+  assert.equal(isSceneObjectVisible({type:'game',hidden:true},{type:'race',active:true}),false);
+  assert.equal(isSceneObjectVisible({type:'text'},null),true);
+});
+test('game visibility is saved per scene without affecting game state or other objects', () => {
+  const {setSceneGameVisibility,isSceneObjectVisible}=require('../public/core');
+  const game={type:'race',active:true}, first={objects:[{type:'game',x:10},{type:'text'},{type:'game',x:20}]}, second={objects:[{type:'game'}]};
+  assert.equal(setSceneGameVisibility(first,false),2);
+  assert.equal(isSceneObjectVisible(first.objects[0],game),false);
+  assert.equal(isSceneObjectVisible(first.objects[2],game),false);
+  assert.equal(isSceneObjectVisible(second.objects[0],game),true);
+  assert.equal(isSceneObjectVisible(first.objects[1],game),true);
+  assert.equal(game.active,true);
+  const saved=JSON.parse(JSON.stringify(first));assert.equal(saved.objects[0].hidden,true);
+  assert.equal(setSceneGameVisibility(saved,true),2);assert.equal(isSceneObjectVisible(saved.objects[0],game),true);
+});
