@@ -7,3 +7,4 @@ _site/
 # Generated download archives
 /luma-studio-source.zip
 /studio/public/luma-studio-source.zip
+/studio/release/

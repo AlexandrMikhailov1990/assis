@@ -6,8 +6,60 @@
   "main": "electron.js",
   "scripts": {
     "start": "node server.js",
-    "desktop": "electron ."
+    "desktop": "electron .",
+    "dist:mac": "electron-builder --mac dmg"
   },
-  "dependencies": { "ws": "^8.18.0" },
-  "devDependencies": { "electron": "^35.7.5" }
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "^35.7.5",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "studio.luma.stream",
+    "productName": "Luma Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron.js",
+      "server.js",
+      "public/**/*",
+      "package.json",
+      "!public/*.zip"
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "icon": "assets/icon.icns",
+      "target": [
+        "dmg"
+      ],
+      "identity": "-",
+      "extendInfo": {
+        "NSCameraUsageDescription": "Камера используется для трансляции и записи видео.",
+        "NSMicrophoneUsageDescription": "Микрофон используется для трансляции и записи звука.",
+        "NSScreenCaptureUsageDescription": "Экран используется для трансляции и записи видео."
+      },
+      "notarize": false
+    },
+    "dmg": {
+      "contents": [
+        {
+          "x": 130,
+          "y": 220
+        },
+        {
+          "x": 410,
+          "y": 220,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
+    "artifactName": "Luma-Studio-${version}-${arch}.${ext}"
+  },
+  "allowScripts": {
+    "electron@35.7.5": true
+  }
 }
