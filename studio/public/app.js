@@ -17,10 +17,10 @@ const state = { scene:scenes[0].id, scenes, theme:'amber', screen:null, camera:n
 const BRAND_STORAGE='luma-show-brand-v1';
 let showBrand=true;try{showBrand=localStorage.getItem(BRAND_STORAGE)!=='false';}catch{}
 const VIDEO_STORAGE='luma-video-v1';
-function loadVideoPreferences(){try{const saved=JSON.parse(localStorage.getItem(VIDEO_STORAGE)||'{}');const video=LumaVideo.settings(saved.resolution||'720',saved.fps||30);return {...video,chromaEnabled:saved.chromaEnabled===true,chromaSensitivity:Number.isFinite(saved.chromaSensitivity)?Math.max(0,Math.min(100,saved.chromaSensitivity)):50};}catch{return {...LumaVideo.settings('720',30),chromaEnabled:false,chromaSensitivity:50};}}
+function loadVideoPreferences(){try{const saved=JSON.parse(localStorage.getItem(VIDEO_STORAGE)||'{}');const video=LumaVideo.settings(saved.resolution||'720',saved.fps||30);return {...video,chromaEnabled:saved.chromaEnabled===true,mirrorCamera:saved.mirrorCamera===true,chromaSensitivity:Number.isFinite(saved.chromaSensitivity)?Math.max(0,Math.min(100,saved.chromaSensitivity)):50};}catch{return {...LumaVideo.settings('720',30),chromaEnabled:false,mirrorCamera:false,chromaSensitivity:50};}}
 let videoPreferences=loadVideoPreferences(), liveStarting=false, recordStarting=false, liveWanted=false, lastDrawTime=null, frameNumber=0, keyedFrameNumber=-1, chromaFailureNotified=false;
 const keyCanvas=document.createElement('canvas');let keyContext;const manualOutputTracks=new Set();
-function saveVideoPreferences(){try{localStorage.setItem(VIDEO_STORAGE,JSON.stringify({resolution:videoPreferences.resolution,fps:videoPreferences.fps,chromaEnabled:videoPreferences.chromaEnabled,chromaSensitivity:videoPreferences.chromaSensitivity}));}catch{toast('Не удалось сохранить настройки видео.');}}
+function saveVideoPreferences(){try{localStorage.setItem(VIDEO_STORAGE,JSON.stringify({resolution:videoPreferences.resolution,fps:videoPreferences.fps,chromaEnabled:videoPreferences.chromaEnabled,mirrorCamera:videoPreferences.mirrorCamera,chromaSensitivity:videoPreferences.chromaSensitivity}));}catch{toast('Не удалось сохранить настройки видео.');}}
 function syncVideoControls(){
   $('#videoResolution').value=videoPreferences.resolution;$('#videoFps').value=String(videoPreferences.fps);$('#chromaEnabled').checked=videoPreferences.chromaEnabled;$('#chromaSensitivity').value=String(videoPreferences.chromaSensitivity);$('#chromaSensitivity').disabled=!videoPreferences.chromaEnabled;$('#chromaValue').textContent=videoPreferences.chromaSensitivity;
   $('#videoQuality').textContent=`${videoPreferences.resolution}p · ${videoPreferences.fps} FPS`;
@@ -140,8 +140,10 @@ function drawObject(o,color){
       const crop=o.type==='camera' ? state.camera?.crop : null;
       const keyed=o.type==='camera' && videoPreferences.chromaEnabled && v.videoWidth && v.videoHeight;
       const image=keyed?keyedVideo(v):v;const iw=image.videoWidth||image.width,ih=image.videoHeight||image.height;
+      ctx.save();if(o.type==='camera' && videoPreferences.mirrorCamera){ctx.translate(o.x*2+o.w,0);ctx.scale(-1,1);}
       if(crop && iw && ih) {const d=LumaCore.containDestinationRect(iw,ih,o.w,o.h,crop);if(!keyed){ctx.fillStyle='#111';ctx.fillRect(o.x,o.y,o.w,o.h);}ctx.drawImage(image,crop.x*iw,crop.y*ih,crop.w*iw,crop.h*ih,o.x+d.x,o.y+d.y,d.w,d.h);}
       else cover(image,o.x,o.y,o.w,o.h);
+      ctx.restore();
     }
     else {ctx.fillStyle='#252320';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.fillStyle='#a6a29a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='20px Arial';ctx.fillText(o.type==='screen'?'Подключите экран':'Подключите камеру',o.x+o.w/2,o.y+o.h/2,o.w-20);}
     if(o.type==='camera')LumaFrames.drawCamera(ctx,o,LumaFrames.cameraStyle(scene().cameraFrame),color,voiceLevels,videoPreferences.chromaEnabled,scene().voiceSettings);
@@ -269,6 +271,7 @@ function openObjectSettings(o){
   $('#objectSettingsDescription').textContent=descriptions[o.type]||'';
   $('#objectSettingsText').hidden=o.type!=='text';$('#objectSettingsCamera').hidden=o.type!=='camera';$('#objectSettingsScreen').hidden=o.type!=='screen';$('#objectSettingsChat').hidden=!['chat','chat-line'].includes(o.type);$('#objectSettingsGame').hidden=o.type!=='game';
   if(o.type==='text')$('#objectSettingsTextInput').value=o.text;
+  $('#mirrorCamera').checked=videoPreferences.mirrorCamera;
   $('#objectUseCamera').textContent=state.camera?.mode==='camera'?'Переподключить веб-камеру':'Подключить веб-камеру';
   $('#objectEditCrop').hidden=state.camera?.mode!=='window';$('#objectDisconnectCamera').hidden=!state.camera;$('#objectDisconnectScreen').hidden=!state.screen;
   objectSettingsDialog.showModal();if(o.type==='text')$('#objectSettingsTextInput').focus();
@@ -276,6 +279,7 @@ function openObjectSettings(o){
 $('#configureObjectBtn').onclick=()=>openObjectSettings(selectedObject());
 $('#closeObjectSettings').onclick=$('#doneObjectSettings').onclick=()=>objectSettingsDialog.close();
 $('#objectSettingsTextInput').oninput=e=>{const o=selectedObject();if(o?.type!=='text')return;o.text=e.target.value;saveScenes();renderEditor();};
+$('#mirrorCamera').onchange=()=>{videoPreferences.mirrorCamera=$('#mirrorCamera').checked;saveVideoPreferences();};
 $('#objectUseCamera').onclick=()=>{objectSettingsDialog.close();connectVideo('camera');};
 $('#objectUseWindow').onclick=()=>{objectSettingsDialog.close();$('#fragmentBtn').click();};
 $('#objectEditCrop').onclick=()=>{objectSettingsDialog.close();$('#editCropBtn').click();};

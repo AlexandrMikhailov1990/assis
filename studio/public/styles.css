@@ -21,3 +21,5 @@
 .voice-color-row{display:flex;gap:12px;flex-wrap:wrap}.frame-controls .voice-color-row label{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.voice-color-row input[type=color]{width:38px;height:27px;padding:2px;background:#252321;border:1px solid #45423e;border-radius:5px;cursor:pointer}.frame-controls label.brand-toggle{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:11px}.brand-toggle input{accent-color:#efa15f}.brand-toggle+small{display:block;color:#928d84;line-height:1.4}
 
 .object-settings-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.object-settings-actions .button{flex:1 1 190px}.object-controls #configureObjectBtn:disabled{opacity:.4}
+
+label.mirror-camera-toggle{display:flex;align-items:center;gap:9px;margin:12px 0 5px}.mirror-camera-toggle input{accent-color:#efa15f}.mirror-camera-hint{display:block;color:#aaa39a;font-size:11px;line-height:1.5}
