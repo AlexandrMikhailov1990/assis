@@ -210,7 +210,20 @@ previewWrap.addEventListener('pointermove',e=>{if(!drag)return;const o=selectedO
 function stopDrag(){if(drag){drag=null;saveScenes();}}previewWrap.addEventListener('pointerup',stopDrag);previewWrap.addEventListener('pointercancel',stopDrag);
 renderScenes();renderEditor();draw();
 $$('.theme').forEach(button => button.addEventListener('click',()=>{state.theme=button.dataset.theme; $$('.theme').forEach(el=>el.classList.toggle('selected',el===button));}));
-$$('.nav').forEach(button=>button.addEventListener('click',()=>{ $$('.nav').forEach(el=>el.classList.toggle('active',el===button)); const go=button.dataset.go; if(go==='scenes') $('#scenesSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='platforms') $('#platformsSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='chat') $('#chatSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='studio') window.scrollTo({top:0,behavior:'smooth'}); if(go==='settings') $('#videoSettingsSection').scrollIntoView({behavior:'smooth',block:'center'}); }));
+function showSection(name,scroll=true){
+  const view=LumaNavigation.select(name);if(!view)return;
+  const panels=LumaNavigation.views.studio.panels;for(const id of panels)document.getElementById(id).hidden=!view.panels.includes(id);
+  const bottom=$('.bottom-grid'),main=$('.main-column'),right=$('.right-column'),workspace=$('.workspace');
+  bottom.hidden=$('#sourcesSection').hidden && $('#audioSection').hidden;
+  main.hidden=$('#previewSection').hidden && $('#scenesSection').hidden && bottom.hidden;
+  right.hidden=['framesSection','videoSettingsSection','platformsSection','chatSection','twitchSettingsSection','backgroundsSection','themesSection','studioTip'].every(id=>document.getElementById(id).hidden);
+  workspace.classList.toggle('single-column',main.hidden||right.hidden);
+  $$('.nav').forEach(button=>{const active=button.dataset.go===name;button.classList.toggle('active',active);if(active)button.setAttribute('aria-current','page');else button.removeAttribute('aria-current');});
+  $('#breadcrumbSection').textContent=view.label;$('#pageTitle').textContent=view.title;$('#pageDescription').textContent=view.description;
+  if(scroll)window.scrollTo({top:0,behavior:'auto'});
+}
+$$('.nav').forEach(button=>button.addEventListener('click',()=>showSection(button.dataset.go)));
+showSection('studio',false);
 $('#helpButton').onclick=$('#helpTop').onclick=()=>$('#helpDialog').showModal(); $('#closeHelp').onclick=()=>$('#helpDialog').close();
 $('#fullscreenBtn').onclick=()=>canvas.requestFullscreen?.();
 function disconnectSource(kind) {
