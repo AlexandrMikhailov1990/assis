@@ -1,6 +1,6 @@
 {
   "name": "luma-stream-studio",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Локальная студия прямых эфиров для macOS",
   "main": "electron.js",
@@ -41,7 +41,8 @@
       "extendInfo": {
         "NSCameraUsageDescription": "Камера используется для трансляции и записи видео.",
         "NSMicrophoneUsageDescription": "Микрофон используется для трансляции и записи звука.",
-        "NSScreenCaptureUsageDescription": "Экран используется для трансляции и записи видео."
+        "NSScreenCaptureUsageDescription": "Экран используется для трансляции и записи видео.",
+        "NSAudioCaptureUsageDescription": "Системный звук используется для трансляции и записи аудио."
       },
       "notarize": false,
       "hardenedRuntime": false

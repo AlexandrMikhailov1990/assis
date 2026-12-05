@@ -9,11 +9,11 @@ function loadScenes(){
   try {
     const saved=JSON.parse(localStorage.getItem(STORAGE_KEY));
     if(!Array.isArray(saved) || !saved.length || saved.length>100) return LumaCore.defaultScenes();
-    return saved.filter(s=>s && typeof s.id==='string' && typeof s.name==='string' && Array.isArray(s.objects)).map(s=>({id:s.id,name:s.name.slice(0,40),background:typeof s.background==='string' && /^[a-z0-9:-]{1,100}$/.test(s.background)?s.background:'studio',objects:s.objects.filter(o=>o && typeof o.id==='string' && ['text','screen','camera','game','chat'].includes(o.type) && [o.x,o.y,o.w,o.h].every(Number.isFinite)).slice(0,50).map(o=>({...o,...LumaCore.clampRect(o),text:String(o.text||'').slice(0,120)}))}));
+    return saved.filter(s=>s && typeof s.id==='string' && typeof s.name==='string' && Array.isArray(s.objects)).map(s=>({id:s.id,name:s.name.slice(0,40),frame:LumaFrames.sceneStyle(s.frame),cameraFrame:LumaFrames.cameraStyle(s.cameraFrame),background:typeof s.background==='string' && /^[a-z0-9:-]{1,100}$/.test(s.background)?s.background:'studio',objects:s.objects.filter(o=>o && typeof o.id==='string' && ['text','screen','camera','game','chat'].includes(o.type) && [o.x,o.y,o.w,o.h].every(Number.isFinite)).slice(0,50).map(o=>({...o,...LumaCore.clampRect(o),text:String(o.text||'').slice(0,120)}))}));
   } catch {return LumaCore.defaultScenes();}
 }
 const scenes=loadScenes(); if(!scenes.length) scenes.push(...LumaCore.defaultScenes());
-const state = { scene:scenes[0].id, scenes, theme:'amber', screen:null, camera:null, mic:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null, editing:false, selected:null, chatSocket:null, messages:[], game:null };
+const state = { scene:scenes[0].id, scenes, theme:'amber', screen:null, camera:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null, editing:false, selected:null, chatSocket:null, messages:[], game:null };
 const VIDEO_STORAGE='luma-video-v1';
 function loadVideoPreferences(){try{const saved=JSON.parse(localStorage.getItem(VIDEO_STORAGE)||'{}');const video=LumaVideo.settings(saved.resolution||'720',saved.fps||30);return {...video,chromaEnabled:saved.chromaEnabled===true,chromaSensitivity:Number.isFinite(saved.chromaSensitivity)?Math.max(0,Math.min(100,saved.chromaSensitivity)):50};}catch{return {...LumaVideo.settings('720',30),chromaEnabled:false,chromaSensitivity:50};}}
 let videoPreferences=loadVideoPreferences(), liveStarting=false, lastDrawTime=null, frameNumber=0, keyedFrameNumber=-1, chromaFailureNotified=false;
@@ -43,7 +43,7 @@ function keyedVideo(video){
   }catch{if(!chromaFailureNotified){chromaFailureNotified=true;toast('Не удалось обработать хромакей: показывается исходное изображение.');}return video;}
 }
 const themeColors = { amber:'#efa15f', violet:'#c99bff', minimal:'#e4e2d9' };
-let audioContext, gain, audioDestination, toastTimer;
+let mixer=null, voiceSourceId='', voiceLevels=Array(16).fill(0), toastTimer;
 function toast(text) { const el = $('#toast'); el.textContent = text; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); }
 function videoFor(stream) { const video = document.createElement('video'); video.srcObject = stream; video.muted = true; video.playsInline = true; video.play().catch(()=>{}); return video; }
 function cover(img, x, y, w, h, crop) { const iw = img.videoWidth || img.naturalWidth || img.width, ih = img.videoHeight || img.naturalHeight || img.height; if (!iw || !ih) return; const r=LumaCore.coverSourceRect(iw,ih,w,h,crop);ctx.drawImage(img,r.x,r.y,r.w,r.h,x,y,w,h); }
@@ -121,7 +121,7 @@ function drawObject(o,color){
       else cover(image,o.x,o.y,o.w,o.h);
     }
     else {ctx.fillStyle='#252320';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.fillStyle='#a6a29a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='20px Arial';ctx.fillText(o.type==='screen'?'Подключите экран':'Подключите камеру',o.x+o.w/2,o.y+o.h/2,o.w-20);}
-    if(o.type==='camera' && !videoPreferences.chromaEnabled){ctx.strokeStyle=color;ctx.lineWidth=4;ctx.strokeRect(o.x+2,o.y+2,o.w-4,o.h-4);}
+    if(o.type==='camera')LumaFrames.drawCamera(ctx,o,LumaFrames.cameraStyle(scene().cameraFrame),color,voiceLevels,videoPreferences.chromaEnabled);
   } else if(o.type==='chat') {
     ctx.fillStyle='rgba(18,17,17,.82)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=color;ctx.font='bold 22px Arial';ctx.fillText('ЧАТ TWITCH',o.x+20,o.y+16,o.w-40);
     ctx.font='18px Arial';let y=o.y+52; for(const m of state.messages.slice(-Math.max(0,Math.floor((o.h-55)/30)))){if(y+25>o.y+o.h)break;const chatColor=LumaCore.viewerColor(m.color,m.login);ctx.fillStyle=chatColor;ctx.shadowColor=LumaCore.isDarkColor(chatColor)?'rgba(255,255,255,.8)':'rgba(0,0,0,.8)';ctx.shadowBlur=4;ctx.fillText(m.user+':',o.x+20,y,Math.min(o.w*.3,120));ctx.fillText(m.text,o.x+Math.min(o.w*.33,145),y,Math.max(10,o.w-Math.min(o.w*.33,145)-15));ctx.shadowBlur=0;y+=30;}
@@ -143,7 +143,8 @@ function draw(timestamp=performance.now()) {
   ctx.setTransform(canvas.width/1280,0,0,canvas.height/720,0,0);
   const w=1280,h=720,color=themeColors[state.theme];ctx.fillStyle='#1c1714';ctx.fillRect(0,0,w,h);const background=getBackgroundImage(scene().background||'studio');if(background?.complete && background.naturalWidth)cover(background,0,0,w,h);
   ctx.fillStyle=state.theme==='violet'?'rgba(35,15,58,.42)':state.theme==='minimal'?'rgba(18,20,19,.44)':'rgba(24,15,10,.42)';ctx.fillRect(0,0,w,h);
-  scene().objects.forEach(o=>drawObject(o,color));
+  voiceLevels=mixer ? mixer.spectrum(voiceSourceId) : Array(16).fill(0);
+  scene().objects.forEach(o=>drawObject(o,color));LumaFrames.drawScene(ctx,LumaFrames.sceneStyle(scene().frame));
   for(const track of manualOutputTracks){try{track.requestFrame();}catch{manualOutputTracks.delete(track);}}
 }
 function getBackgroundImage(id){
@@ -169,10 +170,13 @@ $('#backgroundUpload').onchange=async e=>{
   catch(error){if(preview)URL.revokeObjectURL(preview.url);toast(error.message || 'Не удалось сохранить фон.');}
 };
 backgroundStore.list().then(items=>{for(const item of items){if(typeof item.id!=='string' || !item.id.startsWith('custom:') || !item.blob)continue;const url=URL.createObjectURL(item.blob);backgroundItems.push({id:item.id,name:String(item.name||'Мой фон').slice(0,60),url,custom:true});}renderBackgrounds();}).catch(()=>{toast('Загруженные фоны недоступны: проверьте локальное хранилище.');});
+function renderFrames(){$('#sceneFrame').value=LumaFrames.sceneStyle(scene().frame);$('#cameraFrame').value=LumaFrames.cameraStyle(scene().cameraFrame);}
+$('#sceneFrame').onchange=()=>{scene().frame=LumaFrames.sceneStyle($('#sceneFrame').value);saveScenes();};
+$('#cameraFrame').onchange=()=>{scene().cameraFrame=LumaFrames.cameraStyle($('#cameraFrame').value);saveScenes();};
 function renderScenes(){
   const container=$('#scenes');container.replaceChildren();
   state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>{state.scene=s.id;state.selected=null;renderScenes();renderEditor();};container.append(b);});
-  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();renderBackgrounds();
+  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();renderBackgrounds();renderFrames();
 }
 function renderEditor(){
   $('#editorPanel').hidden=!state.editing;$('#editBtn').classList.toggle('selected',state.editing);$('#editBtn').textContent=state.editing?'✓ Готово':'✎ Редактировать';
@@ -182,7 +186,7 @@ function renderEditor(){
 }
 $('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
 $('#addSceneBtn').onclick=()=>{$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
-$('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,background:'studio',objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
+$('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,background:'studio',frame:'none',cameraFrame:'auto',objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
 $('#deleteSceneBtn').onclick=()=>{if(state.scenes.length===1)return toast('Должна остаться хотя бы одна сцена.');if(!confirm(`Удалить сцену «${scene().name}»?`))return;state.scenes=state.scenes.filter(s=>s.id!==state.scene);state.scene=state.scenes[0].id;state.selected=null;saveScenes();renderScenes();renderEditor();};
 function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},game:state.game?.type==='race'?{x:80,y:45,w:1120,h:630}:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
 $$('[data-add]').forEach(b=>b.onclick=()=>addObject(b.dataset.add));
@@ -248,12 +252,55 @@ cropStage.addEventListener('pointermove',e=>{if(!cropStart||!cropSession)return;
 function cropEnd(){if(!cropStart||!cropSession)return;cropStart=null;if(cropSession.crop.w<.02||cropSession.crop.h<.02){cropSession.crop={x:0,y:0,w:1,h:1};toast('Область слишком мала. Выберите фрагмент ещё раз.');renderCrop();}}
 cropStage.addEventListener('pointerup',cropEnd);cropStage.addEventListener('pointercancel',cropEnd);
 updateSources();
-$('#micBtn').onclick=async()=>{
-  if(state.mic){state.mic.getTracks().forEach(t=>t.stop());state.mic=null; if(audioContext) { await audioContext.close(); audioContext=null; } $('#micState').textContent='Не подключён'; $('#meterFill').style.width='0%'; return;}
-  try { const stream=await navigator.mediaDevices.getUserMedia({audio:true}); state.mic=stream; audioContext=new AudioContext(); const source=audioContext.createMediaStreamSource(stream); gain=audioContext.createGain(); gain.gain.value=$('#volume').value/100; audioDestination=audioContext.createMediaStreamDestination(); const analyser=audioContext.createAnalyser(); analyser.fftSize=256; source.connect(gain);gain.connect(audioDestination);gain.connect(analyser); $('#micState').textContent='Подключён'; const data=new Uint8Array(analyser.frequencyBinCount); const meter=()=>{if(!state.mic)return; analyser.getByteFrequencyData(data); const level=data.reduce((a,b)=>a+b,0)/data.length; $('#meterFill').style.width=Math.min(100,level*2.5)+'%';requestAnimationFrame(meter);};meter(); } catch(e){toast('Не удалось подключить микрофон. Проверьте разрешения системы.');}
+function ensureMixer(){
+  if(!mixer){const context=new AudioContext();mixer=LumaAudio.create(context,item=>{if(voiceSourceId===item.id)voiceSourceId='';renderAudio();toast(`Источник «${item.name}» отключён.`);});}
+  if(mixer.context.state==='suspended')mixer.context.resume().catch(()=>toast('Не удалось включить обработку звука. Проверьте разрешения.'));
+  return mixer;
+}
+async function refreshAudioDevices(){
+  try{const devices=await navigator.mediaDevices.enumerateDevices(),select=$('#audioDevice'),previous=select.value;select.replaceChildren();const def=document.createElement('option');def.value='';def.textContent='Системный вход по умолчанию';select.append(def);let n=0;for(const device of devices){if(device.kind!=='audioinput'||device.deviceId==='default')continue;const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.label||`Аудиовход ${++n}`;select.append(option);}select.value=[...select.options].some(o=>o.value===previous)?previous:'';}
+  catch{toast('Не удалось получить список аудиовходов. Проверьте разрешения.');}
+}
+$('#audioRefresh').onclick=async()=>{
+  try{const permission=await navigator.mediaDevices.getUserMedia({audio:true});permission.getTracks().forEach(t=>t.stop());await refreshAudioDevices();toast('Список аудиовходов обновлён.');}
+  catch{toast('Не удалось получить доступ к аудиовходам. Проверьте разрешение на микрофон.');}
 };
-$('#volume').oninput=()=>{if(gain)gain.gain.value=$('#volume').value/100;};
-function outputStream(){let stream=canvas.captureStream(0);const track=stream.getVideoTracks()[0];if(track && typeof track.requestFrame==='function')manualOutputTracks.add(track);else{stream.getVideoTracks().forEach(t=>t.stop());stream=canvas.captureStream(videoPreferences.fps);}if(state.mic && audioDestination)audioDestination.stream.getAudioTracks().forEach(t=>stream.addTrack(t));return stream;}
+function addedAudio(item){if(!voiceSourceId)voiceSourceId=item.id;renderAudio();}
+$('#audioAdd').onclick=async()=>{
+  const select=$('#audioDevice'),id=select.value,label=select.selectedOptions[0]?.textContent||'Аудиовход';let stream;
+  try{ensureMixer();stream=await navigator.mediaDevices.getUserMedia({audio:{...(id?{deviceId:{exact:id}}:{}),echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});const item=ensureMixer().addStream(label,stream);addedAudio(item);await refreshAudioDevices();}
+  catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось подключить аудиовход. Проверьте устройство и разрешения микрофона.');}
+};
+$('#audioCapture').onclick=async()=>{
+  let stream;try{ensureMixer();stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});if(!stream.getAudioTracks().some(t=>t.readyState!=='ended')){stream.getTracks().forEach(t=>t.stop());toast('Системный звук недоступен. Проверьте разрешения macOS или подключите виртуальный аудиовход.');return;}const item=ensureMixer().addStream('Звук экрана / системы',stream,'system');addedAudio(item);toast('Звук подключён. Проверьте индикатор: некоторые версии macOS могут передавать тишину.');}
+  catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось захватить звук. Проверьте разрешения или используйте виртуальный аудиовход.');}
+};
+$('#musicFile').onchange=async e=>{
+  const file=e.target.files?.[0];e.target.value='';if(!file)return;let url,item,audio;
+  try{ensureMixer();url=URL.createObjectURL(file);audio=new Audio();audio.src=url;audio.loop=true;item=ensureMixer().addElement(`Музыка: ${file.name}`,audio,()=>{audio.pause();audio.removeAttribute('src');audio.load();URL.revokeObjectURL(url);});item.element=audio;addedAudio(item);await audio.play();renderAudio();}
+  catch{if(item)mixer.remove(item.id);else if(url)URL.revokeObjectURL(url);if(voiceSourceId===item?.id)voiceSourceId='';renderAudio();toast('Не удалось воспроизвести этот аудиофайл.');}
+};
+$('#audioMonitor').onchange=e=>{try{ensureMixer().setMonitor(e.target.checked);}catch{e.target.checked=false;toast('Прослушивание недоступно.');}};
+$('#voiceSource').onchange=e=>{voiceSourceId=e.target.value;};
+function renderAudio(){
+  const list=$('#audioSources'),select=$('#voiceSource');list.replaceChildren();select.replaceChildren();const none=document.createElement('option');none.value='';none.textContent='Нет источника';select.append(none);
+  const items=mixer?[...mixer.sources.values()]:[];
+  if(!items.length){const empty=document.createElement('div');empty.className='audio-empty';empty.textContent='Источники ещё не добавлены';list.append(empty);}
+  if(voiceSourceId&&!items.some(item=>item.id===voiceSourceId))voiceSourceId='';
+  for(const item of items){
+    const option=document.createElement('option');option.value=item.id;option.textContent=item.name;select.append(option);
+    const row=document.createElement('div');row.className='mixer-item';const head=document.createElement('div');head.className='mixer-head';const name=document.createElement('span');name.className='mixer-name';name.textContent=item.name;name.title=item.name;head.append(name);
+    if(item.element){const play=document.createElement('button');play.type='button';play.className='small-button';play.textContent=item.element.paused?'▶':'Ⅱ';play.title=item.element.paused?'Воспроизвести':'Пауза';play.onclick=async()=>{try{if(item.element.paused)await item.element.play();else item.element.pause();renderAudio();}catch{toast('Не удалось воспроизвести аудиофайл.');}};head.append(play);}
+    const mute=document.createElement('button');mute.type='button';mute.className='small-button'+(item.muted?' muted':'');mute.textContent=item.muted?'Включить':'Мьют';mute.setAttribute('aria-label',`${item.muted?'Включить':'Выключить'} звук: ${item.name}`);mute.onclick=()=>{mixer.setMuted(item.id,!item.muted);renderAudio();};head.append(mute);
+    const remove=document.createElement('button');remove.type='button';remove.className='small-button';remove.textContent='×';remove.title='Удалить источник';remove.setAttribute('aria-label',`Удалить источник ${item.name}`);remove.onclick=()=>{mixer.remove(item.id);if(voiceSourceId===item.id)voiceSourceId='';renderAudio();};head.append(remove);row.append(head);
+    const volume=document.createElement('div');volume.className='mixer-volume';const slider=document.createElement('input');slider.type='range';slider.min='0';slider.max='100';slider.value=String(Math.round(item.volume*100));slider.setAttribute('aria-label',`Громкость ${item.name}`);const value=document.createElement('span');value.textContent=slider.value+'%';slider.oninput=()=>{mixer.setVolume(item.id,Number(slider.value)/100);value.textContent=slider.value+'%';};volume.append(slider,value);row.append(volume);
+    const meter=document.createElement('div');meter.className='mixer-meter';const fill=document.createElement('span');fill.dataset.meterId=item.id;meter.append(fill);row.append(meter);list.append(row);
+  }
+  select.value=voiceSourceId;
+}
+function updateAudioMeters(){if(!mixer)return;for(const el of $$('.mixer-meter span')){const levels=mixer.spectrum(el.dataset.meterId,8);el.style.width=Math.min(100,Math.max(...levels)*100)+'%';}}
+setInterval(updateAudioMeters,120);refreshAudioDevices();
+function outputStream(){const activeMixer=ensureMixer();let stream=canvas.captureStream(0);const track=stream.getVideoTracks()[0];if(track && typeof track.requestFrame==='function')manualOutputTracks.add(track);else{stream.getVideoTracks().forEach(t=>t.stop());stream=canvas.captureStream(videoPreferences.fps);}activeMixer.destination.stream.getAudioTracks().forEach(t=>stream.addTrack(t));return stream;}
 function stopOutputStream(stream){stream?.getVideoTracks().forEach(t=>{manualOutputTracks.delete(t);t.stop();});}
 function makeRecorder(stream){ const mime=['video/webm;codecs=vp8,opus','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));return new MediaRecorder(stream, mime?{mimeType:mime,videoBitsPerSecond:videoPreferences.bitrateKbps*1300}:undefined); }
 $('#recordBtn').onclick=()=>{

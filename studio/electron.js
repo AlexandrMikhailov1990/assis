@@ -7,11 +7,11 @@ const pickers = new Map();
 ipcMain.on('luma:choose-source', (event, index) => {
   const pending = pickers.get(event.sender.id);
   if (!pending || !Number.isInteger(index) || index < 0 || index >= pending.sources.length) return;
-  pending.finish({ video: pending.sources[index] });
+  pending.finish({ video: pending.sources[index], ...(pending.audioRequested ? {audio:'loopback'} : {}) });
 });
 ipcMain.on('luma:cancel-source', event => pickers.get(event.sender.id)?.finish({}));
 
-async function chooseDisplaySource(callback) {
+async function chooseDisplaySource(request, callback) {
   try {
     const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 240, height: 135 } });
     if (!sources.length || !mainWindow || mainWindow.isDestroyed()) return callback({});
@@ -29,7 +29,7 @@ async function chooseDisplaySource(callback) {
       callback(choice);
       if (!picker.isDestroyed()) picker.close();
     };
-    pickers.set(id, { sources, finish });
+    pickers.set(id, { sources, finish, audioRequested: request.audioRequested });
     picker.on('closed', () => finish({}));
     picker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     const pickerUrl = `http://127.0.0.1:${server.address().port}/picker.html`;
@@ -49,7 +49,7 @@ app.whenReady().then(() => {
   server = require('./server');
   server.on('error', () => { dialog.showErrorBox('Luma Studio', 'Не удалось открыть студию. Возможно, порт 4173 уже занят. Закройте другую копию Luma Studio и попробуйте снова.'); app.quit(); });
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(['media', 'display-capture'].includes(permission)));
-  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => chooseDisplaySource(callback), { useSystemPicker: true });
+  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => chooseDisplaySource(request, callback), { useSystemPicker: true });
   mainWindow = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const loadStudio = () => {
     const base = `http://127.0.0.1:${server.address().port}/`;
