@@ -146,7 +146,6 @@ function drawObject(o,color){
       ctx.restore();
     }
     else {ctx.fillStyle='#252320';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.fillStyle='#a6a29a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='20px Arial';ctx.fillText(o.type==='screen'?'Подключите экран':'Подключите камеру',o.x+o.w/2,o.y+o.h/2,o.w-20);}
-    if(o.type==='camera')LumaFrames.drawCamera(ctx,o,LumaFrames.cameraStyle(scene().cameraFrame),color,voiceLevels,videoPreferences.chromaEnabled,scene().voiceSettings);
   } else if(o.type==='chat-line') {
     drawChatLine(o,state.messages[state.messages.length-1],color);
   } else if(o.type==='chat') {
@@ -160,6 +159,8 @@ function drawObject(o,color){
     ctx.font=`${Math.max(13,Math.min(22,o.h*.10))}px Arial`;ctx.fillStyle='#e7c8ab';const hint=state.game ? state.game.winner ? `Победитель: ${state.game.winner} · Ответ: ${state.game.answer}` : state.game.type==='guess'?'Напишите в чат: !число 5':'Напишите в чат: !ответ ваш ответ' : 'Ожидаем новый раунд';ctx.fillText(hint,o.x+o.w/2,o.y+o.h*.72,o.w-30);
   }
   ctx.restore();
+  // Draw the camera frame after restoring the object clip so its visualizer can extend above it.
+  if(o.type==='camera')LumaFrames.drawCamera(ctx,o,LumaFrames.cameraStyle(scene().cameraFrame),color,voiceLevels,videoPreferences.chromaEnabled,scene().voiceSettings);
 }
 function draw(timestamp=performance.now()) {
   requestAnimationFrame(draw);

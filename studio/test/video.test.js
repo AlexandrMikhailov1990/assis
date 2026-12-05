@@ -52,7 +52,14 @@ test('mirror transforms camera image only, with and without crop and chroma',()=
  for(const crop of [null,{x:.1,y:.2,w:.4,h:.4}])for(const chroma of [false,true]){
   const calls=[];let depth=0;const ctx=new Proxy({save(){depth++},restore(){depth--},translate(...args){calls.push(['translate',depth,...args])},scale(...args){calls.push(['scale',depth,...args])},drawImage(){calls.push(['image',depth])},fillRect(){}},{get:(o,k)=>o[k]||(()=>{})});
   const input={readyState:4,videoWidth:1000,videoHeight:500},keyed={width:1000,height:500};const sandbox={ctx,LumaCore:core,state:{camera:{video:input,crop},screen:{video:input},game:null},videoPreferences:{chromaEnabled:chroma,mirrorCamera:true},LumaFrames:{cameraStyle:()=> 'voice',drawCamera(){calls.push(['frame',depth])}},scene:()=>({}),voiceLevels:[],keyedVideo:()=>keyed,cover(){calls.push(['cover',depth])}};
-  vm.runInNewContext(body,sandbox);sandbox.drawObject({type:'camera',x:25,y:50,w:200,h:200},'#fff');assert.deepEqual(calls.find(x=>x[0]==='translate'),['translate',2,250,0]);assert.deepEqual(calls.find(x=>x[0]==='scale'),['scale',2,-1,1]);assert.equal(calls.find(x=>x[0]==='frame')[1],1);assert.equal(depth,0);
+  vm.runInNewContext(body,sandbox);sandbox.drawObject({type:'camera',x:25,y:50,w:200,h:200},'#fff');assert.deepEqual(calls.find(x=>x[0]==='translate'),['translate',2,250,0]);assert.deepEqual(calls.find(x=>x[0]==='scale'),['scale',2,-1,1]);assert.equal(calls.find(x=>x[0]==='frame')[1],0);assert.equal(depth,0);
   calls.length=0;sandbox.drawObject({type:'screen',x:25,y:50,w:200,h:200},'#fff');assert(!calls.some(x=>x[0]==='scale'||x[0]==='translate'));assert.equal(depth,0);
  }
+});
+
+test('camera frame and voice visualizer are drawn outside the object clip',()=>{
+ const app=fs.readFileSync(require.resolve('../public/app.js'),'utf8'),body=app.slice(app.indexOf('function drawObject('),app.indexOf('function draw('));let depth=0,clipped=false,clipAtFrame=null;const stack=[];
+ const ctx=new Proxy({save(){stack.push(clipped);depth++},restore(){clipped=stack.pop();depth--},clip(){clipped=true},fillRect(){},fillText(){}},{get:(o,k)=>o[k]||(()=>{})});
+ const sandbox={ctx,LumaCore:core,state:{camera:null,game:null},videoPreferences:{chromaEnabled:false},LumaFrames:{cameraStyle:()=> 'voice',drawCamera(){clipAtFrame=clipped}},scene:()=>({}),voiceLevels:[]};
+ vm.runInNewContext(body,sandbox);sandbox.drawObject({type:'camera',x:20,y:50,w:300,h:200},'#fff');assert.equal(clipAtFrame,false);assert.equal(depth,0);
 });

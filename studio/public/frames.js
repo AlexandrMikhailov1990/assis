@@ -20,11 +20,11 @@
     if(style==='neon'){ctx.shadowBlur=10;ctx.shadowColor='#af7cff';}
     ctx.strokeRect(o.x+ctx.lineWidth/2,o.y+ctx.lineWidth/2,o.w-ctx.lineWidth,o.h-ctx.lineWidth);
     if(style==='voice'){
-      const values=Array.isArray(levels)&&levels.length?levels.slice(0,64):Array(16).fill(0),padding=Math.min(8,o.w*.04),gap=Math.max(.5,Math.min(o.w*.006,(o.w-padding*2)/(values.length*2))),barW=Math.max(0,(o.w-padding*2-gap*(values.length-1))/values.length),maxH=Math.max(2,Math.min(o.h*.25,42)),base=o.y+ctx.lineWidth;
+      const values=Array.isArray(levels)&&levels.length?levels.slice(0,64):Array(16).fill(0),padding=Math.min(8,o.w*.04),gap=Math.max(.5,Math.min(o.w*.006,(o.w-padding*2)/(values.length*2))),barW=Math.max(0,(o.w-padding*2-gap*(values.length-1))/values.length),maxH=Math.max(2,Math.min(o.h*.25,42)),base=o.y;
       const options=voiceSettings(voiceOptions);
       if(options.mode==='gradient'){const gradient=ctx.createLinearGradient(o.x,0,o.x+o.w,0);gradient.addColorStop(0,options.start);gradient.addColorStop(1,options.end);ctx.fillStyle=gradient;}else ctx.fillStyle=options.start;
-      // Bars start at the upper frame and grow downward over the camera, without a background.
-      values.forEach((value,i)=>{const level=Number.isFinite(value)?Math.max(0,Math.min(1,value)):0,h=2+level*(maxH-2);ctx.fillRect(o.x+padding+i*(barW+gap),base,barW,h);});
+      // Bars rest on the top edge and grow upward, with no background.
+      values.forEach((value,i)=>{const level=Number.isFinite(value)?Math.max(0,Math.min(1,value)):0,h=2+level*(maxH-2);ctx.fillRect(o.x+padding+i*(barW+gap),base-h,barW,h);});
     }
     ctx.restore();
   }
