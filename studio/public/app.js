@@ -54,7 +54,7 @@ function keyedVideo(video){
   }catch{if(!chromaFailureNotified){chromaFailureNotified=true;toast('Не удалось обработать хромакей: показывается исходное изображение.');}return video;}
 }
 const themeColors = { amber:'#efa15f', violet:'#c99bff', minimal:'#e4e2d9' };
-let renderedFrames=0, mixer=null, voiceSourceId='', voiceLevels=Array(16).fill(0), toastTimer;
+let renderedFrames=0, mixer=null, voiceSourceId='', audioTestSourceId='', voiceLevels=Array(16).fill(0), toastTimer;
 function toast(text) { const el = $('#toast'); el.textContent = text; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); }
 function videoFor(stream) { const video = document.createElement('video'); video.srcObject = stream; video.muted = true; video.playsInline = true; video.play().catch(()=>{}); return video; }
 function cover(img, x, y, w, h, crop) { const iw = img.videoWidth || img.naturalWidth || img.width, ih = img.videoHeight || img.naturalHeight || img.height; if (!iw || !ih) return; const r=LumaCore.coverSourceRect(iw,ih,w,h,crop);ctx.drawImage(img,r.x,r.y,r.w,r.h,x,y,w,h); }
@@ -329,7 +329,7 @@ function setSource(kind,stream,mode,crop=null) {
 }
 async function connectVideo(kind) {
   try {
-    const stream = kind==='screen' ? await navigator.mediaDevices.getDisplayMedia({video:true,audio:false}) : await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+    const stream = kind==='screen' ? await navigator.mediaDevices.getDisplayMedia(LumaVideo.displayOptions()) : await navigator.mediaDevices.getUserMedia({video:true,audio:false});
     setSource(kind,stream,kind==='screen'?'screen':'camera');
     toast('Источник подключён. Он используется в соответствующих объектах на всех сценах.');
   } catch(e) { toast('Источник не изменён. Проверьте разрешения системы или повторите выбор.'); }
@@ -342,6 +342,7 @@ function updateSources(){
   const screen=!!state.screen, camera=state.camera?.mode==='camera', fragment=state.camera?.mode==='window';
   $('#screenState').textContent=screen?'Подключён · нажмите, чтобы отключить':'Не подключён';$('#screenBtn .source-add').textContent=screen?'✓':'+';
   $('#cameraState').textContent=camera?'Подключена · нажмите, чтобы отключить':fragment?'Заменена фрагментом окна':'Не подключена';$('#cameraBtn .source-add').textContent=camera?'✓':'+';
+  const cursorReports=[];if(screen)cursorReports.push('Экран: '+LumaVideo.cursorStatus(state.screen.stream));if(fragment)cursorReports.push('Окно вместо камеры: '+LumaVideo.cursorStatus(state.camera.stream));$('#cursorHint').textContent=cursorReports.join(' ')||'При захвате экрана или окна студия запрашивает скрытие курсора, но система может его проигнорировать.';
   $('#fragmentState').textContent=fragment?'Подключено · нажмите, чтобы выбрать другое окно':'Выберите окно и фрагмент';$('#fragmentBtn .source-add').textContent=fragment?'✓':'+';$('#fragmentActions').hidden=!fragment;
 }
 $('#screenBtn').onclick=()=>toggleVideo('screen');$('#cameraBtn').onclick=()=>toggleVideo('camera');
@@ -356,7 +357,7 @@ function showCrop(stream,existing){
   cropStage.style.aspectRatio='16 / 9';cropStage.style.width='100%';cropVideo.play().catch(()=>{});renderCrop();cropDialog.showModal();
 }
 $('#fragmentBtn').onclick=async()=>{
-  try {const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});showCrop(stream,false);}
+  try {const stream=await navigator.mediaDevices.getDisplayMedia(LumaVideo.displayOptions());showCrop(stream,false);}
   catch {toast('Окно не выбрано. Проверьте разрешение на запись экрана в macOS.');}
 };
 $('#editCropBtn').onclick=()=>{if(state.camera?.mode==='window')showCrop(state.camera.stream,true);};
@@ -377,21 +378,35 @@ function ensureMixer(){
   return mixer;
 }
 async function refreshAudioDevices(){
-  try{const devices=await navigator.mediaDevices.enumerateDevices(),select=$('#audioDevice'),previous=select.value;select.replaceChildren();const def=document.createElement('option');def.value='';def.textContent='Системный вход по умолчанию';select.append(def);let n=0;for(const device of devices){if(device.kind!=='audioinput'||device.deviceId==='default')continue;const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.label||`Аудиовход ${++n}`;select.append(option);}select.value=[...select.options].some(o=>o.value===previous)?previous:'';}
+  try{const devices=await navigator.mediaDevices.enumerateDevices(),select=$('#audioDevice'),previous=select.value;select.replaceChildren();const def=document.createElement('option');def.value='';def.textContent='Аудиовход по умолчанию (не звук компьютера)';select.append(def);let n=0;for(const device of devices){if(device.kind!=='audioinput'||device.deviceId==='default')continue;const option=document.createElement('option');option.value=device.deviceId;option.textContent=device.label||`Аудиовход ${++n}`;select.append(option);}select.value=[...select.options].some(o=>o.value===previous)?previous:'';}
   catch{toast('Не удалось получить список аудиовходов. Проверьте разрешения.');}
 }
 $('#audioRefresh').onclick=async()=>{
   try{const permission=await navigator.mediaDevices.getUserMedia({audio:true});permission.getTracks().forEach(t=>t.stop());await refreshAudioDevices();toast('Список аудиовходов обновлён.');}
   catch{toast('Не удалось получить доступ к аудиовходам. Проверьте разрешение на микрофон.');}
 };
-function addedAudio(item){if(!voiceSourceId)voiceSourceId=item.id;renderAudio();}
-$('#audioAdd').onclick=async()=>{
-  const select=$('#audioDevice'),id=select.value,label=select.selectedOptions[0]?.textContent||'Аудиовход';let stream;
-  try{ensureMixer();stream=await navigator.mediaDevices.getUserMedia({audio:{...(id?{deviceId:{exact:id}}:{}),echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});const item=ensureMixer().addStream(label,stream);addedAudio(item);await refreshAudioDevices();}
-  catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось подключить аудиовход. Проверьте устройство и разрешения микрофона.');}
+function addedAudio(item){if(!voiceSourceId)voiceSourceId=item.id;audioTestSourceId=item.id;renderAudio();}
+async function addAudioInput(id,label){
+  if(id && mixer && [...mixer.sources.values()].some(item=>item.deviceId===id)){toast('Этот аудиовход уже добавлен в микшер.');return false;}
+  let stream;try{ensureMixer();stream=await navigator.mediaDevices.getUserMedia({audio:{...(id?{deviceId:{exact:id}}:{}),echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});const item=ensureMixer().addStream(label,stream);item.deviceId=id;addedAudio(item);await refreshAudioDevices();return true;}
+  catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось подключить аудиовход. Проверьте устройство и разрешения микрофона.');return false;}
+}
+$('#audioAdd').onclick=()=>{const select=$('#audioDevice');return addAudioInput(select.value,select.selectedOptions[0]?.textContent||'Аудиовход');};
+$('#gameAudioHelpBtn').onclick=()=>$('#gameAudioDialog').showModal();$('#closeGameAudio').onclick=()=>$('#gameAudioDialog').close();
+$('#connectBlackHole').onclick=async()=>{
+  const button=$('#connectBlackHole'),status=$('#gameAudioStatus');button.disabled=true;status.textContent='Ищем BlackHole…';let permission;
+  try{
+    permission=await navigator.mediaDevices.getUserMedia({audio:true,video:false});permission.getTracks().forEach(t=>t.stop());permission=null;
+    const devices=await navigator.mediaDevices.enumerateDevices(),candidates=devices.filter(d=>d.kind==='audioinput' && d.deviceId && /blackhole/i.test(d.label));
+    if(!candidates.length){status.textContent='BlackHole не найден. Установите BlackHole 2ch, затем обновите список и повторите.';return;}
+    const device=candidates.find(d=>/blackhole\s*2ch/i.test(d.label))||candidates[0];
+    if(await addAudioInput(device.deviceId,`Звук компьютера · ${device.label}`)){status.textContent='Источник добавлен. Включите звук игры и проверьте сигнал в микшере.';$('#gameAudioDialog').close();$('#audioTestResult').textContent='Включите звук игры и нажмите «Проверить звук» для выбранного источника.';}
+    else status.textContent='Проверьте микшер: источник уже добавлен или доступ к нему не разрешён.';
+  }catch{status.textContent='Не удалось получить список аудиовходов. Разрешите доступ к микрофону в macOS и повторите.';}
+  finally{permission?.getTracks().forEach(t=>t.stop());button.disabled=false;}
 };
 $('#audioCapture').onclick=async()=>{
-  let stream;try{ensureMixer();stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:true});if(!stream.getAudioTracks().some(t=>t.readyState!=='ended')){stream.getTracks().forEach(t=>t.stop());toast('Системный звук недоступен. Проверьте разрешения macOS или подключите виртуальный аудиовход.');return;}const item=ensureMixer().addStream('Звук экрана / системы',stream,'system');addedAudio(item);toast('Звук подключён. Проверьте индикатор: некоторые версии macOS могут передавать тишину.');}
+  let stream;try{ensureMixer();stream=await navigator.mediaDevices.getDisplayMedia(LumaVideo.displayOptions(true));if(!stream.getAudioTracks().some(t=>t.readyState!=='ended')){stream.getTracks().forEach(t=>t.stop());toast('Системный звук недоступен. Проверьте разрешения macOS или подключите виртуальный аудиовход.');return;}const item=ensureMixer().addStream('Звук экрана / системы',stream,'system');addedAudio(item);toast('Звук подключён. Проверьте индикатор: некоторые версии macOS могут передавать тишину.');}
   catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось захватить звук. Проверьте разрешения или используйте виртуальный аудиовход.');}
 };
 $('#musicFile').onchange=async e=>{
@@ -401,21 +416,22 @@ $('#musicFile').onchange=async e=>{
 };
 $('#audioMonitor').onchange=e=>{try{ensureMixer().setMonitor(e.target.checked);}catch{e.target.checked=false;toast('Прослушивание недоступно.');}};
 $('#voiceSource').onchange=e=>{voiceSourceId=e.target.value;};
+$('#audioTestSource').onchange=e=>{audioTestSourceId=e.target.value;};
 let audioTestTimer=null;
 $('#audioTest').onclick=()=>{
-  clearInterval(audioTestTimer);const item=mixer?.sources.get(voiceSourceId),output=$('#audioTestResult');
-  if(!item){output.textContent='Сначала выберите подключённый источник для визуализатора.';return;}
+  clearInterval(audioTestTimer);const item=mixer?.sources.get(audioTestSourceId),output=$('#audioTestResult');
+  if(!item){output.textContent='Сначала выберите подключённый источник для проверки.';return;}
   if(item.muted||item.volume===0){output.textContent='Источник заглушён или громкость равна нулю. Включите звук и повторите проверку.';return;}
   let samples=0,peak=0;output.textContent='Проверяем 5 секунд. Включите музыку или говорите в микрофон…';
   audioTestTimer=setInterval(()=>{if(!mixer.sources.has(item.id)){clearInterval(audioTestTimer);output.textContent='Источник отключён во время проверки.';return;}peak=Math.max(peak,...mixer.spectrum(item.id));if(++samples>=25){clearInterval(audioTestTimer);output.textContent=peak>.04?'Сигнал обнаружен. Сделайте пробную запись и проверьте уровень и эхо.':'Сигнал не обнаружен. Проверьте источник, громкость и разрешения macOS; для системного звука может понадобиться виртуальный вход.';}},200);
 };
 function renderAudio(){
-  const list=$('#audioSources'),select=$('#voiceSource');list.replaceChildren();select.replaceChildren();const none=document.createElement('option');none.value='';none.textContent='Нет источника';select.append(none);
+  const list=$('#audioSources'),select=$('#voiceSource'),testSelect=$('#audioTestSource');list.replaceChildren();select.replaceChildren();testSelect.replaceChildren();const none=document.createElement('option');none.value='';none.textContent='Нет источника';select.append(none);const testNone=document.createElement('option');testNone.value='';testNone.textContent='Нет источника';testSelect.append(testNone);
   const items=mixer?[...mixer.sources.values()]:[];
   if(!items.length){const empty=document.createElement('div');empty.className='audio-empty';empty.textContent='Источники ещё не добавлены';list.append(empty);}
-  if(voiceSourceId&&!items.some(item=>item.id===voiceSourceId))voiceSourceId='';
+  if(voiceSourceId&&!items.some(item=>item.id===voiceSourceId))voiceSourceId='';if(audioTestSourceId&&!items.some(item=>item.id===audioTestSourceId))audioTestSourceId='';
   for(const item of items){
-    const option=document.createElement('option');option.value=item.id;option.textContent=item.name;select.append(option);
+    const option=document.createElement('option');option.value=item.id;option.textContent=item.name;select.append(option);const testOption=document.createElement('option');testOption.value=item.id;testOption.textContent=item.name;testSelect.append(testOption);
     const row=document.createElement('div');row.className='mixer-item';const head=document.createElement('div');head.className='mixer-head';const name=document.createElement('span');name.className='mixer-name';name.textContent=item.name;name.title=item.name;head.append(name);
     if(item.element){const play=document.createElement('button');play.type='button';play.className='small-button';play.textContent=item.element.paused?'▶':'Ⅱ';play.title=item.element.paused?'Воспроизвести':'Пауза';play.onclick=async()=>{try{if(item.element.paused)await item.element.play();else item.element.pause();renderAudio();}catch{toast('Не удалось воспроизвести аудиофайл.');}};head.append(play);}
     const mute=document.createElement('button');mute.type='button';mute.className='small-button'+(item.muted?' muted':'');mute.textContent=item.muted?'Включить':'Мьют';mute.setAttribute('aria-label',`${item.muted?'Включить':'Выключить'} звук: ${item.name}`);mute.onclick=()=>{mixer.setMuted(item.id,!item.muted);renderAudio();};head.append(mute);
@@ -423,7 +439,7 @@ function renderAudio(){
     const volume=document.createElement('div');volume.className='mixer-volume';const slider=document.createElement('input');slider.type='range';slider.min='0';slider.max='100';slider.value=String(Math.round(item.volume*100));slider.setAttribute('aria-label',`Громкость ${item.name}`);const value=document.createElement('span');value.textContent=slider.value+'%';slider.oninput=()=>{mixer.setVolume(item.id,Number(slider.value)/100);value.textContent=slider.value+'%';};volume.append(slider,value);row.append(volume);
     const meter=document.createElement('div');meter.className='mixer-meter';const fill=document.createElement('span');fill.dataset.meterId=item.id;meter.append(fill);row.append(meter);list.append(row);
   }
-  select.value=voiceSourceId;
+  select.value=voiceSourceId;testSelect.value=audioTestSourceId;
 }
 function updateAudioMeters(){if(!mixer)return;for(const el of $$('.mixer-meter span')){const levels=mixer.spectrum(el.dataset.meterId,8);el.style.width=Math.min(100,Math.max(...levels)*100)+'%';}}
 setInterval(updateAudioMeters,120);refreshAudioDevices();

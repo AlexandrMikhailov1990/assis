@@ -63,3 +63,8 @@ test('camera frame and voice visualizer are drawn outside the object clip',()=>{
  const sandbox={ctx,LumaCore:core,state:{camera:null,game:null},videoPreferences:{chromaEnabled:false},LumaFrames:{cameraStyle:()=> 'voice',drawCamera(){clipAtFrame=clipped}},scene:()=>({}),voiceLevels:[]};
  vm.runInNewContext(body,sandbox);sandbox.drawObject({type:'camera',x:20,y:50,w:300,h:200},'#fff');assert.equal(clipAtFrame,false);assert.equal(depth,0);
 });
+
+test('display capture requests cursor suppression but never assumes unsupported settings succeeded',()=>{
+ assert.deepEqual(video.displayOptions(),{video:{cursor:'never'},audio:false});assert.deepEqual(video.displayOptions(true),{video:{cursor:'never'},audio:true});
+ const stream=value=>({getVideoTracks:()=>[{getSettings:()=>value}]});assert.match(video.cursorStatus(stream({cursor:'never'})),/сообщает/);assert.match(video.cursorStatus(stream({cursor:'always'})),/не подтверждено/);assert.match(video.cursorStatus(stream({})),/не подтверждено/);assert.match(video.cursorStatus(null),/не подтверждено/);
+});

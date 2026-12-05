@@ -7,6 +7,13 @@
     return {resolution:String(resolution),width:size.width,height:size.height,fps:rate,bitrateKbps:bitrates[String(resolution)][rate]};
   }
   function encoderArgs(video){return ['-b:v',`${video.bitrateKbps}k`,'-maxrate',`${video.bitrateKbps}k`,'-bufsize',`${video.bitrateKbps*2}k`,'-r',String(video.fps),'-g',String(video.fps*2)];}
+  // This is an optional capture preference: browsers/Electron can ignore it.
+  function displayOptions(audio=false){return {video:{cursor:'never'},audio:!!audio};}
+  function cursorStatus(stream){
+    let cursor;try{cursor=stream?.getVideoTracks?.()[0]?.getSettings?.().cursor;}catch{}
+    if(cursor==='never')return 'Источник сообщает, что системный указатель скрыт. Курсор, нарисованный самой игрой, может оставаться видимым.';
+    return 'Скрытие указателя не подтверждено: macOS или браузер могут показывать его в захвате. Проверьте пробную запись; курсор игры тоже может оставаться видимым.';
+  }
   // Green dominance works across a range of lighting levels.
   // Sensitivity lowers the dominance required; a soft transition retains natural edges.
   function applyGreenKey(pixels,sensitivity){
@@ -19,5 +26,5 @@
     }
     return pixels;
   }
-  return {settings,encoderArgs,applyGreenKey};
+  return {settings,encoderArgs,displayOptions,cursorStatus,applyGreenKey};
 });
