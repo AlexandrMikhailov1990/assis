@@ -50,7 +50,7 @@ app.whenReady().then(() => {
   server.on('error', () => { dialog.showErrorBox('Luma Studio', 'Не удалось открыть студию. Возможно, порт 4173 уже занят. Закройте другую копию Luma Studio и попробуйте снова.'); app.quit(); });
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(['media', 'display-capture'].includes(permission)));
   session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => chooseDisplaySource(callback), { useSystemPicker: true });
-  mainWindow = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  mainWindow = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
   const loadStudio = () => {
     const base = `http://127.0.0.1:${server.address().port}/`;
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { WebSocketServer, WebSocket } = require('ws');
+const { settings: videoSettings, encoderArgs } = require('./public/video-settings');
 
 const root = path.join(__dirname, 'public');
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
@@ -36,6 +37,9 @@ wss.on('connection', (socket, req) => {
       let config;
       try { config = JSON.parse(data.toString()); } catch { return socket.close(1003, 'Invalid configuration'); }
       if (!Array.isArray(config.destinations) || !config.destinations.length || config.destinations.length > 3) return socket.close(1008, 'Invalid destinations');
+      let video;
+      try { video = config.video === undefined ? videoSettings('720',30) : videoSettings(config.video?.resolution,config.video?.fps); }
+      catch { return socket.close(1008, 'Invalid video settings'); }
       const urls = [];
       for (const d of config.destinations) {
         try {
@@ -46,7 +50,7 @@ wss.on('connection', (socket, req) => {
       }
       started = true;
       for (const url of urls) {
-        const p = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-b:v', '3000k', '-maxrate', '3000k', '-bufsize', '6000k', '-g', '60', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-f', 'flv', url], { stdio: ['pipe', 'ignore', 'pipe'] });
+        const p = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-i', 'pipe:0', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', ...encoderArgs(video), '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-f', 'flv', url], { stdio: ['pipe', 'ignore', 'pipe'] });
         encoders.push(p);
         p.stderr.on('data', () => {}); // Encoder errors can include stream keys; never log them.
         p.stdin.on('error', () => {});

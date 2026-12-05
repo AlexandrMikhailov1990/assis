@@ -51,7 +51,7 @@ test('race horses and labels use each Twitch viewer color', () => {
 
 test('scene chat uses the same user color for nickname and message', () => {
   const code=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8');
-  const body=code.slice(code.indexOf('function drawObject('),code.indexOf('function draw()'));
+  const body=code.slice(code.indexOf('function drawObject('),code.indexOf('function draw('));
   const fills=[];const target={fillText(value){fills.push({value:String(value),color:this.fillStyle});}};
   const ctx=new Proxy(target,{get:(target,key)=>target[key] || (()=>{})});
   const sandbox={ctx,LumaCore:core,state:{game:null,messages:[{user:'Alice',login:'alice',text:'Hello',color:'#FF00AA'}]},rounded:()=>{}};
