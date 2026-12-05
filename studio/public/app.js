@@ -1,6 +1,7 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const canvas = $('#preview'), ctx = canvas.getContext('2d');
+LumaPanels.init();
 const backgroundItems=LumaBackgrounds.presets.map(item=>({...item}));
 const backgroundStore=LumaBackgrounds.createStore(globalThis.indexedDB);
 const backgroundImages=new Map();
@@ -14,6 +15,14 @@ function loadScenes(){
 }
 const scenes=loadScenes(); if(!scenes.length) scenes.push(...LumaCore.defaultScenes());
 const state = { scene:scenes[0].id, scenes, theme:'amber', screen:null, camera:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null, editing:false, selected:null, chatSocket:null, messages:[], game:null };
+// Each studio instance has a private, ephemeral channel; only scene names/IDs travel over it.
+let scenePanelToken='',scenePanelChannel=null,scenePanelWindow=null;
+try{if(globalThis.crypto?.getRandomValues && typeof BroadcastChannel==='function'){const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);scenePanelToken=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');scenePanelChannel=new BroadcastChannel(`luma-scenes-${scenePanelToken}`);}}catch{}
+function broadcastScenes(){scenePanelChannel?.postMessage({type:'snapshot',active:state.scene,scenes:state.scenes.map(s=>({id:s.id,name:s.name}))});}
+if(scenePanelChannel)scenePanelChannel.onmessage=e=>{const message=e.data;if(message?.type==='request')broadcastScenes();else if(message?.type==='select' && typeof message.id==='string' && state.scenes.some(s=>s.id===message.id))switchScene(message.id);};
+setInterval(()=>{if(scenePanelChannel)broadcastScenes();},3000);
+addEventListener('pagehide',()=>{scenePanelChannel?.close();if(scenePanelWindow && !scenePanelWindow.closed)scenePanelWindow.close();});
+
 const BRAND_STORAGE='luma-show-brand-v1';
 let showBrand=true;try{showBrand=localStorage.getItem(BRAND_STORAGE)!=='false';}catch{}
 const VIDEO_STORAGE='luma-video-v1';
@@ -51,7 +60,7 @@ function videoFor(stream) { const video = document.createElement('video'); video
 function cover(img, x, y, w, h, crop) { const iw = img.videoWidth || img.naturalWidth || img.width, ih = img.videoHeight || img.naturalHeight || img.height; if (!iw || !ih) return; const r=LumaCore.coverSourceRect(iw,ih,w,h,crop);ctx.drawImage(img,r.x,r.y,r.w,r.h,x,y,w,h); }
 function scene(){return state.scenes.find(s=>s.id===state.scene) || state.scenes[0];}
 function selectedObject(){return scene().objects.find(o=>o.id===state.selected);}
-function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.scenes));}catch{toast('Не удалось сохранить сцены в локальном хранилище.');}}
+function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.scenes));}catch{toast('Не удалось сохранить сцены в локальном хранилище.');}broadcastScenes();}
 function uid(){return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,9)}`;}
 const objectLabels={text:'Текст',screen:'Экран',camera:'Камера',chat:'Чат','chat-line':'Чат в строку',game:'Игра'};
 function rounded(x,y,w,h,r=12){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
@@ -210,9 +219,10 @@ $('#sceneFrame').onchange=()=>{scene().frame=LumaFrames.sceneStyle($('#sceneFram
 $('#cameraFrame').onchange=()=>{scene().cameraFrame=LumaFrames.cameraStyle($('#cameraFrame').value);saveScenes();renderFrames();};
 function renderScenes(){
   const container=$('#scenes');container.replaceChildren();
-  state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>{state.scene=s.id;state.selected=null;renderScenes();renderEditor();};container.append(b);});
-  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();renderBackgrounds();renderFrames();
+  state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>switchScene(s.id);container.append(b);});
+  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();renderBackgrounds();renderFrames();broadcastScenes();
 }
+function switchScene(id){if(!state.scenes.some(s=>s.id===id))return;const dialog=$('#objectSettingsDialog');if(dialog?.open)dialog.close();state.scene=id;state.selected=null;renderScenes();renderEditor();}
 function objectName(o){return objectLabels[o.type]+(o.type==='text'?`: ${o.text.slice(0,24)}`:'')+(o.type==='game'&&!LumaCore.isSceneObjectVisible(o,state.game)?' (скрыта)':'');}
 function renderLayers(){
   const objects=scene().objects,list=$('#layerList');list.replaceChildren();
@@ -229,8 +239,8 @@ function renderEditor(){
   renderLayers();const o=selectedObject();$('#objectText').hidden=!o || o.type!=='text';if(o?.type==='text')$('#objectText').value=o.text;$('#deleteObjectBtn').disabled=!o;$('#configureObjectBtn').disabled=!o;
   const box=$('#selectionBox');box.hidden=!state.editing || !o || !LumaCore.isSceneObjectVisible(o,state.game);if(o && state.editing && !box.hidden){box.style.left=`${o.x/1280*100}%`;box.style.top=`${o.y/720*100}%`;box.style.width=`${o.w/1280*100}%`;box.style.height=`${o.h/720*100}%`;$('#selectionName').textContent=objectLabels[o.type];}
 }
-$('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
-$('#addSceneBtn').onclick=()=>{$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
+$('#editBtn').onclick=()=>{state.editing=!state.editing;if(state.editing){LumaPanels.expand('previewSection');LumaPanels.expand('scenesSection');}renderEditor();};
+$('#addSceneBtn').onclick=()=>{LumaPanels.expand('scenesSection');$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
 $('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,background:'studio',frame:'none',cameraFrame:'auto',objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
 $('#deleteSceneBtn').onclick=()=>{if(state.scenes.length===1)return toast('Должна остаться хотя бы одна сцена.');if(!confirm(`Удалить сцену «${scene().name}»?`))return;state.scenes=state.scenes.filter(s=>s.id!==state.scene);state.scene=state.scenes[0].id;state.selected=null;saveScenes();renderScenes();renderEditor();};
 function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},'chat-line':{x:40,y:640,w:1200,h:56},game:state.game?.type==='race'?{x:80,y:45,w:1120,h:630}:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
@@ -262,6 +272,16 @@ function showSection(name,scroll=true){
 $$('.nav').forEach(button=>button.addEventListener('click',()=>showSection(button.dataset.go)));
 showSection('studio',false);
 $('#helpButton').onclick=$('#helpTop').onclick=()=>$('#helpDialog').showModal(); $('#closeHelp').onclick=()=>$('#helpDialog').close();
+$('#openScenePanel').onclick=async()=>{
+  if(!scenePanelChannel || !scenePanelToken){toast('Панель сцен недоступна в этом браузере.');return;}
+  try{
+    if(globalThis.lumaWindows?.openScenes)await globalThis.lumaWindows.openScenes(scenePanelToken);
+    else if(scenePanelWindow && !scenePanelWindow.closed)scenePanelWindow.focus();
+    else {scenePanelWindow=window.open(`/scene-remote.html#${scenePanelToken}`,'luma-scenes-'+scenePanelToken,'popup,width=470,height=350');if(!scenePanelWindow)throw Error('popup blocked');}
+    broadcastScenes();
+  }catch{toast('Не удалось открыть панель сцен. Разрешите всплывающие окна и повторите.');}
+};
+
 $('#fullscreenBtn').onclick=()=>canvas.requestFullscreen?.();
 // Double-click and the keyboard-accessible button share the same settings dialog.
 const objectSettingsDialog=$('#objectSettingsDialog');
@@ -287,7 +307,7 @@ $('#objectEditCrop').onclick=()=>{objectSettingsDialog.close();$('#editCropBtn')
 $('#objectDisconnectCamera').onclick=()=>{objectSettingsDialog.close();disconnectSource('camera');};
 $('#objectChooseScreen').onclick=()=>{objectSettingsDialog.close();connectVideo('screen');};
 $('#objectDisconnectScreen').onclick=()=>{objectSettingsDialog.close();disconnectSource('screen');};
-function goToChatSettings(target){objectSettingsDialog.close();showSection('chat',false);document.getElementById(target).scrollIntoView({behavior:'smooth',block:'center'});document.getElementById(target).focus({preventScroll:true});}
+function goToChatSettings(target){objectSettingsDialog.close();showSection('chat',false);LumaPanels.expand('chatSection');document.getElementById(target).scrollIntoView({behavior:'smooth',block:'center'});document.getElementById(target).focus({preventScroll:true});}
 $('#objectGoChat').onclick=()=>goToChatSettings('chatConnectBtn');$('#objectGoGame').onclick=()=>goToChatSettings('gameType');
 
 function disconnectSource(kind) {

@@ -2,7 +2,7 @@ const { app, BrowserWindow, session, desktopCapturer, ipcMain, dialog } = requir
 const path = require('path');
 const { createRecordingStore } = require('./recording');
 const recordings = createRecordingStore();
-let server, mainWindow;
+let server, mainWindow, scenePanel;
 const pickers = new Map();
 
 // Only the studio window can open a user-selected recording destination.
@@ -14,6 +14,17 @@ ipcMain.handle('luma:record-start',async event=>{
 });
 ipcMain.handle('luma:record-append',async(event,buffer)=>{requireStudio(event);if(!(buffer instanceof ArrayBuffer))throw Error('Неверный фрагмент записи.');await recordings.append(event.sender.id,buffer);});
 ipcMain.handle('luma:record-finish',async event=>{requireStudio(event);return recordings.finish(event.sender.id);});
+ipcMain.handle('luma:open-scene-panel',async(event,token)=>{
+  requireStudio(event);
+  if(typeof token!=='string' || !/^[a-f0-9]{32}$/.test(token))throw Error('Неверный идентификатор панели.');
+  if(scenePanel && !scenePanel.isDestroyed()){scenePanel.focus();return true;}
+  const panel=new BrowserWindow({parent:mainWindow,width:470,height:350,minWidth:280,minHeight:220,title:'Панель сцен · Luma Studio',backgroundColor:'#151514',webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
+  scenePanel=panel;panel.on('closed',()=>{if(scenePanel===panel)scenePanel=null;});
+  panel.webContents.setWindowOpenHandler(()=>({action:'deny'}));
+  const panelUrl=`http://127.0.0.1:${server.address().port}/scene-remote.html#${token}`;
+  panel.webContents.on('will-navigate',(e,url)=>{if(url!==panelUrl)e.preventDefault();});
+  try{await panel.loadURL(panelUrl);return true;}catch(error){if(!panel.isDestroyed())panel.close();throw error;}
+});
 // A picker can return only an index belonging to its own WebContents.
 ipcMain.on('luma:choose-source', (event, index) => {
   const pending = pickers.get(event.sender.id);
@@ -62,6 +73,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(['media', 'display-capture'].includes(permission)));
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => chooseDisplaySource(request, callback), { useSystemPicker: true });
   mainWindow = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { preload: path.join(__dirname,'main-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+  mainWindow.webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame && scenePanel && !scenePanel.isDestroyed())scenePanel.close();});
   const recordingOwner=mainWindow.webContents.id;mainWindow.webContents.on('destroyed',()=>{recordings.abort(recordingOwner).catch(()=>{});});
   const loadStudio = () => {
     const base = `http://127.0.0.1:${server.address().port}/`;
