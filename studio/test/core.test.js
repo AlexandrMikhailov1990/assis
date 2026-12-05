@@ -111,3 +111,12 @@ test('race horses keep Twitch color and reflect later chat color changes across 
   updateRacePlayerColor(game,{login:'alice',color:''});assert.equal(game.results[0].player.color,viewerColor('', 'alice'));
   assert.equal(updateRacePlayerColor(game,{login:'outsider',color:'#ffffff'}),false);
 });
+test('scene layer ordering moves one step and preserves identities and scene isolation',()=>{
+  const {moveSceneObject}=require('../public/core');const a={id:'a',type:'screen'},b={id:'b',type:'camera'},c={id:'c',type:'text'};
+  const scene={objects:[a,b,c]},other={objects:[{id:'x'}]};
+  assert.equal(moveSceneObject(scene,'a','up'),true);assert.deepEqual(scene.objects,[b,a,c]);assert.strictEqual(scene.objects[1],a);
+  assert.equal(moveSceneObject(scene,'a','up'),true);assert.deepEqual(scene.objects,[b,c,a]);assert.equal(moveSceneObject(scene,'a','up'),false);
+  assert.equal(moveSceneObject(scene,'a','down'),true);assert.deepEqual(scene.objects,[b,a,c]);assert.equal(moveSceneObject(scene,'b','down'),false);
+  assert.equal(moveSceneObject(scene,'missing','up'),false);assert.equal(moveSceneObject(scene,'a','invalid'),false);assert.deepEqual(other.objects,[{id:'x'}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(scene)).objects.map(o=>o.id),['b','a','c']);
+});

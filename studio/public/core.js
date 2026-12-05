@@ -123,6 +123,14 @@
     objects.forEach(object=>{object.hidden=!visible;});
     return objects.length;
   }
+  // Objects are stored back-to-front: the last object is drawn and hit-tested on top.
+  function moveSceneObject(scene,id,direction) {
+    if(!scene || !Array.isArray(scene.objects) || !['up','down'].includes(direction))return false;
+    const index=scene.objects.findIndex(object=>object.id===id), target=index+(direction==='up'?1:-1);
+    if(index<0 || target<0 || target>=scene.objects.length)return false;
+    [scene.objects[index],scene.objects[target]]=[scene.objects[target],scene.objects[index]];
+    return true;
+  }
   function clampRect(rect) {
     const w=Math.max(80,Math.min(1280,rect.w)), h=Math.max(40,Math.min(720,rect.h));
     return {x:Math.max(0,Math.min(1280-w,rect.x)),y:Math.max(0,Math.min(720-h,rect.y)),w,h};
@@ -143,5 +151,5 @@
     const outW=w*scale,outH=h*scale;
     return {x:(dw-outW)/2,y:(dh-outH)/2,w:outW,h:outH};
   }
-  return { defaultScenes, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS, isSceneObjectVisible, setSceneGameVisibility, viewerColor, isDarkColor, updateRacePlayerColor };
+  return { defaultScenes, moveSceneObject, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS, isSceneObjectVisible, setSceneGameVisibility, viewerColor, isDarkColor, updateRacePlayerColor };
 });

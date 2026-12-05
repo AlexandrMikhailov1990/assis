@@ -178,10 +178,20 @@ function renderScenes(){
   state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>{state.scene=s.id;state.selected=null;renderScenes();renderEditor();};container.append(b);});
   $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();renderBackgrounds();renderFrames();
 }
+function objectName(o){return objectLabels[o.type]+(o.type==='text'?`: ${o.text.slice(0,24)}`:'')+(o.type==='game'&&!LumaCore.isSceneObjectVisible(o,state.game)?' (скрыта)':'');}
+function renderLayers(){
+  const objects=scene().objects,list=$('#layerList');list.replaceChildren();
+  if(!objects.length){const empty=document.createElement('div');empty.className='layer-empty';empty.textContent='На сцене пока нет блоков.';list.append(empty);}
+  [...objects].reverse().forEach((o,i)=>{const button=document.createElement('button');button.type='button';button.className='layer-item'+(o.id===state.selected?' selected':'');button.setAttribute('aria-pressed',String(o.id===state.selected));const order=document.createElement('span');order.className='layer-number';order.textContent=String(i+1);const label=document.createElement('span');label.className='layer-name';label.textContent=objectName(o);button.append(order,label);button.onclick=()=>{state.selected=o.id;renderEditor();};list.append(button);});
+  const index=objects.findIndex(o=>o.id===state.selected);$('#layerUp').disabled=index<0||index===objects.length-1;$('#layerDown').disabled=index<=0;
+  $('#layerHint').textContent=index<0?'Выберите блок и измените его порядок.':`Слой ${objects.length-index} из ${objects.length} · 1 — самый верхний`;
+}
+function changeLayer(direction){if(!LumaCore.moveSceneObject(scene(),state.selected,direction))return;saveScenes();renderEditor();}
+$('#layerUp').onclick=()=>changeLayer('up');$('#layerDown').onclick=()=>changeLayer('down');
 function renderEditor(){
   $('#editorPanel').hidden=!state.editing;$('#editBtn').classList.toggle('selected',state.editing);$('#editBtn').textContent=state.editing?'✓ Готово':'✎ Редактировать';
-  const select=$('#objectSelect');select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Выберите объект';select.append(empty);scene().objects.forEach(o=>{const option=document.createElement('option');option.value=o.id;option.textContent=objectLabels[o.type]+(o.type==='text'?`: ${o.text.slice(0,24)}`:'')+(o.type==='game'&&!LumaCore.isSceneObjectVisible(o,state.game)?' (скрыта)':'');select.append(option);});select.value=state.selected||'';
-  const o=selectedObject();$('#objectText').hidden=!o || o.type!=='text';if(o?.type==='text')$('#objectText').value=o.text;$('#deleteObjectBtn').disabled=!o;
+  const select=$('#objectSelect');select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Выберите объект';select.append(empty);scene().objects.forEach(o=>{const option=document.createElement('option');option.value=o.id;option.textContent=objectName(o);select.append(option);});select.value=state.selected||'';
+  renderLayers();const o=selectedObject();$('#objectText').hidden=!o || o.type!=='text';if(o?.type==='text')$('#objectText').value=o.text;$('#deleteObjectBtn').disabled=!o;
   const box=$('#selectionBox');box.hidden=!state.editing || !o || !LumaCore.isSceneObjectVisible(o,state.game);if(o && state.editing && !box.hidden){box.style.left=`${o.x/1280*100}%`;box.style.top=`${o.y/720*100}%`;box.style.width=`${o.w/1280*100}%`;box.style.height=`${o.h/720*100}%`;$('#selectionName').textContent=objectLabels[o.type];}
 }
 $('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
@@ -191,7 +201,7 @@ $('#deleteSceneBtn').onclick=()=>{if(state.scenes.length===1)return toast('До�
 function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},game:state.game?.type==='race'?{x:80,y:45,w:1120,h:630}:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
 $$('[data-add]').forEach(b=>b.onclick=()=>addObject(b.dataset.add));
 $('#objectSelect').onchange=e=>{state.selected=e.target.value||null;renderEditor();};
-$('#objectText').oninput=e=>{const o=selectedObject();if(o?.type==='text'){o.text=e.target.value;saveScenes();}};
+$('#objectText').oninput=e=>{const o=selectedObject();if(o?.type==='text'){o.text=e.target.value;saveScenes();renderLayers();const opt=[...$('#objectSelect').options].find(option=>option.value===o.id);if(opt)opt.textContent=objectName(o);}};
 $('#deleteObjectBtn').onclick=()=>{scene().objects=scene().objects.filter(o=>o.id!==state.selected);state.selected=null;saveScenes();renderScenes();renderEditor();};
 let drag=null;const previewWrap=$('.preview-wrap');
 function point(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*1280/r.width,y:(e.clientY-r.top)*720/r.height};}
