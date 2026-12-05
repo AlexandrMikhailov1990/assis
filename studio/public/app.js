@@ -49,7 +49,7 @@ function drawRace(o,game,now){
   const resultsPage=phase==='finished'?Math.floor(Math.max(0,now-game.raceEndsAt)/8000)%resultsPages:0;
   const visible=phase==='registration'?game.players.slice(registrationPage*8,registrationPage*8+8):phase==='racing'?game.heats[game.heatIndex].players:phase==='finished'?game.results.slice(resultsPage*8,resultsPage*8+8):[];
   ctx.textAlign='left';ctx.font='20px Arial';ctx.fillStyle='#dbd6be';
-  const subtitle=phase==='registration'?`Напишите !скачки в чат · записалось ${game.players.length} · заездов ${Math.ceil(game.players.length/8)}`:phase==='racing'?`Забег ${game.heatIndex+1} из ${game.heats.length} · участников ${visible.length}`:phase==='cancelled'?'Никто не записался — начните новый раунд':`Победители забегов · страница ${resultsPage+1} из ${resultsPages}`;
+  const subtitle=phase==='registration'?`Сбор игроков · записалось ${game.players.length} · забегов ${Math.ceil(game.players.length/8)} · стр. ${registrationPage+1}/${registrationPages}`:phase==='racing'?`Забег ${game.heatIndex+1} из ${game.heats.length} · участников ${visible.length}`:phase==='cancelled'?'Никто не записался — начните новый раунд':`Победители забегов · страница ${resultsPage+1} из ${resultsPages}`;
   ctx.fillText(subtitle,35,120,915);
   const firstY=158,rowHeight=41,trackStart=245,trackEnd=920;
   if(phase!=='finished'){ctx.setLineDash([5,5]);ctx.strokeStyle='rgba(244,219,162,.65)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(trackEnd,139);ctx.lineTo(trackEnd,495);ctx.stroke();ctx.setLineDash([]);}
@@ -65,9 +65,17 @@ function drawRace(o,game,now){
       if(player){const progress=LumaCore.raceProgress(game,player,now);drawHorse(trackStart+progress*(trackEnd-trackStart),y-1,raceColors[i],phase==='racing',now+i*130);}
     }
   }
-  const last=game.results[game.results.length-1];ctx.textAlign='center';ctx.font='bold 18px Arial';ctx.fillStyle=phase==='finished'?'#f3ce83':'#afc1aa';
-  const footer=phase==='finished'?`✦  ПОБЕДИТЕЛИ ${game.results.length} ЗАБЕГОВ  ✦`:phase==='registration'?`Участники · страница ${registrationPage+1}/${registrationPages}`:phase==='racing'&&last?`Победитель забега ${last.heat}: ${last.name}`:phase==='racing'?'Удача на стороне смелых!':'Ожидаем нового забега';
-  ctx.fillText(footer,500,524,920);ctx.restore();
+  const last=game.results[game.results.length-1];ctx.textAlign='center';
+  if(phase==='registration'){
+    ctx.fillStyle='rgba(32,54,38,.96)';ctx.fillRect(26,479,948,70);ctx.strokeStyle='#d1a862';ctx.lineWidth=2;ctx.strokeRect(26,479,948,70);
+    ctx.fillStyle='#e5dbbd';ctx.font='bold 18px Arial';ctx.fillText('ДЛЯ УЧАСТИЯ ОТПРАВЬТЕ В ЧАТ TWITCH',500,499,910);
+    ctx.fillStyle='#ffdc8f';ctx.font='bold 32px Arial';ctx.fillText('!скачки',500,528,910);
+  }else{
+    ctx.font='bold 18px Arial';ctx.fillStyle=phase==='finished'?'#f3ce83':'#afc1aa';
+    const footer=phase==='finished'?`✦  ПОБЕДИТЕЛИ ${game.results.length} ЗАБЕГОВ  ✦`:phase==='racing'&&last?`Победитель забега ${last.heat}: ${last.name}`:phase==='racing'?'Удача на стороне смелых!':'Ожидаем нового забега';
+    ctx.fillText(footer,500,524,920);
+  }
+  ctx.restore();
 }
 function drawObject(o,color){
   if(!LumaCore.isSceneObjectVisible(o,state.game))return;
