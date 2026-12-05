@@ -1,0 +1,13 @@
+{
+  "name": "luma-stream-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Локальная студия прямых эфиров для macOS",
+  "main": "electron.js",
+  "scripts": {
+    "start": "node server.js",
+    "desktop": "electron ."
+  },
+  "dependencies": { "ws": "^8.18.0" },
+  "devDependencies": { "electron": "^35.7.5" }
+}
