@@ -1,5 +1,11 @@
 name: Build Luma Studio for macOS
 on:
+  push:
+    branches:
+      - arena/f6949b68-assis
+    paths:
+      - studio/**
+      - .github/workflows/luma-macos.yml
   workflow_dispatch:
 permissions:
   contents: read
