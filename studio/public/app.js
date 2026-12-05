@@ -24,10 +24,9 @@ function uid(){return `${Date.now().toString(36)}-${Math.random().toString(36).s
 const objectLabels={text:'Текст',screen:'Экран',camera:'Камера',chat:'Чат',game:'Игра'};
 function rounded(x,y,w,h,r=12){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
 const raceBackground=new Image();raceBackground.src='/race-bg.png';
-const raceColors=['#f4c46f','#e8a6a4','#8bc8b4','#9db6e8','#e7cb86','#d0a3e1','#e1ab77','#a9d59c'];
 function formatRaceTime(seconds){return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;}
 function drawHorse(x,y,color,moving,now){
-  ctx.save();ctx.translate(x,y+(moving?Math.sin(now/180)*1.5:0));ctx.fillStyle=color;ctx.strokeStyle=color;ctx.lineWidth=3;ctx.lineCap='round';
+  ctx.save();ctx.translate(x,y+(moving?Math.sin(now/180)*1.5:0));ctx.fillStyle=color;ctx.strokeStyle=color;ctx.shadowColor=LumaCore.isDarkColor(color)?'rgba(255,255,255,.8)':'rgba(0,0,0,.8)';ctx.shadowBlur=5;ctx.lineWidth=3;ctx.lineCap='round';
   ctx.beginPath();ctx.ellipse(0,0,13,7,0,0,Math.PI*2);ctx.fill();
   ctx.beginPath();ctx.moveTo(7,-3);ctx.lineTo(12,-14);ctx.lineTo(20,-15);ctx.lineTo(23,-9);ctx.lineTo(16,-7);ctx.lineTo(14,1);ctx.closePath();ctx.fill();
   ctx.beginPath();ctx.moveTo(-11,-3);ctx.lineTo(-18,-9);ctx.stroke();
@@ -55,14 +54,14 @@ function drawRace(o,game,now){
   if(phase!=='finished'){ctx.setLineDash([5,5]);ctx.strokeStyle='rgba(244,219,162,.65)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(trackEnd,139);ctx.lineTo(trackEnd,495);ctx.stroke();ctx.setLineDash([]);}
   for(let i=0;i<8;i++){
     const y=firstY+i*rowHeight,player=visible[i];ctx.fillStyle='rgba(255,255,255,.045)';ctx.fillRect(26,y-16,948,34);
-    ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='bold 16px Arial';ctx.fillStyle=player?raceColors[i]:'#70847a';
+    ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='bold 16px Arial';const playerColor=player?LumaCore.viewerColor(player.player?.color || player.color,player.login):'#70847a';ctx.fillStyle=playerColor;ctx.shadowColor=LumaCore.isDarkColor(playerColor)?'rgba(255,255,255,.8)':'rgba(0,0,0,.8)';ctx.shadowBlur=4;
     if(phase==='finished'){
-      if(player)ctx.fillText(`Забег ${player.heat}  ·  ${player.name}`,38,y,880);
+      if(player)ctx.fillText(`Забег ${player.heat}  ·  ${player.name}`,38,y,880);ctx.shadowBlur=0;
     }else{
       const number=phase==='registration'?registrationPage*8+i+1:i+1;
-      ctx.fillText(player?`${number}. ${player.name}`:`${number}. Ожидание`,38,y,190);
+      ctx.fillText(player?`${number}. ${player.name}`:`${number}. Ожидание`,38,y,190);ctx.shadowBlur=0;
       ctx.strokeStyle='rgba(235,224,192,.20)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(trackStart,y+12);ctx.lineTo(trackEnd,y+12);ctx.stroke();
-      if(player){const progress=LumaCore.raceProgress(game,player,now);drawHorse(trackStart+progress*(trackEnd-trackStart),y-1,raceColors[i],phase==='racing',now+i*130);}
+      if(player){const progress=LumaCore.raceProgress(game,player,now);drawHorse(trackStart+progress*(trackEnd-trackStart),y-1,playerColor,phase==='racing',now+i*130);}
     }
   }
   const last=game.results[game.results.length-1];ctx.textAlign='center';
@@ -93,7 +92,7 @@ function drawObject(o,color){
     if(o.type==='camera'){ctx.strokeStyle=color;ctx.lineWidth=4;ctx.strokeRect(o.x+2,o.y+2,o.w-4,o.h-4);}
   } else if(o.type==='chat') {
     ctx.fillStyle='rgba(18,17,17,.82)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=color;ctx.font='bold 22px Arial';ctx.fillText('ЧАТ TWITCH',o.x+20,o.y+16,o.w-40);
-    ctx.font='18px Arial';let y=o.y+52; for(const m of state.messages.slice(-Math.max(0,Math.floor((o.h-55)/30)))){if(y+25>o.y+o.h)break;ctx.fillStyle=color;ctx.fillText(m.user+':',o.x+20,y,Math.min(o.w*.3,120));ctx.fillStyle='#eee';ctx.fillText(m.text,o.x+Math.min(o.w*.33,145),y,Math.max(10,o.w-Math.min(o.w*.33,145)-15));y+=30;}
+    ctx.font='18px Arial';let y=o.y+52; for(const m of state.messages.slice(-Math.max(0,Math.floor((o.h-55)/30)))){if(y+25>o.y+o.h)break;const chatColor=LumaCore.viewerColor(m.color,m.login);ctx.fillStyle=chatColor;ctx.shadowColor=LumaCore.isDarkColor(chatColor)?'rgba(255,255,255,.8)':'rgba(0,0,0,.8)';ctx.shadowBlur=4;ctx.fillText(m.user+':',o.x+20,y,Math.min(o.w*.3,120));ctx.fillText(m.text,o.x+Math.min(o.w*.33,145),y,Math.max(10,o.w-Math.min(o.w*.33,145)-15));ctx.shadowBlur=0;y+=30;}
   } else if(o.type==='game' && state.game?.type==='race') {
     drawRace(o,state.game,Date.now());
   } else if(o.type==='game') {
@@ -223,8 +222,8 @@ $('#closeChatDialog').onclick=()=>{$('#chatToken').value='';$('#chatDialog').clo
 $('#chatDialog').addEventListener('close',()=>{$('#chatToken').value='';});
 function chatUi(status){$('#chatStatus').textContent=status;$('#chatConnectBtn').textContent=state.chatSocket?'Отключить чат':'Подключить чат ↗';}
 function appendChat(message){
-  state.messages.push(message);if(state.messages.length>50)state.messages.shift();const list=$('#chatMessages');const empty=list.querySelector('.chat-empty');if(empty)empty.remove();const row=document.createElement('div');row.className='chat-message';const name=document.createElement('b');name.textContent=message.user+':';const text=document.createElement('span');text.textContent=message.text;row.append(name,text);list.append(row);while(list.children.length>50)list.firstChild.remove();list.scrollTop=list.scrollHeight;
-  if(state.game?.type==='race') { const result=LumaCore.joinRace(state.game,message,Date.now()); if(result==='joined')updateRaceUi(); }
+  state.messages.push(message);if(state.messages.length>50)state.messages.shift();const list=$('#chatMessages');const empty=list.querySelector('.chat-empty');if(empty)empty.remove();const row=document.createElement('div');row.className='chat-message';const name=document.createElement('b');name.textContent=message.user+':';const text=document.createElement('span');text.textContent=message.text;const chatColor=LumaCore.viewerColor(message.color,message.login);name.style.color=chatColor;text.style.color=chatColor;row.style.textShadow=LumaCore.isDarkColor(chatColor)?'0 0 3px rgba(255,255,255,.9)':'0 1px 2px rgba(0,0,0,.9)';row.append(name,text);list.append(row);while(list.children.length>50)list.firstChild.remove();list.scrollTop=list.scrollHeight;
+  if(state.game?.type==='race') { LumaCore.updateRacePlayerColor(state.game,message);const result=LumaCore.joinRace(state.game,message,Date.now()); if(result==='joined')updateRaceUi(); }
   if(LumaCore.play(state.game,message)){ $('#gameStatus').textContent=`Победитель: ${state.game.winner} · ответ: ${state.game.answer}`;toast(`Игра завершена: победил ${state.game.winner}!`); }
 }
 $('#chatForm').onsubmit=e=>{

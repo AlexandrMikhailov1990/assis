@@ -17,14 +17,26 @@
       { id:'break', name:'Перерыв', objects:[text('break-title','НЕБОЛЬШОЙ ПЕРЕРЫВ',100,250,1080,110),text('break-sub','Скоро вернёмся, оставайтесь с нами',170,365,940,55)] }
     ];
   }
+  const FALLBACK_CHAT_COLORS=['#F4C46F','#E8A6A4','#8BC8B4','#9DB6E8','#E7CB86','#D0A3E1','#E1AB77','#A9D59C'];
+  function viewerColor(color,login) {
+    if(typeof color==='string' && /^#[0-9a-f]{6}$/i.test(color))return color.toUpperCase();
+    let hash=0;for(const char of String(login||'').toLowerCase())hash=(Math.imul(hash,31)+char.charCodeAt(0))>>>0;
+    return FALLBACK_CHAT_COLORS[hash%FALLBACK_CHAT_COLORS.length];
+  }
+  function isDarkColor(color) {
+    if(!/^#[0-9A-F]{6}$/i.test(color))return false;
+    const r=parseInt(color.slice(1,3),16),g=parseInt(color.slice(3,5),16),b=parseInt(color.slice(5,7),16);
+    return .2126*r+.7152*g+.0722*b<90;
+  }
   function parseIrc(line) {
     if (line.startsWith('PING ')) return { type:'ping', payload:line.slice(5) };
-    let tags={}; if (line.startsWith('@')) { const i=line.indexOf(' '); if(i<0)return null; line.slice(1,i).split(';').forEach(part=>{const n=part.indexOf('='); if(n>=0)tags[part.slice(0,n)]=part.slice(n+1);}); line=line.slice(i+1); }
+    let tags=Object.create(null); if (line.startsWith('@')) { const i=line.indexOf(' '); if(i<0)return null; line.slice(1,i).split(';').forEach(part=>{const n=part.indexOf('='); if(n>=0)tags[part.slice(0,n)]=part.slice(n+1);}); line=line.slice(i+1); }
     if (/\bNOTICE\b/.test(line)) return { type:'notice', message:(line.split(' :')[1] || '').slice(0,200) };
     if (/\b(?:366|ROOMSTATE)\b/.test(line)) return {type:'joined'};
     const m=line.match(/^:([^!\s]+)![^\s]+ PRIVMSG #[a-z0-9_]+ :(.+)$/i);
     if(!m)return null;
-    return {type:'message', user:(tags['display-name'] || m[1]).slice(0,40), login:m[1].toLowerCase(), text:m[2].slice(0,300)};
+    const login=m[1].toLowerCase();
+    return {type:'message', user:(tags['display-name'] || m[1]).slice(0,40), login, text:m[2].slice(0,300), color:viewerColor(tags.color,login)};
   }
   function newGame(type, random=Math.random) {
     if (type==='quiz') { const q=questions[Math.min(questions.length-1, Math.floor(random()*questions.length))]; return {type, active:true, question:q.question, answer:q.answer, alternatives:q.alternatives || [], winner:null}; }
@@ -40,7 +52,7 @@
   }
   const RACE_PREPARATION_MS = 60000, RACE_DURATION_MS = 60000, RACE_MAX_PLAYERS = 8;
   function newRace(now=Date.now()) {
-    return {type:'race',active:true,phase:'registration',registrationEndsAt:now+RACE_PREPARATION_MS,raceEndsAt:null,players:[],playerLogins:new Set(),heats:[],heatIndex:0,results:[]};
+    return {type:'race',active:true,phase:'registration',registrationEndsAt:now+RACE_PREPARATION_MS,raceEndsAt:null,players:[],playerLogins:new Set(),playersByLogin:new Map(),heats:[],heatIndex:0,results:[]};
   }
   function tickRace(game,now=Date.now(),random=Math.random) {
     if (!game || game.type!=='race') return game;
@@ -67,7 +79,7 @@
       const completed=Math.min(game.heats.length,Math.max(0,Math.floor((now-game.registrationEndsAt)/RACE_DURATION_MS)));
       while(game.results.length<completed){
         const index=game.results.length,heat=game.heats[index];
-        game.results.push({heat:index+1,login:heat.winner.login,name:heat.winner.name});
+        game.results.push({heat:index+1,login:heat.winner.login,name:heat.winner.name,player:heat.winner});
       }
       if(completed===game.heats.length){game.phase='finished';game.active=false;}
       else game.heatIndex=completed;
@@ -82,8 +94,16 @@
     if(!/^[a-z0-9_]{1,25}$/.test(login))return 'ignored';
     if(game.playerLogins.has(login))return 'duplicate';
     game.playerLogins.add(login);
-    game.players.push({login,name:String(message.user||login).replace(/[\x00-\x1f\x7f]/g,'').slice(0,25)||login});
+    const player={login,name:String(message.user||login).replace(/[\x00-\x1f\x7f]/g,'').slice(0,25)||login,color:viewerColor(message.color,login)};
+    game.players.push(player);game.playersByLogin.set(login,player);
     return 'joined';
+  }
+  function updateRacePlayerColor(game,message) {
+    if(!game || game.type!=='race')return false;
+    const login=String(message.login||'').toLowerCase();const player=game.playersByLogin.get(login);
+    if(!player)return false;
+    player.color=viewerColor(message.color,login);
+    return true;
   }
   function raceProgress(game,player,now=Date.now()) {
     if(!player.checkpoints || game.phase==='registration' || game.phase==='cancelled')return 0;
@@ -123,5 +143,5 @@
     const outW=w*scale,outH=h*scale;
     return {x:(dw-outW)/2,y:(dh-outH)/2,w:outW,h:outH};
   }
-  return { defaultScenes, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS, isSceneObjectVisible, setSceneGameVisibility };
+  return { defaultScenes, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS, isSceneObjectVisible, setSceneGameVisibility, viewerColor, isDarkColor, updateRacePlayerColor };
 });

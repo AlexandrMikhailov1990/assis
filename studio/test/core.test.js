@@ -5,7 +5,7 @@ test('default scenes are independent and include screen and camera', () => {
   const a=defaultScenes(), b=defaultScenes(); assert.equal(a.length,3); assert.deepEqual(a[1].objects.map(x=>x.type),['screen','camera','text']); a[0].name='changed'; assert.notEqual(a[0].name,b[0].name);
 });
 test('parses Twitch IRC chat, notices, membership and ping', () => {
-  assert.deepEqual(parseIrc('@display-name=Alice;color=#123 :alice!alice@alice.tmi.twitch.tv PRIVMSG #streamer :!число 5'), {type:'message',user:'Alice',login:'alice',text:'!число 5'});
+  assert.deepEqual(parseIrc('@display-name=Alice;color=#123aBc :alice!alice@alice.tmi.twitch.tv PRIVMSG #streamer :!число 5'), {type:'message',user:'Alice',login:'alice',text:'!число 5',color:'#123ABC'});
   assert.deepEqual(parseIrc('PING :tmi.twitch.tv'),{type:'ping',payload:':tmi.twitch.tv'});
   assert.equal(parseIrc(':tmi.twitch.tv NOTICE * :Login authentication failed').type,'notice');
   assert.equal(parseIrc(':tmi.twitch.tv 366 bot #streamer :End of /NAMES list').type,'joined');
@@ -89,4 +89,25 @@ test('game visibility is saved per scene without affecting game state or other o
   assert.equal(game.active,true);
   const saved=JSON.parse(JSON.stringify(first));assert.equal(saved.objects[0].hidden,true);
   assert.equal(setSceneGameVisibility(saved,true),2);assert.equal(isSceneObjectVisible(saved.objects[0],game),true);
+});
+test('Twitch IRC color is retained and missing or unsafe color uses stable per-login fallback', () => {
+  const {parseIrc,viewerColor,isDarkColor}=require('../public/core');
+  const prefix=' :alice!alice@alice.tmi.twitch.tv PRIVMSG #streamer :hello';
+  assert.equal(parseIrc('@color=#1e90ff'+prefix).color,'#1E90FF');
+  const noColor=parseIrc('@color='+prefix).color;
+  assert.equal(noColor,viewerColor(undefined,'ALICE'));
+  assert.equal(parseIrc('@color=red;display-name=Alice'+prefix).color,noColor);
+  assert.equal(parseIrc('@color=#123;display-name=Alice'+prefix).color,noColor);
+  assert.equal(viewerColor('url(https://example.com)','alice'),noColor);
+  assert.equal(isDarkColor('#050505'),true);assert.equal(isDarkColor('#EFFFFF'),false);
+});
+test('race horses keep Twitch color and reflect later chat color changes across heats', () => {
+  const {newRace,joinRace,updateRacePlayerColor,tickRace,viewerColor}=require('../public/core');
+  const game=newRace(0), message={login:'alice',user:'Alice',text:'!скачки',color:'#FF00AA'};
+  assert.equal(joinRace(game,message,1),'joined');assert.equal(game.players[0].color,'#FF00AA');
+  assert.equal(updateRacePlayerColor(game,{login:'ALICE',color:'#00ff22'}),true);assert.equal(game.players[0].color,'#00FF22');
+  tickRace(game,60000,()=>.5);assert.equal(game.heats[0].players[0].color,'#00FF22');
+  tickRace(game,120000,()=>.5);assert.equal(game.results[0].player.color,'#00FF22');
+  updateRacePlayerColor(game,{login:'alice',color:''});assert.equal(game.results[0].player.color,viewerColor('', 'alice'));
+  assert.equal(updateRacePlayerColor(game,{login:'outsider',color:'#ffffff'}),false);
 });
