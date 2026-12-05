@@ -42,21 +42,32 @@ function drawRace(o,game,now){
   ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillStyle='#d5af6b';ctx.font='bold 20px Arial';ctx.fillText('LUMA  /  ИГРА ДЛЯ ЧАТА',35,35);
   ctx.fillStyle='#fff5dd';ctx.font='bold 36px Arial';ctx.fillText('СКАЧКИ',35,80);
   const phase=game.phase;ctx.textAlign='right';ctx.fillStyle='#f4d190';ctx.font='bold 32px Arial';ctx.fillText(formatRaceTime(LumaCore.raceSecondsLeft(game,now)),965,57);
-  ctx.font='bold 16px Arial';ctx.fillStyle='#cbbd9b';ctx.fillText(phase==='registration'?'ДО СТАРТА':phase==='racing'?'ДО ФИНИША':'ЗАБЕГ ОКОНЧЕН',965,88);
+  ctx.font='bold 16px Arial';ctx.fillStyle='#cbbd9b';ctx.fillText(phase==='registration'?'ДО СТАРТА':phase==='racing'?'ДО ФИНИША':'СКАЧКИ ОКОНЧЕНЫ',965,88);
+  const registrationPages=Math.max(1,Math.ceil(game.players.length/8));
+  const registrationPage=Math.floor(Math.max(0,now-(game.registrationEndsAt-LumaCore.RACE_PREPARATION_MS))/5000)%registrationPages;
+  const resultsPages=Math.max(1,Math.ceil(game.results.length/8));
+  const resultsPage=phase==='finished'?Math.floor(Math.max(0,now-game.raceEndsAt)/8000)%resultsPages:0;
+  const visible=phase==='registration'?game.players.slice(registrationPage*8,registrationPage*8+8):phase==='racing'?game.heats[game.heatIndex].players:phase==='finished'?game.results.slice(resultsPage*8,resultsPage*8+8):[];
   ctx.textAlign='left';ctx.font='20px Arial';ctx.fillStyle='#dbd6be';
-  const subtitle=phase==='registration'?`Напишите !скачки в чат  ·  участников ${game.players.length}/8`:phase==='racing'?'Финиш через 3 минуты после старта':phase==='cancelled'?'Никто не записался — начните новый раунд':`Победитель: ${game.winner}`;
+  const subtitle=phase==='registration'?`Напишите !скачки в чат · записалось ${game.players.length} · заездов ${Math.ceil(game.players.length/8)}`:phase==='racing'?`Забег ${game.heatIndex+1} из ${game.heats.length} · участников ${visible.length}`:phase==='cancelled'?'Никто не записался — начните новый раунд':`Победители забегов · страница ${resultsPage+1} из ${resultsPages}`;
   ctx.fillText(subtitle,35,120,915);
   const firstY=158,rowHeight=41,trackStart=245,trackEnd=920;
-  ctx.setLineDash([5,5]);ctx.strokeStyle='rgba(244,219,162,.65)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(trackEnd,139);ctx.lineTo(trackEnd,495);ctx.stroke();ctx.setLineDash([]);
+  if(phase!=='finished'){ctx.setLineDash([5,5]);ctx.strokeStyle='rgba(244,219,162,.65)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(trackEnd,139);ctx.lineTo(trackEnd,495);ctx.stroke();ctx.setLineDash([]);}
   for(let i=0;i<8;i++){
-    const y=firstY+i*rowHeight,player=game.players[i];ctx.fillStyle='rgba(255,255,255,.045)';ctx.fillRect(26,y-16,948,34);
-    ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='bold 16px Arial';ctx.fillStyle=player?raceColors[i]:'#70847a';ctx.fillText(player?`${i+1}. ${player.name}`:`${i+1}. Ожидание`,38,y,190);
-    ctx.strokeStyle='rgba(235,224,192,.20)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(trackStart,y+12);ctx.lineTo(trackEnd,y+12);ctx.stroke();
-    if(player){const progress=LumaCore.raceProgress(game,player,now);drawHorse(trackStart+progress*(trackEnd-trackStart),y-1,raceColors[i],phase==='racing',now+i*130);}
+    const y=firstY+i*rowHeight,player=visible[i];ctx.fillStyle='rgba(255,255,255,.045)';ctx.fillRect(26,y-16,948,34);
+    ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='bold 16px Arial';ctx.fillStyle=player?raceColors[i]:'#70847a';
+    if(phase==='finished'){
+      if(player)ctx.fillText(`Забег ${player.heat}  ·  ${player.name}`,38,y,880);
+    }else{
+      const number=phase==='registration'?registrationPage*8+i+1:i+1;
+      ctx.fillText(player?`${number}. ${player.name}`:`${number}. Ожидание`,38,y,190);
+      ctx.strokeStyle='rgba(235,224,192,.20)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(trackStart,y+12);ctx.lineTo(trackEnd,y+12);ctx.stroke();
+      if(player){const progress=LumaCore.raceProgress(game,player,now);drawHorse(trackStart+progress*(trackEnd-trackStart),y-1,raceColors[i],phase==='racing',now+i*130);}
+    }
   }
-  ctx.textAlign='center';ctx.font='bold 18px Arial';ctx.fillStyle=phase==='finished'?'#f3ce83':'#afc1aa';
-  ctx.fillText(phase==='finished'?`✦  ПОБЕДИТЕЛЬ: ${game.winner}  ✦`:phase==='registration'?'Ваша лошадь ждёт вас на старте':phase==='racing'?'Удача на стороне смелых!':'Ожидаем нового забега',500,524,920);
-  ctx.restore();
+  const last=game.results[game.results.length-1];ctx.textAlign='center';ctx.font='bold 18px Arial';ctx.fillStyle=phase==='finished'?'#f3ce83':'#afc1aa';
+  const footer=phase==='finished'?`✦  ПОБЕДИТЕЛИ ${game.results.length} ЗАБЕГОВ  ✦`:phase==='registration'?`Участники · страница ${registrationPage+1}/${registrationPages}`:phase==='racing'&&last?`Победитель забега ${last.heat}: ${last.name}`:phase==='racing'?'Удача на стороне смелых!':'Ожидаем нового забега';
+  ctx.fillText(footer,500,524,920);ctx.restore();
 }
 function drawObject(o,color){
   ctx.save();ctx.beginPath();ctx.rect(o.x,o.y,o.w,o.h);ctx.clip();
@@ -221,20 +232,23 @@ $('#chatForm').onsubmit=e=>{
 };
 function updateRaceUi(){
   const game=state.game;if(!game||game.type!=='race')return;
-  const before=game.phase;LumaCore.tickRace(game,Date.now());
+  const before=game.phase,beforeHeat=game.heatIndex;LumaCore.tickRace(game,Date.now());
   const time=formatRaceTime(LumaCore.raceSecondsLeft(game,Date.now()));
-  const status=game.phase==='registration'?`Запись ${time} · участников ${game.players.length}/8`:game.phase==='racing'?`Скачка ${time} · участников ${game.players.length}`:game.phase==='cancelled'?'Раунд отменён: нет участников':`Победитель: ${game.winner}`;
+  const status=game.phase==='registration'?`Запись ${time} · участников ${game.players.length} · забегов ${Math.ceil(game.players.length/8)}`:game.phase==='racing'?`Забег ${game.heatIndex+1}/${game.heats.length} · осталось ${time}`:game.phase==='cancelled'?'Скачки отменены: нет участников':`Скачки завершены · забегов ${game.results.length}`;
   if($('#gameStatus').textContent!==status)$('#gameStatus').textContent=status;
-  if(before!==game.phase){if(game.phase==='racing')toast('Запись закрыта. Скачка началась!');if(game.phase==='finished')toast(`Финиш! Победитель: ${game.winner}`);if(game.phase==='cancelled')toast('Скачка отменена: никто не записался.');}
+  const list=$('#raceResults');if(Number(list.dataset.count||0)!==game.results.length){list.replaceChildren();game.results.forEach(result=>{const row=document.createElement('div');row.className='race-result';const label=document.createElement('b');label.textContent=`Забег ${result.heat}: `;row.append(label,document.createTextNode(result.name));list.append(row);});list.dataset.count=game.results.length;}list.hidden=!game.results.length;
+  if(before!==game.phase){if(game.phase==='racing')toast('Запись закрыта. Первый забег начался!');if(game.phase==='finished')toast('Все забеги завершены. Победители показаны на сцене.');if(game.phase==='cancelled')toast('Скачки отменены: никто не записался.');}
+  else if(game.phase==='racing'&&game.heatIndex!==beforeHeat){const last=game.results[game.results.length-1];toast(`Забег ${last.heat}: победил ${last.name}. Начинается следующий забег.`);}
 }
 $('#gameType').onchange=()=>{$('#gameDetails').hidden=$('#gameType').value!=='race';};
 $('#gameBtn').onclick=()=>{
   if(state.game?.active && !confirm('Остановить текущую игру и начать новую?'))return;
+  const results=$('#raceResults');results.replaceChildren();results.dataset.count='0';results.hidden=true;
   const type=$('#gameType').value;state.game=type==='race'?LumaCore.newRace(Date.now()):LumaCore.newGame(type);
   if(type==='race')updateRaceUi();else $('#gameStatus').textContent=type==='guess'?'Раунд запущен · команда !число 1–10':'Раунд запущен · команда !ответ ...';
   $('#gameStop').hidden=false;$('#gameBtn').textContent='Новый раунд';
   if(!scene().objects.some(o=>o.type==='game'))addObject('game');
   toast(chatJoined?'Игра добавлена на сцену. Зрители могут участвовать в чате Twitch.':'Игра добавлена на сцену. Подключите чат Twitch для участия зрителей.');
 };
-$('#gameStop').onclick=()=>{if(state.game?.active && !confirm('Остановить текущую игру?'))return;state.game=null;$('#gameStatus').textContent='Игра остановлена';$('#gameBtn').textContent='Начать игру';$('#gameStop').hidden=true;};
+$('#gameStop').onclick=()=>{if(state.game?.active && !confirm('Остановить текущую игру?'))return;state.game=null;$('#raceResults').replaceChildren();$('#raceResults').dataset.count='0';$('#raceResults').hidden=true;$('#gameStatus').textContent='Игра остановлена';$('#gameBtn').textContent='Начать игру';$('#gameStop').hidden=true;};
 setInterval(updateRaceUi,250);

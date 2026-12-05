@@ -30,30 +30,44 @@ test('crop keeps the entire selected region visible without distortion', () => {
   assert.deepEqual(containDestinationRect(1000,500,200,200,{x:.1,y:.2,w:.4,h:.4}),{x:0,y:50,w:200,h:100});
   assert.deepEqual(coverSourceRect(1000,500,200,200,{x:0,y:0,w:1,h:1}),{x:250,y:0,w:500,h:500});
 });
-test('race registration accepts unique Twitch logins for exactly two minutes, up to eight', () => {
+test('registration lasts one minute and accepts everyone only once', () => {
   const {newRace,joinRace,tickRace,raceSecondsLeft}=require('../public/core');const game=newRace(1000);
-  assert.equal(raceSecondsLeft(game,1000),120);assert.equal(joinRace(game,{login:'alice',user:'Alice',text:'!скачки'},1001),'joined');
-  assert.equal(joinRace(game,{login:'ALICE',user:'Alice',text:'!RACE'},1002),'duplicate');
-  for(let i=0;i<7;i++)assert.equal(joinRace(game,{login:`user${i}`,user:`User${i}`,text:'!race'},1100),'joined');
-  assert.equal(joinRace(game,{login:'extra',user:'Extra',text:'!скачки'},1200),'full');
-  tickRace(game,120999,()=>.5);assert.equal(game.phase,'registration');tickRace(game,121000,()=>.5);assert.equal(game.phase,'racing');assert.equal(raceSecondsLeft(game,121000),180);
-  assert.equal(joinRace(game,{login:'later',user:'Later',text:'!скачки'},121000),'closed');
+  assert.equal(raceSecondsLeft(game,1000),60);
+  for(let i=0;i<25;i++)assert.equal(joinRace(game,{login:`user${i}`,user:`User${i}`,text:'!скачки'},1001+i),'joined');
+  assert.equal(joinRace(game,{login:'USER0',user:'User0',text:'!RACE'},2000),'duplicate');
+  tickRace(game,60999,()=>.5);assert.equal(game.phase,'registration');
+  tickRace(game,61000,()=>.5);assert.equal(game.phase,'racing');assert.equal(game.heats.length,4);assert.equal(raceSecondsLeft(game,61000),60);
+  assert.equal(joinRace(game,{login:'later',user:'Later',text:'!скачки'},61000),'closed');
+  assert.deepEqual(game.heats.map(h=>h.players.length),[8,8,8,1]);
+  assert.deepEqual(game.heats.flatMap(h=>h.players.map(p=>p.login)),game.players.map(p=>p.login));
 });
-test('race moves throughout three minutes and only reveals winner at the finish', () => {
-  const {newRace,joinRace,tickRace,raceProgress,raceSecondsLeft}=require('../public/core');const g=newRace(0);
-  joinRace(g,{login:'alice',user:'Alice',text:'!скачки'},1);joinRace(g,{login:'bob',user:'Bob',text:'!скачки'},2);
-  tickRace(g,120000,()=>.25);assert.equal(g.phase,'racing');assert.equal(g.winner,null);assert.equal(raceProgress(g,g.players[0],120000),0);
-  const a=raceProgress(g,g.players[0],210000),b=raceProgress(g,g.players[0],299999);assert(a>0 && b>a && b<1);assert.equal(raceSecondsLeft(g,299999),1);
-  tickRace(g,300000,()=>.25);assert.equal(g.phase,'finished');assert.equal(g.winner,'Alice');assert.equal(g.active,false);assert.equal(raceProgress(g,g.players[0],300000),1);assert(raceProgress(g,g.players[1],300000)<1);
+test('each heat lasts exactly one minute, winners are revealed only at the end', () => {
+  const {newRace,joinRace,tickRace,raceProgress,raceSecondsLeft}=require('../public/core');const game=newRace(0);
+  for(let i=0;i<9;i++)joinRace(game,{login:`p${i}`,user:`Runner${i}`,text:'!скачки'},i);
+  tickRace(game,60000,()=>.25);assert.equal(game.heatIndex,0);assert.equal(game.results.length,0);assert.equal(raceSecondsLeft(game,60000),60);
+  const first=game.heats[0].players[2],next=game.heats[1].players[0];
+  assert.equal(raceProgress(game,first,60000),0);assert(raceProgress(game,first,90000)>0);assert.equal(raceProgress(game,next,90000),0);
+  assert.equal(raceSecondsLeft(game,119999),1);tickRace(game,119999,()=>.25);assert.equal(game.results.length,0);
+  tickRace(game,120000,()=>.25);assert.equal(game.heatIndex,1);assert.equal(game.results.length,1);assert.equal(game.results[0].name,'Runner2');assert.equal(raceSecondsLeft(game,120000),60);
+  assert.equal(raceProgress(game,next,120000),0);assert(raceProgress(game,next,150000)>0);
+  tickRace(game,180000,()=>.25);assert.equal(game.phase,'finished');assert.equal(game.results.length,2);assert.equal(game.results[1].name,'Runner8');assert.equal(game.active,false);assert.equal(raceProgress(game,next,180000),1);
 });
-test('empty race cancels at end of registration even after delayed tick', () => {
-  const {newRace,tickRace,joinRace}=require('../public/core');const g=newRace(0);tickRace(g,300000);assert.equal(g.phase,'cancelled');assert.equal(g.winner,null);assert.equal(joinRace(g,{login:'alice',user:'Alice',text:'!скачки'},300001),'closed');
+test('empty registration cancels at the deadline', () => {
+  const {newRace,tickRace,joinRace}=require('../public/core');const g=newRace(0);tickRace(g,60000);assert.equal(g.phase,'cancelled');assert.equal(g.results.length,0);assert.equal(joinRace(g,{login:'alice',user:'Alice',text:'!скачки'},60001),'closed');
 });
 test('old chat games do not accept race commands and vice versa', () => {
   const {newRace,joinRace,play}=require('../public/core');const g=newRace(0);assert.equal(joinRace(g,{login:'x',user:'x',text:'!число 1'},1),'ignored');assert.equal(play(g,{user:'x',text:'!число 1'}),false);
 });
-test('a delayed tick still finishes a populated race on its original deadline', () => {
-  const {newRace,joinRace,tickRace}=require('../public/core');const g=newRace(0);
-  joinRace(g,{login:'runner',user:'Runner',text:'!race'},100);
-  tickRace(g,310000,()=>.5);assert.equal(g.phase,'finished');assert.equal(g.winner,'Runner');assert.equal(g.raceEndsAt,300000);
+test('delayed timer catches up through every heat without skipping results', () => {
+  const {newRace,joinRace,tickRace}=require('../public/core');const game=newRace(0);
+  for(let i=0;i<17;i++)joinRace(game,{login:`p${i}`,user:`P${i}`,text:'!race'},10);
+  tickRace(game,241000,()=>.5);assert.equal(game.phase,'finished');assert.equal(game.results.length,3);assert.equal(game.raceEndsAt,240000);assert.equal(game.results[2].name,'P16');
+});
+test('heat count and duration cover exact multiples and partial heats', () => {
+  const {newRace,joinRace,tickRace}=require('../public/core');
+  for(const n of [1,8,9,16,17,80]){
+    const g=newRace(0);for(let i=0;i<n;i++)joinRace(g,{login:`p${i}`,user:`P${i}`,text:'!race'},1);
+    tickRace(g,60000,()=>.5);assert.equal(g.heats.length,Math.ceil(n/8));assert.equal(g.raceEndsAt,60000+Math.ceil(n/8)*60000);
+    assert.equal(new Set(g.heats.flatMap(h=>h.players.map(p=>p.login))).size,n);
+  }
 });

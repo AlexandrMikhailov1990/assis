@@ -38,26 +38,39 @@
     if (![game.answer,...game.alternatives].includes(answer)) return false;
     game.active=false; game.winner=message.user; return true;
   }
-  const RACE_PREPARATION_MS = 120000, RACE_DURATION_MS = 180000, RACE_MAX_PLAYERS = 8;
+  const RACE_PREPARATION_MS = 60000, RACE_DURATION_MS = 60000, RACE_MAX_PLAYERS = 8;
   function newRace(now=Date.now()) {
-    return {type:'race',active:true,phase:'registration',registrationEndsAt:now+RACE_PREPARATION_MS,raceEndsAt:now+RACE_PREPARATION_MS+RACE_DURATION_MS,players:[],winner:null};
+    return {type:'race',active:true,phase:'registration',registrationEndsAt:now+RACE_PREPARATION_MS,raceEndsAt:null,players:[],playerLogins:new Set(),heats:[],heatIndex:0,results:[]};
   }
   function tickRace(game,now=Date.now(),random=Math.random) {
     if (!game || game.type!=='race') return game;
     if (game.phase==='registration' && now>=game.registrationEndsAt) {
       if (!game.players.length) {game.phase='cancelled';game.active=false;return game;}
-      const winner=Math.min(game.players.length-1,Math.floor(random()*game.players.length));
-      game.players.forEach((player,index)=>{
-        const weights=Array.from({length:12},()=>.5+random());
-        const total=weights.reduce((sum,value)=>sum+value,0);
-        player.checkpoints=[0];let sum=0;
-        for(const weight of weights){sum+=weight;player.checkpoints.push(sum/total);}
-        player.finish=index===winner?1:.86+random()*.11;
-      });
+      for(let offset=0;offset<game.players.length;offset+=RACE_MAX_PLAYERS){
+        const players=game.players.slice(offset,offset+RACE_MAX_PLAYERS);
+        const winnerIndex=Math.min(players.length-1,Math.floor(random()*players.length));
+        const startsAt=game.registrationEndsAt+game.heats.length*RACE_DURATION_MS;
+        players.forEach((player,index)=>{
+          const weights=Array.from({length:12},()=>.5+random());
+          const total=weights.reduce((sum,value)=>sum+value,0);
+          player.checkpoints=[0];let sum=0;
+          for(const weight of weights){sum+=weight;player.checkpoints.push(sum/total);}
+          player.finish=index===winnerIndex?1:.86+random()*.11;
+          player.heatStartsAt=startsAt;
+        });
+        game.heats.push({players,startsAt,endsAt:startsAt+RACE_DURATION_MS,winner:players[winnerIndex]});
+      }
+      game.raceEndsAt=game.registrationEndsAt+game.heats.length*RACE_DURATION_MS;
       game.phase='racing';
     }
-    if (game.phase==='racing' && now>=game.raceEndsAt) {
-      game.phase='finished';game.active=false;game.winner=game.players.find(player=>player.finish===1).name;
+    if (game.phase==='racing') {
+      const completed=Math.min(game.heats.length,Math.max(0,Math.floor((now-game.registrationEndsAt)/RACE_DURATION_MS)));
+      while(game.results.length<completed){
+        const index=game.results.length,heat=game.heats[index];
+        game.results.push({heat:index+1,login:heat.winner.login,name:heat.winner.name});
+      }
+      if(completed===game.heats.length){game.phase='finished';game.active=false;}
+      else game.heatIndex=completed;
     }
     return game;
   }
@@ -67,19 +80,19 @@
     if(game.phase!=='registration')return 'closed';
     const login=String(message.login||'').toLowerCase();
     if(!/^[a-z0-9_]{1,25}$/.test(login))return 'ignored';
-    if(game.players.some(player=>player.login===login))return 'duplicate';
-    if(game.players.length>=RACE_MAX_PLAYERS)return 'full';
+    if(game.playerLogins.has(login))return 'duplicate';
+    game.playerLogins.add(login);
     game.players.push({login,name:String(message.user||login).replace(/[\x00-\x1f\x7f]/g,'').slice(0,25)||login});
     return 'joined';
   }
   function raceProgress(game,player,now=Date.now()) {
     if(!player.checkpoints || game.phase==='registration' || game.phase==='cancelled')return 0;
-    const t=Math.max(0,Math.min(1,(now-game.registrationEndsAt)/RACE_DURATION_MS));
+    const t=Math.max(0,Math.min(1,(now-player.heatStartsAt)/RACE_DURATION_MS));
     const index=Math.min(11,Math.floor(t*12)),fraction=t*12-index;
     return player.finish*(player.checkpoints[index]+(player.checkpoints[index+1]-player.checkpoints[index])*fraction);
   }
   function raceSecondsLeft(game,now=Date.now()) {
-    const end=game.phase==='registration'?game.registrationEndsAt:game.phase==='racing'?game.raceEndsAt:now;
+    const end=game.phase==='registration'?game.registrationEndsAt:game.phase==='racing'?game.heats[game.heatIndex].endsAt:now;
     return Math.max(0,Math.ceil((end-now)/1000));
   }
   function clampRect(rect) {
