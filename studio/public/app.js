@@ -223,7 +223,7 @@ $('#layerUp').onclick=()=>changeLayer('up');$('#layerDown').onclick=()=>changeLa
 function renderEditor(){
   $('#editorPanel').hidden=!state.editing;$('#editBtn').classList.toggle('selected',state.editing);$('#editBtn').textContent=state.editing?'✓ Готово':'✎ Редактировать';
   const select=$('#objectSelect');select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Выберите объект';select.append(empty);scene().objects.forEach(o=>{const option=document.createElement('option');option.value=o.id;option.textContent=objectName(o);select.append(option);});select.value=state.selected||'';
-  renderLayers();const o=selectedObject();$('#objectText').hidden=!o || o.type!=='text';if(o?.type==='text')$('#objectText').value=o.text;$('#deleteObjectBtn').disabled=!o;
+  renderLayers();const o=selectedObject();$('#objectText').hidden=!o || o.type!=='text';if(o?.type==='text')$('#objectText').value=o.text;$('#deleteObjectBtn').disabled=!o;$('#configureObjectBtn').disabled=!o;
   const box=$('#selectionBox');box.hidden=!state.editing || !o || !LumaCore.isSceneObjectVisible(o,state.game);if(o && state.editing && !box.hidden){box.style.left=`${o.x/1280*100}%`;box.style.top=`${o.y/720*100}%`;box.style.width=`${o.w/1280*100}%`;box.style.height=`${o.h/720*100}%`;$('#selectionName').textContent=objectLabels[o.type];}
 }
 $('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
@@ -237,9 +237,11 @@ $('#objectText').oninput=e=>{const o=selectedObject();if(o?.type==='text'){o.tex
 $('#deleteObjectBtn').onclick=()=>{scene().objects=scene().objects.filter(o=>o.id!==state.selected);state.selected=null;saveScenes();renderScenes();renderEditor();};
 let drag=null;const previewWrap=$('.preview-wrap');
 function point(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*1280/r.width,y:(e.clientY-r.top)*720/r.height};}
-previewWrap.addEventListener('pointerdown',e=>{if(!state.editing)return;const p=point(e);const resize=e.target.id==='resizeHandle';let o=resize?selectedObject():[...scene().objects].reverse().find(o=>LumaCore.isSceneObjectVisible(o,state.game) && p.x>=o.x && p.x<=o.x+o.w && p.y>=o.y && p.y<=o.y+o.h);state.selected=o?.id||null;renderEditor();if(!o)return;e.preventDefault();drag={start:p,original:{...o},resize};previewWrap.setPointerCapture(e.pointerId);});
+function objectAt(p){return [...scene().objects].reverse().find(o=>LumaCore.isSceneObjectVisible(o,state.game) && p.x>=o.x && p.x<=o.x+o.w && p.y>=o.y && p.y<=o.y+o.h);}
+previewWrap.addEventListener('pointerdown',e=>{if(!state.editing)return;const p=point(e);const resize=e.target.id==='resizeHandle';let o=resize?selectedObject():objectAt(p);state.selected=o?.id||null;renderEditor();if(!o)return;e.preventDefault();drag={start:p,original:{...o},resize};previewWrap.setPointerCapture(e.pointerId);});
 previewWrap.addEventListener('pointermove',e=>{if(!drag)return;const o=selectedObject();if(!o)return;const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y,r=drag.original;Object.assign(o,LumaCore.clampRect(drag.resize?{x:r.x,y:r.y,w:Math.min(1280-r.x,r.w+dx),h:Math.min(720-r.y,r.h+dy)}:{x:r.x+dx,y:r.y+dy,w:r.w,h:r.h}));renderEditor();});
 function stopDrag(){if(drag){drag=null;saveScenes();}}previewWrap.addEventListener('pointerup',stopDrag);previewWrap.addEventListener('pointercancel',stopDrag);
+previewWrap.addEventListener('dblclick',e=>{if(!state.editing || e.target.id==='resizeHandle')return;const o=objectAt(point(e));if(!o)return;state.selected=o.id;renderEditor();openObjectSettings(o);});
 renderScenes();renderEditor();draw();
 $$('.theme').forEach(button => button.addEventListener('click',()=>{state.theme=button.dataset.theme; $$('.theme').forEach(el=>el.classList.toggle('selected',el===button));}));
 function showSection(name,scroll=true){
@@ -258,6 +260,31 @@ $$('.nav').forEach(button=>button.addEventListener('click',()=>showSection(butto
 showSection('studio',false);
 $('#helpButton').onclick=$('#helpTop').onclick=()=>$('#helpDialog').showModal(); $('#closeHelp').onclick=()=>$('#helpDialog').close();
 $('#fullscreenBtn').onclick=()=>canvas.requestFullscreen?.();
+// Double-click and the keyboard-accessible button share the same settings dialog.
+const objectSettingsDialog=$('#objectSettingsDialog');
+function openObjectSettings(o){
+  if(!o || !state.editing)return;
+  $('#objectSettingsTitle').textContent=`Настройка: ${objectLabels[o.type]}`;
+  const descriptions={text:'Измените текст выбранного объекта.',camera:'Подключите веб-камеру или используйте окно вместо неё.',screen:'Выберите источник демонстрации.',chat:'Настройте подключение Twitch-чата.','chat-line':'Настройте подключение Twitch-чата.',game:'Откройте управление играми и видимостью на сцене.'};
+  $('#objectSettingsDescription').textContent=descriptions[o.type]||'';
+  $('#objectSettingsText').hidden=o.type!=='text';$('#objectSettingsCamera').hidden=o.type!=='camera';$('#objectSettingsScreen').hidden=o.type!=='screen';$('#objectSettingsChat').hidden=!['chat','chat-line'].includes(o.type);$('#objectSettingsGame').hidden=o.type!=='game';
+  if(o.type==='text')$('#objectSettingsTextInput').value=o.text;
+  $('#objectUseCamera').textContent=state.camera?.mode==='camera'?'Переподключить веб-камеру':'Подключить веб-камеру';
+  $('#objectEditCrop').hidden=state.camera?.mode!=='window';$('#objectDisconnectCamera').hidden=!state.camera;$('#objectDisconnectScreen').hidden=!state.screen;
+  objectSettingsDialog.showModal();if(o.type==='text')$('#objectSettingsTextInput').focus();
+}
+$('#configureObjectBtn').onclick=()=>openObjectSettings(selectedObject());
+$('#closeObjectSettings').onclick=$('#doneObjectSettings').onclick=()=>objectSettingsDialog.close();
+$('#objectSettingsTextInput').oninput=e=>{const o=selectedObject();if(o?.type!=='text')return;o.text=e.target.value;saveScenes();renderEditor();};
+$('#objectUseCamera').onclick=()=>{objectSettingsDialog.close();connectVideo('camera');};
+$('#objectUseWindow').onclick=()=>{objectSettingsDialog.close();$('#fragmentBtn').click();};
+$('#objectEditCrop').onclick=()=>{objectSettingsDialog.close();$('#editCropBtn').click();};
+$('#objectDisconnectCamera').onclick=()=>{objectSettingsDialog.close();disconnectSource('camera');};
+$('#objectChooseScreen').onclick=()=>{objectSettingsDialog.close();connectVideo('screen');};
+$('#objectDisconnectScreen').onclick=()=>{objectSettingsDialog.close();disconnectSource('screen');};
+function goToChatSettings(target){objectSettingsDialog.close();showSection('chat',false);document.getElementById(target).scrollIntoView({behavior:'smooth',block:'center'});document.getElementById(target).focus({preventScroll:true});}
+$('#objectGoChat').onclick=()=>goToChatSettings('chatConnectBtn');$('#objectGoGame').onclick=()=>goToChatSettings('gameType');
+
 function disconnectSource(kind) {
   const old=state[kind];state[kind]=null;if(old)old.stream.getTracks().forEach(t=>t.stop());updateSources();
 }
@@ -266,13 +293,16 @@ function setSource(kind,stream,mode,crop=null) {
   stream.getVideoTracks()[0].addEventListener('ended',()=>{if(state[kind]===source){state[kind]=null;updateSources();toast(mode==='window'?'Захват окна завершён.':'Источник отключён.');}});
   if(old)old.stream.getTracks().forEach(t=>t.stop());updateSources();
 }
-async function toggleVideo(kind) {
-  if (state[kind] && (kind==='screen' || state[kind].mode==='camera')) { disconnectSource(kind); return; }
+async function connectVideo(kind) {
   try {
     const stream = kind==='screen' ? await navigator.mediaDevices.getDisplayMedia({video:true,audio:false}) : await navigator.mediaDevices.getUserMedia({video:true,audio:false});
     setSource(kind,stream,kind==='screen'?'screen':'camera');
-    toast('Источник подключён. Добавьте его на выбранную сцену в редакторе.');
-  } catch(e) { toast('Источник не подключён. Проверьте разрешения системы или повторите выбор.'); }
+    toast('Источник подключён. Он используется в соответствующих объектах на всех сценах.');
+  } catch(e) { toast('Источник не изменён. Проверьте разрешения системы или повторите выбор.'); }
+}
+async function toggleVideo(kind) {
+  if (state[kind] && (kind==='screen' || state[kind].mode==='camera')) { disconnectSource(kind); return; }
+  await connectVideo(kind);
 }
 function updateSources(){
   const screen=!!state.screen, camera=state.camera?.mode==='camera', fragment=state.camera?.mode==='window';
