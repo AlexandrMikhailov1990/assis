@@ -58,3 +58,10 @@ test('scene chat uses the same user color for nickname and message', () => {
   vm.runInNewContext(body,sandbox);sandbox.drawObject({type:'chat',x:0,y:0,w:400,h:180},'#efa15f');
   assert.equal(fills.find(entry=>entry.value==='Alice:').color,'#FF00AA');assert.equal(fills.find(entry=>entry.value==='Hello').color,'#FF00AA');
 });
+
+test('branding in the race overlay can be hidden',()=>{
+ const code=fs.readFileSync(path.join(__dirname,'../public/app.js'),'utf8');const body=code.slice(code.indexOf('function drawRace('),code.indexOf('function drawObject('));const text=[];
+ const ctx=new Proxy({fillText:v=>text.push(String(v))},{get:(target,key)=>target[key]||(()=>{})});
+ const sandbox={ctx,LumaCore:core,raceBackground:{complete:false},formatRaceTime:()=> '01:00',drawHorse:()=>{},cover:()=>{}};vm.runInNewContext(body,sandbox);
+ sandbox.drawRace({x:0,y:0,w:1120,h:630},core.newRace(0),0,false);assert(text.includes('ИГРА ДЛЯ ЧАТА'));assert(!text.some(t=>t.includes('LUMA')));
+});

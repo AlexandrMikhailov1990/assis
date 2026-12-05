@@ -16,5 +16,16 @@ test('frames validate presets and voice visualization follows sound levels',()=>
  assert.equal(frames.sceneStyle('unknown'),'none');assert.equal(frames.cameraStyle('unknown'),'auto');
  const fills=[],rects=[];const ctx=new Proxy({fillRect:(...a)=>fills.push(a),strokeRect:(...a)=>rects.push(a)},{get:(o,k)=>o[k]||(()=>{})});
  const object={x:0,y:0,w:300,h:200};frames.drawCamera(ctx,object,'auto','#fff',[],true);assert.equal(rects.length,0);
- frames.drawCamera(ctx,object,'voice','#fff',[0,.5,1],true);assert.equal(rects.length,1);assert.equal(fills.length,4);assert(fills[1][3]<fills[2][3]&&fills[2][3]<fills[3][3]);frames.drawScene(ctx,'gold');assert.equal(rects.length,3);
+ frames.drawCamera(ctx,object,'voice','#fff',[0,.5,1],true);assert.equal(rects.length,1);assert.equal(fills.length,3);assert(fills[0][3]<fills[1][3]&&fills[1][3]<fills[2][3]);assert(fills.every(bar=>bar[1]===4));frames.drawScene(ctx,'gold');assert.equal(rects.length,3);
 });
+
+test('voice bars are transparent, attached to the top edge and support solid and gradient colors',()=>{
+ const fills=[],stops=[],gradient={addColorStop:(...args)=>stops.push(args)};
+ const ctx={lineWidth:1,save(){},restore(){},strokeRect(){},fillRect(...rect){fills.push({rect,color:this.fillStyle})},createLinearGradient(...args){this.gradientArgs=args;return gradient}};
+ const rect={x:20,y:50,w:300,h:200};
+ frames.drawCamera(ctx,rect,'voice','#fff',[0,.5,1],false,{mode:'solid',start:'#123456'});
+ assert.equal(fills.length,3);assert(fills.every(f=>f.color==='#123456'&&f.rect[1]===54));assert(fills.every(f=>f.rect[1]+f.rect[3]<rect.y+rect.h));
+ fills.length=0;frames.drawCamera(ctx,rect,'voice','#fff',[0,.5,1],false,{mode:'gradient',start:'#aabbcc',end:'#dd33ee'});
+ assert.deepEqual(ctx.gradientArgs,[20,0,320,0]);assert.deepEqual(stops,[[0,'#aabbcc'],[1,'#dd33ee']]);assert(fills.every(f=>f.color===gradient));
+});
+test('voice color settings validate stored values',()=>{assert.deepEqual(frames.voiceSettings({mode:'invalid',start:'red',end:'#AABBCC'}),{mode:'solid',start:'#efa15f',end:'#aabbcc'});assert.equal(frames.voiceSettings(null).mode,'solid');});
