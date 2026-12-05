@@ -16,7 +16,7 @@ const themeColors = { amber:'#efa15f', violet:'#c99bff', minimal:'#e4e2d9' };
 let audioContext, gain, audioDestination, toastTimer;
 function toast(text) { const el = $('#toast'); el.textContent = text; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); }
 function videoFor(stream) { const video = document.createElement('video'); video.srcObject = stream; video.muted = true; video.playsInline = true; video.play().catch(()=>{}); return video; }
-function cover(img, x, y, w, h) { const iw = img.videoWidth || img.naturalWidth, ih = img.videoHeight || img.naturalHeight; if (!iw || !ih) return; const scale = Math.max(w/iw,h/ih), sw=w/scale, sh=h/scale; ctx.drawImage(img,(iw-sw)/2,(ih-sh)/2,sw,sh,x,y,w,h); }
+function cover(img, x, y, w, h, crop) { const iw = img.videoWidth || img.naturalWidth, ih = img.videoHeight || img.naturalHeight; if (!iw || !ih) return; const r=LumaCore.coverSourceRect(iw,ih,w,h,crop);ctx.drawImage(img,r.x,r.y,r.w,r.h,x,y,w,h); }
 function scene(){return state.scenes.find(s=>s.id===state.scene) || state.scenes[0];}
 function selectedObject(){return scene().objects.find(o=>o.id===state.selected);}
 function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.scenes));}catch{toast('Не удалось сохранить сцены в локальном хранилище.');}}
@@ -29,7 +29,11 @@ function drawObject(o,color){
     const size=Math.max(16,Math.min(72,o.h*.62));ctx.fillStyle='#fff8ef';ctx.font=`700 ${size}px Manrope, Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(o.text||'Текст',o.x+o.w/2,o.y+o.h/2,o.w-12);
   } else if(o.type==='camera' || o.type==='screen') {
     const v=state[o.type]?.video;
-    if(v?.readyState>=2)cover(v,o.x,o.y,o.w,o.h);
+    if(v?.readyState>=2) {
+      const crop=o.type==='camera' ? state.camera?.crop : null;
+      if(crop && v.videoWidth && v.videoHeight) {const d=LumaCore.containDestinationRect(v.videoWidth,v.videoHeight,o.w,o.h,crop);ctx.fillStyle='#111';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.drawImage(v,crop.x*v.videoWidth,crop.y*v.videoHeight,crop.w*v.videoWidth,crop.h*v.videoHeight,o.x+d.x,o.y+d.y,d.w,d.h);}
+      else cover(v,o.x,o.y,o.w,o.h);
+    }
     else {ctx.fillStyle='#252320';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.fillStyle='#a6a29a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='20px Arial';ctx.fillText(o.type==='screen'?'Подключите экран':'Подключите камеру',o.x+o.w/2,o.y+o.h/2,o.w-20);}
     if(o.type==='camera'){ctx.strokeStyle=color;ctx.lineWidth=4;ctx.strokeRect(o.x+2,o.y+2,o.w-4,o.h-4);}
   } else if(o.type==='chat') {
@@ -77,17 +81,55 @@ $$('.theme').forEach(button => button.addEventListener('click',()=>{state.theme=
 $$('.nav').forEach(button=>button.addEventListener('click',()=>{ $$('.nav').forEach(el=>el.classList.toggle('active',el===button)); const go=button.dataset.go; if(go==='scenes') $('#scenesSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='platforms') $('#platformsSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='chat') $('#chatSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='studio') window.scrollTo({top:0,behavior:'smooth'}); if(go==='settings') $('#helpDialog').showModal(); }));
 $('#helpButton').onclick=$('#helpTop').onclick=()=>$('#helpDialog').showModal(); $('#closeHelp').onclick=()=>$('#helpDialog').close();
 $('#fullscreenBtn').onclick=()=>canvas.requestFullscreen?.();
+function disconnectSource(kind) {
+  const old=state[kind];state[kind]=null;if(old)old.stream.getTracks().forEach(t=>t.stop());updateSources();
+}
+function setSource(kind,stream,mode,crop=null) {
+  const old=state[kind];const source={stream,video:videoFor(stream),mode,crop};state[kind]=source;
+  stream.getVideoTracks()[0].addEventListener('ended',()=>{if(state[kind]===source){state[kind]=null;updateSources();toast(mode==='window'?'Захват окна завершён.':'Источник отключён.');}});
+  if(old)old.stream.getTracks().forEach(t=>t.stop());updateSources();
+}
 async function toggleVideo(kind) {
-  if (state[kind]) { state[kind].stream.getTracks().forEach(t=>t.stop()); state[kind]=null; updateSources(); return; }
+  if (state[kind] && (kind==='screen' || state[kind].mode==='camera')) { disconnectSource(kind); return; }
   try {
     const stream = kind==='screen' ? await navigator.mediaDevices.getDisplayMedia({video:true,audio:false}) : await navigator.mediaDevices.getUserMedia({video:true,audio:false});
-    state[kind]={stream,video:videoFor(stream)};
-    stream.getVideoTracks()[0].onended=()=>{state[kind]=null;updateSources();}; updateSources();
+    setSource(kind,stream,kind==='screen'?'screen':'camera');
     toast('Источник подключён. Добавьте его на выбранную сцену в редакторе.');
-  } catch(e) { toast('Не удалось подключить источник. Проверьте разрешения системы.'); }
+  } catch(e) { toast('Источник не подключён. Проверьте разрешения системы или повторите выбор.'); }
 }
-function updateSources(){ for(const kind of ['screen','camera']) { $(`#${kind}State`).textContent=state[kind]?'Подключён · нажмите, чтобы отключить':kind==='screen'?'Не подключён':'Не подключена'; $(`#${kind}Btn .source-add`).textContent=state[kind]?'✓':'+'; } }
-$('#screenBtn').onclick=()=>toggleVideo('screen'); $('#cameraBtn').onclick=()=>toggleVideo('camera');
+function updateSources(){
+  const screen=!!state.screen, camera=state.camera?.mode==='camera', fragment=state.camera?.mode==='window';
+  $('#screenState').textContent=screen?'Подключён · нажмите, чтобы отключить':'Не подключён';$('#screenBtn .source-add').textContent=screen?'✓':'+';
+  $('#cameraState').textContent=camera?'Подключена · нажмите, чтобы отключить':fragment?'Заменена фрагментом окна':'Не подключена';$('#cameraBtn .source-add').textContent=camera?'✓':'+';
+  $('#fragmentState').textContent=fragment?'Подключено · нажмите, чтобы выбрать другое окно':'Выберите окно и фрагмент';$('#fragmentBtn .source-add').textContent=fragment?'✓':'+';$('#fragmentActions').hidden=!fragment;
+}
+$('#screenBtn').onclick=()=>toggleVideo('screen');$('#cameraBtn').onclick=()=>toggleVideo('camera');
+let cropSession=null,cropStart=null;
+const cropVideo=$('#cropVideo'),cropStage=$('#cropStage'),cropDialog=$('#cropDialog');
+function renderCrop(){if(!cropSession)return;const c=cropSession.crop,box=$('#cropSelection');box.style.left=`${c.x*100}%`;box.style.top=`${c.y*100}%`;box.style.width=`${c.w*100}%`;box.style.height=`${c.h*100}%`;}
+function showCrop(stream,existing){
+  const track=stream.getVideoTracks()[0];if(!track || track.readyState==='ended'){toast('Захват окна уже завершён.');return;}
+  cropSession={stream,existing,crop:existing?{...state.camera.crop}:{x:0,y:0,w:1,h:1},committed:false};
+  cropSession.ended=()=>{if(cropSession?.stream===stream){toast('Захват окна завершён.');cropDialog.close();}};track.addEventListener('ended',cropSession.ended);
+  cropVideo.srcObject=stream;cropVideo.onloadedmetadata=()=>{if(!cropSession || cropSession.stream!==stream)return;const ratio=cropVideo.videoWidth/cropVideo.videoHeight;if(ratio>0){cropStage.style.aspectRatio=`${cropVideo.videoWidth} / ${cropVideo.videoHeight}`;cropStage.style.width=`min(100%, ${Math.round(ratio*55)}vh)`;}};
+  cropStage.style.aspectRatio='16 / 9';cropStage.style.width='100%';cropVideo.play().catch(()=>{});renderCrop();cropDialog.showModal();
+}
+$('#fragmentBtn').onclick=async()=>{
+  try {const stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});showCrop(stream,false);}
+  catch {toast('Окно не выбрано. Проверьте разрешение на запись экрана в macOS.');}
+};
+$('#editCropBtn').onclick=()=>{if(state.camera?.mode==='window')showCrop(state.camera.stream,true);};
+$('#stopFragmentBtn').onclick=()=>{if(state.camera?.mode==='window')disconnectSource('camera');};
+$('#closeCropDialog').onclick=()=>cropDialog.close();
+cropDialog.addEventListener('close',()=>{const pending=cropSession;cropSession=null;cropStart=null;cropVideo.pause();cropVideo.srcObject=null;cropVideo.onloadedmetadata=null;if(pending){pending.stream.getVideoTracks()[0]?.removeEventListener('ended',pending.ended);if(!pending.existing && !pending.committed)pending.stream.getTracks().forEach(t=>t.stop());}});
+$('#cropReset').onclick=()=>{if(cropSession){cropSession.crop={x:0,y:0,w:1,h:1};renderCrop();}};
+$('#cropApply').onclick=()=>{if(!cropSession)return;const pending=cropSession;if(pending.crop.w<.02||pending.crop.h<.02){toast('Выделите область большего размера.');return;}if(pending.stream.getVideoTracks()[0]?.readyState==='ended'){toast('Захват окна завершён.');cropDialog.close();return;}if(pending.existing){if(state.camera?.stream!==pending.stream){cropDialog.close();return;}state.camera.crop={...pending.crop};}else{setSource('camera',pending.stream,'window',{...pending.crop});}pending.committed=true;cropDialog.close();toast('Фрагмент выбран. Он появится в объектах «Камера» на сценах.');};
+function cropPoint(e){const r=cropStage.getBoundingClientRect();return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};}
+cropStage.addEventListener('pointerdown',e=>{if(!cropSession)return;e.preventDefault();cropStart=cropPoint(e);cropStage.setPointerCapture(e.pointerId);});
+cropStage.addEventListener('pointermove',e=>{if(!cropStart||!cropSession)return;const p=cropPoint(e);cropSession.crop=LumaCore.selectionRect(cropStart.x,cropStart.y,p.x,p.y);renderCrop();});
+function cropEnd(){if(!cropStart||!cropSession)return;cropStart=null;if(cropSession.crop.w<.02||cropSession.crop.h<.02){cropSession.crop={x:0,y:0,w:1,h:1};toast('Область слишком мала. Выберите фрагмент ещё раз.');renderCrop();}}
+cropStage.addEventListener('pointerup',cropEnd);cropStage.addEventListener('pointercancel',cropEnd);
+updateSources();
 $('#micBtn').onclick=async()=>{
   if(state.mic){state.mic.getTracks().forEach(t=>t.stop());state.mic=null; if(audioContext) { await audioContext.close(); audioContext=null; } $('#micState').textContent='Не подключён'; $('#meterFill').style.width='0%'; return;}
   try { const stream=await navigator.mediaDevices.getUserMedia({audio:true}); state.mic=stream; audioContext=new AudioContext(); const source=audioContext.createMediaStreamSource(stream); gain=audioContext.createGain(); gain.gain.value=$('#volume').value/100; audioDestination=audioContext.createMediaStreamDestination(); const analyser=audioContext.createAnalyser(); analyser.fftSize=256; source.connect(gain);gain.connect(audioDestination);gain.connect(analyser); $('#micState').textContent='Подключён'; const data=new Uint8Array(analyser.frequencyBinCount); const meter=()=>{if(!state.mic)return; analyser.getByteFrequencyData(data); const level=data.reduce((a,b)=>a+b,0)/data.length; $('#meterFill').style.width=Math.min(100,level*2.5)+'%';requestAnimationFrame(meter);};meter(); } catch(e){toast('Не удалось подключить микрофон. Проверьте разрешения системы.');}

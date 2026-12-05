@@ -20,3 +20,13 @@ test('quiz supports case insensitive answers and alternatives', () => {
 test('object geometry remains within the canvas', () => {
   assert.deepEqual(clampRect({x:-20,y:800,w:90,h:100}),{x:0,y:620,w:90,h:100});assert.deepEqual(clampRect({x:1100,y:700,w:2000,h:1}),{x:0,y:680,w:1280,h:40});
 });
+test('crop selection normalizes reverse drags and clips to the image', () => {
+  const {selectionRect}=require('../public/core');
+  assert.deepEqual(selectionRect(.8,.7,.2,.1),{x:.2,y:.1,w:.8-.2,h:.7-.1});
+  assert.deepEqual(selectionRect(-1,-1,2,2),{x:0,y:0,w:1,h:1});
+});
+test('crop keeps the entire selected region visible without distortion', () => {
+  const {containDestinationRect,coverSourceRect}=require('../public/core');
+  assert.deepEqual(containDestinationRect(1000,500,200,200,{x:.1,y:.2,w:.4,h:.4}),{x:0,y:50,w:200,h:100});
+  assert.deepEqual(coverSourceRect(1000,500,200,200,{x:0,y:0,w:1,h:1}),{x:250,y:0,w:500,h:500});
+});

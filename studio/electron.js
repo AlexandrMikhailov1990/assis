@@ -1,28 +1,61 @@
-const { app, BrowserWindow, session, desktopCapturer } = require('electron');
-let server;
-app.whenReady().then(() => {
-  // Apps opened from Finder do not inherit the shell's Homebrew PATH.
-  if (process.platform === 'darwin') {
-    process.env.PATH = ['/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':');
+const { app, BrowserWindow, session, desktopCapturer, ipcMain, dialog } = require('electron');
+const path = require('path');
+let server, mainWindow;
+const pickers = new Map();
+
+// A picker can return only an index belonging to its own WebContents.
+ipcMain.on('luma:choose-source', (event, index) => {
+  const pending = pickers.get(event.sender.id);
+  if (!pending || !Number.isInteger(index) || index < 0 || index >= pending.sources.length) return;
+  pending.finish({ video: pending.sources[index] });
+});
+ipcMain.on('luma:cancel-source', event => pickers.get(event.sender.id)?.finish({}));
+
+async function chooseDisplaySource(callback) {
+  try {
+    const sources = await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 240, height: 135 } });
+    if (!sources.length || !mainWindow || mainWindow.isDestroyed()) return callback({});
+    const picker = new BrowserWindow({
+      parent: mainWindow, modal: true, width: 800, height: 620, minWidth: 520, minHeight: 400,
+      title: 'Выберите окно или экран', backgroundColor: '#171716',
+      webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }
+    });
+    const id = picker.webContents.id;
+    let completed = false;
+    const finish = choice => {
+      if (completed) return;
+      completed = true;
+      pickers.delete(id);
+      callback(choice);
+      if (!picker.isDestroyed()) picker.close();
+    };
+    pickers.set(id, { sources, finish });
+    picker.on('closed', () => finish({}));
+    picker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    const pickerUrl = `http://127.0.0.1:${server.address().port}/picker.html`;
+    picker.webContents.on('will-navigate', (event, url) => { if (url !== pickerUrl) event.preventDefault(); });
+    picker.webContents.once('did-finish-load', () => picker.webContents.send('luma:source-list', sources.map(source => ({ name: source.name, image: source.thumbnail.toDataURL(), type: source.id.startsWith('screen:') ? 'Экран' : 'Окно' }))));
+    picker.webContents.once('did-fail-load', () => finish({}));
+    picker.loadURL(pickerUrl).catch(() => finish({}));
+  } catch {
+    callback({});
   }
-  // Keep a stable local origin so saved scenes survive application restarts.
+}
+
+app.whenReady().then(() => {
+  if (process.platform === 'darwin') process.env.PATH = ['/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':');
   process.env.HOST = '127.0.0.1';
   process.env.PORT = '4173';
   server = require('./server');
-  server.on('error', () => { require('electron').dialog.showErrorBox('Luma Studio', 'Не удалось открыть студию. Возможно, порт 4173 уже занят. Закройте другую копию Luma Studio и попробуйте снова.'); app.quit(); });
+  server.on('error', () => { dialog.showErrorBox('Luma Studio', 'Не удалось открыть студию. Возможно, порт 4173 уже занят. Закройте другую копию Luma Studio и попробуйте снова.'); app.quit(); });
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(['media', 'display-capture'].includes(permission)));
-  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
-    try {
-      const sources = await desktopCapturer.getSources({ types: ['screen'] });
-      callback(sources.length ? { video: sources[0] } : {});
-    } catch { callback({}); }
-  }, { useSystemPicker: true });
-  const window = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => chooseDisplaySource(callback), { useSystemPicker: true });
+  mainWindow = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const loadStudio = () => {
     const base = `http://127.0.0.1:${server.address().port}/`;
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    window.webContents.on('will-navigate', (event, url) => { if (!url.startsWith(base)) event.preventDefault(); });
-    window.loadURL(base);
+    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    mainWindow.webContents.on('will-navigate', (event, url) => { if (!url.startsWith(base)) event.preventDefault(); });
+    mainWindow.loadURL(base);
   };
   if (server.listening) loadStudio(); else server.once('listening', loadStudio);
 });

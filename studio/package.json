@@ -1,6 +1,6 @@
 {
   "name": "luma-stream-studio",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Локальная студия прямых эфиров для macOS",
   "main": "electron.js",
@@ -25,6 +25,7 @@
     },
     "files": [
       "electron.js",
+      "picker-preload.js",
       "server.js",
       "public/**/*",
       "package.json",

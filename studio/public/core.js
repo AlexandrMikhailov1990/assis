@@ -42,5 +42,21 @@
     const w=Math.max(80,Math.min(1280,rect.w)), h=Math.max(40,Math.min(720,rect.h));
     return {x:Math.max(0,Math.min(1280-w,rect.x)),y:Math.max(0,Math.min(720-h,rect.y)),w,h};
   }
-  return { defaultScenes, parseIrc, newGame, play, clampRect };
+  function selectionRect(x1,y1,x2,y2) {
+    const clamp=n=>Math.max(0,Math.min(1,n));
+    x1=clamp(x1);y1=clamp(y1);x2=clamp(x2);y2=clamp(y2);
+    return {x:Math.min(x1,x2),y:Math.min(y1,y2),w:Math.abs(x2-x1),h:Math.abs(y2-y1)};
+  }
+  function coverSourceRect(iw,ih,dw,dh,crop) {
+    const c=crop || {x:0,y:0,w:1,h:1};
+    const x=c.x*iw,y=c.y*ih,w=c.w*iw,h=c.h*ih;
+    const scale=Math.max(dw/w,dh/h), sw=dw/scale,sh=dh/scale;
+    return {x:x+(w-sw)/2,y:y+(h-sh)/2,w:sw,h:sh};
+  }
+  function containDestinationRect(iw,ih,dw,dh,crop) {
+    const w=iw*crop.w,h=ih*crop.h,scale=Math.min(dw/w,dh/h);
+    const outW=w*scale,outH=h*scale;
+    return {x:(dw-outW)/2,y:(dh-outH)/2,w:outW,h:outH};
+  }
+  return { defaultScenes, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect };
 });
