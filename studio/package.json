@@ -41,7 +41,8 @@
         "NSMicrophoneUsageDescription": "Микрофон используется для трансляции и записи звука.",
         "NSScreenCaptureUsageDescription": "Экран используется для трансляции и записи видео."
       },
-      "notarize": false
+      "notarize": false,
+      "hardenedRuntime": false
     },
     "dmg": {
       "contents": [
