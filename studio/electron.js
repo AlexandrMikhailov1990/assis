@@ -5,10 +5,11 @@ app.whenReady().then(() => {
   if (process.platform === 'darwin') {
     process.env.PATH = ['/opt/homebrew/bin', '/usr/local/bin', process.env.PATH || '/usr/bin:/bin'].join(':');
   }
-  // Desktop traffic stays on localhost and uses a free port, independently of the shell.
+  // Keep a stable local origin so saved scenes survive application restarts.
   process.env.HOST = '127.0.0.1';
-  process.env.PORT = '0';
+  process.env.PORT = '4173';
   server = require('./server');
+  server.on('error', () => { require('electron').dialog.showErrorBox('Luma Studio', 'Не удалось открыть студию. Возможно, порт 4173 уже занят. Закройте другую копию Luma Studio и попробуйте снова.'); app.quit(); });
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(['media', 'display-capture'].includes(permission)));
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {

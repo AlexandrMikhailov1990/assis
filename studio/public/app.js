@@ -2,37 +2,79 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const canvas = $('#preview'), ctx = canvas.getContext('2d');
 const bg = new Image(); bg.src = '/studio-bg.png';
-const state = { scene:'starting', theme:'amber', screen:null, camera:null, mic:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null };
-const sceneNames = { starting:'Скоро начнём', live:'Основная сцена', break:'Перерыв' };
+const STORAGE_KEY = 'luma-scenes-v1';
+function loadScenes(){
+  try {
+    const saved=JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if(!Array.isArray(saved) || !saved.length || saved.length>100) return LumaCore.defaultScenes();
+    return saved.filter(s=>s && typeof s.id==='string' && typeof s.name==='string' && Array.isArray(s.objects)).map(s=>({id:s.id,name:s.name.slice(0,40),objects:s.objects.filter(o=>o && typeof o.id==='string' && ['text','screen','camera','game','chat'].includes(o.type) && [o.x,o.y,o.w,o.h].every(Number.isFinite)).slice(0,50).map(o=>({...o,...LumaCore.clampRect(o),text:String(o.text||'').slice(0,120)}))}));
+  } catch {return LumaCore.defaultScenes();}
+}
+const scenes=loadScenes(); if(!scenes.length) scenes.push(...LumaCore.defaultScenes());
+const state = { scene:scenes[0].id, scenes, theme:'amber', screen:null, camera:null, mic:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null, editing:false, selected:null, chatSocket:null, messages:[], game:null };
 const themeColors = { amber:'#efa15f', violet:'#c99bff', minimal:'#e4e2d9' };
 let audioContext, gain, audioDestination, toastTimer;
 function toast(text) { const el = $('#toast'); el.textContent = text; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); }
 function videoFor(stream) { const video = document.createElement('video'); video.srcObject = stream; video.muted = true; video.playsInline = true; video.play().catch(()=>{}); return video; }
 function cover(img, x, y, w, h) { const iw = img.videoWidth || img.naturalWidth, ih = img.videoHeight || img.naturalHeight; if (!iw || !ih) return; const scale = Math.max(w/iw,h/ih), sw=w/scale, sh=h/scale; ctx.drawImage(img,(iw-sw)/2,(ih-sh)/2,sw,sh,x,y,w,h); }
-function draw() {
-  const w=canvas.width,h=canvas.height, color=themeColors[state.theme];
-  ctx.fillStyle='#1c1714'; ctx.fillRect(0,0,w,h);
-  if (state.scene === 'live' && state.screen?.video.readyState >= 2) cover(state.screen.video,0,0,w,h); else if (bg.complete && bg.naturalWidth) cover(bg,0,0,w,h);
-  if (state.scene !== 'live' || !state.screen) { ctx.fillStyle=state.theme==='violet'?'rgba(35,15,58,.68)':state.theme==='minimal'?'rgba(18,20,19,.70)':'rgba(24,15,10,.60)'; ctx.fillRect(0,0,w,h); }
-  if (state.scene === 'starting' || state.scene === 'break') {
-    const title=state.scene==='starting'?'СКОРО НАЧНЁМ':'НЕБОЛЬШОЙ ПЕРЕРЫВ';
-    const subtitle=state.scene==='starting'?'Устраивайтесь поудобнее, мы скоро будем в эфире':'Скоро вернёмся, оставайтесь с нами';
-    ctx.textAlign='center'; ctx.fillStyle=color; ctx.font='32px Arial'; ctx.fillText('✳',w/2,235);
-    ctx.fillStyle='#fff8ef'; ctx.font='800 67px Manrope, Arial'; ctx.fillText(title,w/2,330);
-    ctx.fillStyle='rgba(255,248,239,.75)'; ctx.font='24px Manrope, Arial'; ctx.fillText(subtitle,w/2,381);
-    ctx.fillStyle=color; ctx.fillRect(w/2-32,410,64,3);
-    ctx.font='600 16px Manrope, Arial'; ctx.letterSpacing='4px'; ctx.fillText('СПАСИБО, ЧТО ВЫ С НАМИ',w/2,466); ctx.letterSpacing='0px';
-  } else {
-    if (state.camera?.video.readyState >= 2) { ctx.save(); ctx.beginPath(); ctx.roundRect(940,452,290,200,10); ctx.clip(); cover(state.camera.video,940,452,290,200); ctx.restore(); ctx.strokeStyle=color;ctx.lineWidth=3;ctx.beginPath();ctx.roundRect(940,452,290,200,10);ctx.stroke(); }
-    if (!state.screen && !state.camera) { ctx.textAlign='center';ctx.fillStyle='#fff8ef';ctx.font='700 45px Manrope, Arial';ctx.fillText('ВАША ИСТОРИЯ В ЭФИРЕ',w/2,340);ctx.font='22px Manrope, Arial';ctx.fillStyle='#ddd0c5';ctx.fillText('Подключите экран или камеру',w/2,385); }
-    ctx.textAlign='left';ctx.fillStyle=color;ctx.fillRect(50,50,7,36);ctx.fillStyle='#fff';ctx.font='700 19px Manrope, Arial';ctx.fillText('В ЭФИРЕ',70,75);
+function scene(){return state.scenes.find(s=>s.id===state.scene) || state.scenes[0];}
+function selectedObject(){return scene().objects.find(o=>o.id===state.selected);}
+function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.scenes));}catch{toast('Не удалось сохранить сцены в локальном хранилище.');}}
+function uid(){return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,9)}`;}
+const objectLabels={text:'Текст',screen:'Экран',camera:'Камера',chat:'Чат',game:'Игра'};
+function rounded(x,y,w,h,r=12){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+function drawObject(o,color){
+  ctx.save();ctx.beginPath();ctx.rect(o.x,o.y,o.w,o.h);ctx.clip();
+  if(o.type==='text') {
+    const size=Math.max(16,Math.min(72,o.h*.62));ctx.fillStyle='#fff8ef';ctx.font=`700 ${size}px Manrope, Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(o.text||'Текст',o.x+o.w/2,o.y+o.h/2,o.w-12);
+  } else if(o.type==='camera' || o.type==='screen') {
+    const v=state[o.type]?.video;
+    if(v?.readyState>=2)cover(v,o.x,o.y,o.w,o.h);
+    else {ctx.fillStyle='#252320';ctx.fillRect(o.x,o.y,o.w,o.h);ctx.fillStyle='#a6a29a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='20px Arial';ctx.fillText(o.type==='screen'?'Подключите экран':'Подключите камеру',o.x+o.w/2,o.y+o.h/2,o.w-20);}
+    if(o.type==='camera'){ctx.strokeStyle=color;ctx.lineWidth=4;ctx.strokeRect(o.x+2,o.y+2,o.w-4,o.h-4);}
+  } else if(o.type==='chat') {
+    ctx.fillStyle='rgba(18,17,17,.82)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=color;ctx.font='bold 22px Arial';ctx.fillText('ЧАТ TWITCH',o.x+20,o.y+16,o.w-40);
+    ctx.font='18px Arial';let y=o.y+52; for(const m of state.messages.slice(-Math.max(0,Math.floor((o.h-55)/30)))){if(y+25>o.y+o.h)break;ctx.fillStyle=color;ctx.fillText(m.user+':',o.x+20,y,Math.min(o.w*.3,120));ctx.fillStyle='#eee';ctx.fillText(m.text,o.x+Math.min(o.w*.33,145),y,Math.max(10,o.w-Math.min(o.w*.33,145)-15));y+=30;}
+  } else if(o.type==='game') {
+    ctx.fillStyle='rgba(25,20,19,.93)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=2;rounded(o.x+1,o.y+1,o.w-2,o.h-2);ctx.stroke();ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=color;ctx.font=`bold ${Math.max(14,Math.min(22,o.h*.10))}px Arial`;ctx.fillText('ИГРА ДЛЯ ЧАТА TWITCH',o.x+o.w/2,o.y+o.h*.18,o.w-20);
+    ctx.fillStyle='#fff';ctx.font=`bold ${Math.max(16,Math.min(34,o.h*.15))}px Arial`;ctx.fillText(state.game?.question || 'Игра скоро начнётся',o.x+o.w/2,o.y+o.h*.43,o.w-30);
+    ctx.font=`${Math.max(13,Math.min(22,o.h*.10))}px Arial`;ctx.fillStyle='#e7c8ab';const hint=state.game ? state.game.winner ? `Победитель: ${state.game.winner} · Ответ: ${state.game.answer}` : state.game.type==='guess'?'Напишите в чат: !число 5':'Напишите в чат: !ответ ваш ответ' : 'Ожидаем новый раунд';ctx.fillText(hint,o.x+o.w/2,o.y+o.h*.72,o.w-30);
   }
-  requestAnimationFrame(draw);
+  ctx.restore();
 }
-draw();
-$$('.scene').forEach(button => button.addEventListener('click',()=>{ state.scene=button.dataset.scene; $$('.scene').forEach(el=>el.classList.toggle('selected',el===button)); $('#previewScene').textContent=$('#footerScene').textContent=sceneNames[state.scene]; }));
+function draw() {
+  const w=canvas.width,h=canvas.height,color=themeColors[state.theme];ctx.fillStyle='#1c1714';ctx.fillRect(0,0,w,h);if(bg.complete && bg.naturalWidth)cover(bg,0,0,w,h);
+  ctx.fillStyle=state.theme==='violet'?'rgba(35,15,58,.68)':state.theme==='minimal'?'rgba(18,20,19,.70)':'rgba(24,15,10,.60)';ctx.fillRect(0,0,w,h);
+  scene().objects.forEach(o=>drawObject(o,color));requestAnimationFrame(draw);
+}
+function renderScenes(){
+  const container=$('#scenes');container.replaceChildren();
+  state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>{state.scene=s.id;state.selected=null;renderScenes();renderEditor();};container.append(b);});
+  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;
+}
+function renderEditor(){
+  $('#editorPanel').hidden=!state.editing;$('#editBtn').classList.toggle('selected',state.editing);$('#editBtn').textContent=state.editing?'✓ Готово':'✎ Редактировать';
+  const select=$('#objectSelect');select.replaceChildren();const empty=document.createElement('option');empty.value='';empty.textContent='Выберите объект';select.append(empty);scene().objects.forEach(o=>{const option=document.createElement('option');option.value=o.id;option.textContent=objectLabels[o.type]+(o.type==='text'?`: ${o.text.slice(0,24)}`:'');select.append(option);});select.value=state.selected||'';
+  const o=selectedObject();$('#objectText').hidden=!o || o.type!=='text';if(o?.type==='text')$('#objectText').value=o.text;$('#deleteObjectBtn').disabled=!o;
+  const box=$('#selectionBox');box.hidden=!state.editing || !o;if(o && state.editing){box.style.left=`${o.x/1280*100}%`;box.style.top=`${o.y/720*100}%`;box.style.width=`${o.w/1280*100}%`;box.style.height=`${o.h/720*100}%`;$('#selectionName').textContent=objectLabels[o.type];}
+}
+$('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
+$('#addSceneBtn').onclick=()=>{$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
+$('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
+$('#deleteSceneBtn').onclick=()=>{if(state.scenes.length===1)return toast('Должна остаться хотя бы одна сцена.');if(!confirm(`Удалить сцену «${scene().name}»?`))return;state.scenes=state.scenes.filter(s=>s.id!==state.scene);state.scene=state.scenes[0].id;state.selected=null;saveScenes();renderScenes();renderEditor();};
+function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},game:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
+$$('[data-add]').forEach(b=>b.onclick=()=>addObject(b.dataset.add));
+$('#objectSelect').onchange=e=>{state.selected=e.target.value||null;renderEditor();};
+$('#objectText').oninput=e=>{const o=selectedObject();if(o?.type==='text'){o.text=e.target.value;saveScenes();}};
+$('#deleteObjectBtn').onclick=()=>{scene().objects=scene().objects.filter(o=>o.id!==state.selected);state.selected=null;saveScenes();renderScenes();renderEditor();};
+let drag=null;const previewWrap=$('.preview-wrap');
+function point(e){const r=canvas.getBoundingClientRect();return {x:(e.clientX-r.left)*1280/r.width,y:(e.clientY-r.top)*720/r.height};}
+previewWrap.addEventListener('pointerdown',e=>{if(!state.editing)return;const p=point(e);const resize=e.target.id==='resizeHandle';let o=resize?selectedObject():[...scene().objects].reverse().find(o=>p.x>=o.x && p.x<=o.x+o.w && p.y>=o.y && p.y<=o.y+o.h);state.selected=o?.id||null;renderEditor();if(!o)return;e.preventDefault();drag={start:p,original:{...o},resize};previewWrap.setPointerCapture(e.pointerId);});
+previewWrap.addEventListener('pointermove',e=>{if(!drag)return;const o=selectedObject();if(!o)return;const p=point(e),dx=p.x-drag.start.x,dy=p.y-drag.start.y,r=drag.original;Object.assign(o,LumaCore.clampRect(drag.resize?{x:r.x,y:r.y,w:Math.min(1280-r.x,r.w+dx),h:Math.min(720-r.y,r.h+dy)}:{x:r.x+dx,y:r.y+dy,w:r.w,h:r.h}));renderEditor();});
+function stopDrag(){if(drag){drag=null;saveScenes();}}previewWrap.addEventListener('pointerup',stopDrag);previewWrap.addEventListener('pointercancel',stopDrag);
+renderScenes();renderEditor();draw();
 $$('.theme').forEach(button => button.addEventListener('click',()=>{state.theme=button.dataset.theme; $$('.theme').forEach(el=>el.classList.toggle('selected',el===button));}));
-$$('.nav').forEach(button=>button.addEventListener('click',()=>{ $$('.nav').forEach(el=>el.classList.toggle('active',el===button)); const go=button.dataset.go; if(go==='scenes') $('#scenesSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='platforms') $('#platformsSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='studio') window.scrollTo({top:0,behavior:'smooth'}); if(go==='settings') $('#helpDialog').showModal(); }));
+$$('.nav').forEach(button=>button.addEventListener('click',()=>{ $$('.nav').forEach(el=>el.classList.toggle('active',el===button)); const go=button.dataset.go; if(go==='scenes') $('#scenesSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='platforms') $('#platformsSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='chat') $('#chatSection').scrollIntoView({behavior:'smooth',block:'center'}); if(go==='studio') window.scrollTo({top:0,behavior:'smooth'}); if(go==='settings') $('#helpDialog').showModal(); }));
 $('#helpButton').onclick=$('#helpTop').onclick=()=>$('#helpDialog').showModal(); $('#closeHelp').onclick=()=>$('#helpDialog').close();
 $('#fullscreenBtn').onclick=()=>canvas.requestFullscreen?.();
 async function toggleVideo(kind) {
@@ -41,7 +83,7 @@ async function toggleVideo(kind) {
     const stream = kind==='screen' ? await navigator.mediaDevices.getDisplayMedia({video:true,audio:false}) : await navigator.mediaDevices.getUserMedia({video:true,audio:false});
     state[kind]={stream,video:videoFor(stream)};
     stream.getVideoTracks()[0].onended=()=>{state[kind]=null;updateSources();}; updateSources();
-    if(state.scene!=='live') toast('Источник подключён. Выберите «Основная сцена», чтобы показать его в эфире.');
+    toast('Источник подключён. Добавьте его на выбранную сцену в редакторе.');
   } catch(e) { toast('Не удалось подключить источник. Проверьте разрешения системы.'); }
 }
 function updateSources(){ for(const kind of ['screen','camera']) { $(`#${kind}State`).textContent=state[kind]?'Подключён · нажмите, чтобы отключить':kind==='screen'?'Не подключён':'Не подключена'; $(`#${kind}Btn .source-add`).textContent=state[kind]?'✓':'+'; } }
@@ -74,3 +116,31 @@ $('#liveBtn').onclick=async()=>{
   }catch(e){toast('Не удалось проверить FFmpeg или запустить эфир.');}
 };
 setInterval(()=>{if(state.startedAt){const seconds=Math.floor((Date.now()-state.startedAt)/1000);$('#duration').textContent=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');}},1000);
+
+// Twitch chat is a separate read-only connection; tokens are never persisted.
+let chatJoined=false;
+$('#chatConnectBtn').onclick=()=>{if(state.chatSocket){state.chatSocket.close();return;}$('#chatToken').value='';$('#chatDialog').showModal();};
+$('#closeChatDialog').onclick=()=>{$('#chatToken').value='';$('#chatDialog').close();};
+$('#chatDialog').addEventListener('close',()=>{$('#chatToken').value='';});
+function chatUi(status){$('#chatStatus').textContent=status;$('#chatConnectBtn').textContent=state.chatSocket?'Отключить чат':'Подключить чат ↗';}
+function appendChat(message){
+  state.messages.push(message);if(state.messages.length>50)state.messages.shift();const list=$('#chatMessages');const empty=list.querySelector('.chat-empty');if(empty)empty.remove();const row=document.createElement('div');row.className='chat-message';const name=document.createElement('b');name.textContent=message.user+':';const text=document.createElement('span');text.textContent=message.text;row.append(name,text);list.append(row);while(list.children.length>50)list.firstChild.remove();list.scrollTop=list.scrollHeight;
+  if(LumaCore.play(state.game,message)){ $('#gameStatus').textContent=`Победитель: ${state.game.winner} · ответ: ${state.game.answer}`;toast(`Игра завершена: победил ${state.game.winner}!`); }
+}
+$('#chatForm').onsubmit=e=>{
+  e.preventDefault();const channel=$('#chatChannel').value.trim().toLowerCase().replace(/^#/,'');const login=$('#chatLogin').value.trim().toLowerCase();let token=$('#chatToken').value.trim().replace(/^oauth:/i,'');
+  if(!/^[a-z0-9_]{1,25}$/.test(channel)||!/^[a-z0-9_]{1,25}$/.test(login)||!/^[a-z0-9]+$/i.test(token)){toast('Проверьте логин канала, логин аккаунта и OAuth-токен.');return;}
+  if(state.chatSocket)state.chatSocket.close();
+  let socket;try{socket=new WebSocket('wss://irc-ws.chat.twitch.tv:443');}catch{token='';toast('Не удалось открыть соединение с Twitch.');return;}
+  state.chatSocket=socket;chatJoined=false;chatUi('Подключение…');$('#chatToken').value='';$('#chatDialog').close();
+  const joinTimeout=setTimeout(()=>{if(state.chatSocket===socket && !chatJoined){toast('Не удалось войти в чат. Проверьте канал и разрешение chat:read.');socket.close();}},20000);
+  socket.onopen=()=>{socket.send('CAP REQ :twitch.tv/tags twitch.tv/commands');socket.send(`PASS oauth:${token}`);token='';socket.send(`NICK ${login}`);socket.send(`JOIN #${channel}`);};
+  socket.onmessage=e=>{for(const line of String(e.data).split(/\r?\n/)){const m=LumaCore.parseIrc(line);if(!m)continue;if(m.type==='ping')socket.send(`PONG :${m.payload.replace(/^:/,'')}`);else if(m.type==='joined'){chatJoined=true;clearTimeout(joinTimeout);chatUi('Подключён');}else if(m.type==='message'){if(!chatJoined){chatJoined=true;clearTimeout(joinTimeout);chatUi('Подключён');}appendChat(m);}else if(m.type==='notice'){toast('Twitch: '+m.message);if(/authentication failed|improperly formatted auth/i.test(m.message))socket.close();}}};
+  socket.onerror=()=>toast('Ошибка подключения к Twitch. Проверьте сеть и данные авторизации.');
+  socket.onclose=()=>{clearTimeout(joinTimeout);token='';if(state.chatSocket===socket){state.chatSocket=null;chatJoined=false;chatUi('Не подключён');}};
+};
+$('#gameBtn').onclick=()=>{
+  state.game=LumaCore.newGame($('#gameType').value);$('#gameStatus').textContent=state.game.type==='guess'?'Раунд запущен · команда !число 1–10':'Раунд запущен · команда !ответ ...';
+  if(!scene().objects.some(o=>o.type==='game'))addObject('game');
+  toast(chatJoined?'Игра добавлена на сцену. Зрители могут отвечать в чате Twitch.':'Игра добавлена на сцену. Подключите чат Twitch для ответов зрителей.');
+};
