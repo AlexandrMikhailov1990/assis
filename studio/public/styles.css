@@ -27,3 +27,5 @@ label.mirror-camera-toggle{display:flex;align-items:center;gap:9px;margin:12px 0
 /* Panels are hidden, never unmounted: media, connections and game state keep running. */
 .panel-head>.panel-collapse{flex:none;margin-left:8px;width:28px;height:28px;border:1px solid #48443e;border-radius:6px;background:#292826;color:#d7c8b7;font-size:14px;line-height:1}.panel-head>.panel-collapse:hover{border-color:#efa15f;color:#fff}.panel-head>div.scene-head-actions{margin-left:auto;gap:6px}.scene-head-actions .small-button{white-space:nowrap}.panel-head:has(>.panel-collapse)>:nth-child(2){margin-left:auto}.panel-body[hidden]{display:none!important}
 @media(max-width:700px){.panel-head{padding:0 9px}.scene-head-actions .small-button{font-size:9px;padding:6px}.head-right{gap:5px!important}.panel-head>.panel-collapse{margin-left:4px}}
+
+.chat-panel .chat-scene-settings{margin-top:7px}#objectSettingsChat select{width:100%;margin:8px 0 2px;padding:10px;background:#151514;border:1px solid #45423e;border-radius:6px;color:#eee;font:inherit}#objectSettingsChat .chat-layout-hint{margin:6px 0 12px;font-size:11px;line-height:1.5}

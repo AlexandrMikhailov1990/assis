@@ -135,6 +135,16 @@
     const w=Math.max(80,Math.min(1280,rect.w)), h=Math.max(40,Math.min(720,rect.h));
     return {x:Math.max(0,Math.min(1280-w,rect.x)),y:Math.max(0,Math.min(720-h,rect.y)),w,h};
   }
+  const chatDefaultRects={vertical:{x:800,y:100,w:400,h:360},horizontal:{x:40,y:640,w:1200,h:56}};
+  function chatLayout(type){return type==='chat-line'?'horizontal':type==='chat'?'vertical':null;}
+  function setChatLayout(object,layout){
+    const previous=chatLayout(object?.type);if(!previous || !Object.hasOwn(chatDefaultRects,layout) || previous===layout)return false;
+    const valid=r=>r && [r.x,r.y,r.w,r.h].every(Number.isFinite);
+    const saved=object.chatLayouts && typeof object.chatLayouts==='object'?object.chatLayouts:{};
+    const rects={};for(const key of Object.keys(chatDefaultRects))if(valid(saved[key]))rects[key]=clampRect(saved[key]);
+    if(valid(object))rects[previous]=clampRect(object);
+    object.chatLayouts=rects;object.type=layout==='horizontal'?'chat-line':'chat';Object.assign(object,rects[layout]||chatDefaultRects[layout]);return true;
+  }
   function selectionRect(x1,y1,x2,y2) {
     const clamp=n=>Math.max(0,Math.min(1,n));
     x1=clamp(x1);y1=clamp(y1);x2=clamp(x2);y2=clamp(y2);
@@ -151,5 +161,5 @@
     const outW=w*scale,outH=h*scale;
     return {x:(dw-outW)/2,y:(dh-outH)/2,w:outW,h:outH};
   }
-  return { defaultScenes, moveSceneObject, parseIrc, newGame, play, clampRect, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS, isSceneObjectVisible, setSceneGameVisibility, viewerColor, isDarkColor, updateRacePlayerColor };
+  return { defaultScenes, moveSceneObject, parseIrc, newGame, play, clampRect, chatLayout, setChatLayout, selectionRect, coverSourceRect, containDestinationRect, newRace, tickRace, joinRace, raceProgress, raceSecondsLeft, RACE_PREPARATION_MS, RACE_DURATION_MS, RACE_MAX_PLAYERS, isSceneObjectVisible, setSceneGameVisibility, viewerColor, isDarkColor, updateRacePlayerColor };
 });

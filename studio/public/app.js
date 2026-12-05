@@ -288,10 +288,11 @@ const objectSettingsDialog=$('#objectSettingsDialog');
 function openObjectSettings(o){
   if(!o || !state.editing)return;
   $('#objectSettingsTitle').textContent=`Настройка: ${objectLabels[o.type]}`;
-  const descriptions={text:'Измените текст выбранного объекта.',camera:'Подключите веб-камеру или используйте окно вместо неё.',screen:'Выберите источник демонстрации.',chat:'Настройте подключение Twitch-чата.','chat-line':'Настройте подключение Twitch-чата.',game:'Откройте управление играми и видимостью на сцене.'};
+  const descriptions={text:'Измените текст выбранного объекта.',camera:'Подключите веб-камеру или используйте окно вместо неё.',screen:'Выберите источник демонстрации.',chat:'Выберите отображение чата на текущей сцене.','chat-line':'Выберите отображение чата на текущей сцене.',game:'Откройте управление играми и видимостью на сцене.'};
   $('#objectSettingsDescription').textContent=descriptions[o.type]||'';
   $('#objectSettingsText').hidden=o.type!=='text';$('#objectSettingsCamera').hidden=o.type!=='camera';$('#objectSettingsScreen').hidden=o.type!=='screen';$('#objectSettingsChat').hidden=!['chat','chat-line'].includes(o.type);$('#objectSettingsGame').hidden=o.type!=='game';
   if(o.type==='text')$('#objectSettingsTextInput').value=o.text;
+  if(LumaCore.chatLayout(o.type))$('#chatLayoutSelect').value=LumaCore.chatLayout(o.type);
   $('#mirrorCamera').checked=videoPreferences.mirrorCamera;
   $('#objectUseCamera').textContent=state.camera?.mode==='camera'?'Переподключить веб-камеру':'Подключить веб-камеру';
   $('#objectEditCrop').hidden=state.camera?.mode!=='window';$('#objectDisconnectCamera').hidden=!state.camera;$('#objectDisconnectScreen').hidden=!state.screen;
@@ -299,6 +300,7 @@ function openObjectSettings(o){
 }
 $('#configureObjectBtn').onclick=()=>openObjectSettings(selectedObject());
 $('#closeObjectSettings').onclick=$('#doneObjectSettings').onclick=()=>objectSettingsDialog.close();
+$('#chatLayoutSelect').onchange=e=>{const o=selectedObject();if(!LumaCore.setChatLayout(o,e.target.value))return;saveScenes();renderEditor();$('#objectSettingsTitle').textContent=`Настройка: ${objectLabels[o.type]}`;};
 $('#objectSettingsTextInput').oninput=e=>{const o=selectedObject();if(o?.type!=='text')return;o.text=e.target.value;saveScenes();renderEditor();};
 $('#mirrorCamera').onchange=()=>{videoPreferences.mirrorCamera=$('#mirrorCamera').checked;saveVideoPreferences();};
 $('#objectUseCamera').onclick=()=>{objectSettingsDialog.close();connectVideo('camera');};
@@ -309,6 +311,13 @@ $('#objectChooseScreen').onclick=()=>{objectSettingsDialog.close();connectVideo(
 $('#objectDisconnectScreen').onclick=()=>{objectSettingsDialog.close();disconnectSource('screen');};
 function goToChatSettings(target){objectSettingsDialog.close();showSection('chat',false);LumaPanels.expand('chatSection');document.getElementById(target).scrollIntoView({behavior:'smooth',block:'center'});document.getElementById(target).focus({preventScroll:true});}
 $('#objectGoChat').onclick=()=>goToChatSettings('chatConnectBtn');$('#objectGoGame').onclick=()=>goToChatSettings('gameType');
+$('#chatSceneSettingsBtn').onclick=()=>{
+  const selected=selectedObject();let object=LumaCore.chatLayout(selected?.type)?selected:[...scene().objects].reverse().find(o=>LumaCore.chatLayout(o.type));
+  showSection('scenes',false);LumaPanels.expand('previewSection');LumaPanels.expand('scenesSection');state.editing=true;
+  if(!object){object=addObject('chat');toast('Чат добавлен на текущую сцену. Выберите его вид.');}
+  state.selected=object.id;renderEditor();openObjectSettings(object);
+};
+
 
 function disconnectSource(kind) {
   const old=state[kind];state[kind]=null;if(old)old.stream.getTracks().forEach(t=>t.stop());updateSources();
