@@ -1,13 +1,15 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const canvas = $('#preview'), ctx = canvas.getContext('2d');
-const bg = new Image(); bg.src = '/studio-bg.png';
+const backgroundItems=LumaBackgrounds.presets.map(item=>({...item}));
+const backgroundStore=LumaBackgrounds.createStore(globalThis.indexedDB);
+const backgroundImages=new Map();
 const STORAGE_KEY = 'luma-scenes-v1';
 function loadScenes(){
   try {
     const saved=JSON.parse(localStorage.getItem(STORAGE_KEY));
     if(!Array.isArray(saved) || !saved.length || saved.length>100) return LumaCore.defaultScenes();
-    return saved.filter(s=>s && typeof s.id==='string' && typeof s.name==='string' && Array.isArray(s.objects)).map(s=>({id:s.id,name:s.name.slice(0,40),objects:s.objects.filter(o=>o && typeof o.id==='string' && ['text','screen','camera','game','chat'].includes(o.type) && [o.x,o.y,o.w,o.h].every(Number.isFinite)).slice(0,50).map(o=>({...o,...LumaCore.clampRect(o),text:String(o.text||'').slice(0,120)}))}));
+    return saved.filter(s=>s && typeof s.id==='string' && typeof s.name==='string' && Array.isArray(s.objects)).map(s=>({id:s.id,name:s.name.slice(0,40),background:typeof s.background==='string' && /^[a-z0-9:-]{1,100}$/.test(s.background)?s.background:'studio',objects:s.objects.filter(o=>o && typeof o.id==='string' && ['text','screen','camera','game','chat'].includes(o.type) && [o.x,o.y,o.w,o.h].every(Number.isFinite)).slice(0,50).map(o=>({...o,...LumaCore.clampRect(o),text:String(o.text||'').slice(0,120)}))}));
   } catch {return LumaCore.defaultScenes();}
 }
 const scenes=loadScenes(); if(!scenes.length) scenes.push(...LumaCore.defaultScenes());
@@ -80,7 +82,7 @@ function drawObject(o,color){
   if(!LumaCore.isSceneObjectVisible(o,state.game))return;
   ctx.save();ctx.beginPath();ctx.rect(o.x,o.y,o.w,o.h);ctx.clip();
   if(o.type==='text') {
-    const size=Math.max(16,Math.min(72,o.h*.62));ctx.fillStyle='#fff8ef';ctx.font=`700 ${size}px Manrope, Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(o.text||'Текст',o.x+o.w/2,o.y+o.h/2,o.w-12);
+    const size=Math.max(16,Math.min(72,o.h*.62));ctx.fillStyle='#fff8ef';ctx.shadowColor='rgba(0,0,0,.8)';ctx.shadowBlur=12;ctx.font=`700 ${size}px Manrope, Arial`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(o.text||'Текст',o.x+o.w/2,o.y+o.h/2,o.w-12);
   } else if(o.type==='camera' || o.type==='screen') {
     const v=state[o.type]?.video;
     if(v?.readyState>=2) {
@@ -103,14 +105,37 @@ function drawObject(o,color){
   ctx.restore();
 }
 function draw() {
-  const w=canvas.width,h=canvas.height,color=themeColors[state.theme];ctx.fillStyle='#1c1714';ctx.fillRect(0,0,w,h);if(bg.complete && bg.naturalWidth)cover(bg,0,0,w,h);
-  ctx.fillStyle=state.theme==='violet'?'rgba(35,15,58,.68)':state.theme==='minimal'?'rgba(18,20,19,.70)':'rgba(24,15,10,.60)';ctx.fillRect(0,0,w,h);
+  const w=canvas.width,h=canvas.height,color=themeColors[state.theme];ctx.fillStyle='#1c1714';ctx.fillRect(0,0,w,h);const background=getBackgroundImage(scene().background||'studio');if(background?.complete && background.naturalWidth)cover(background,0,0,w,h);
+  ctx.fillStyle=state.theme==='violet'?'rgba(35,15,58,.42)':state.theme==='minimal'?'rgba(18,20,19,.44)':'rgba(24,15,10,.42)';ctx.fillRect(0,0,w,h);
   scene().objects.forEach(o=>drawObject(o,color));requestAnimationFrame(draw);
 }
+function getBackgroundImage(id){
+  const item=backgroundItems.find(bg=>bg.id===id) || backgroundItems[0];
+  if(!backgroundImages.has(item.id)){const img=new Image();img.src=item.url;backgroundImages.set(item.id,img);}
+  return backgroundImages.get(item.id);
+}
+function renderBackgrounds(){
+  const grid=$('#backgroundGrid');grid.replaceChildren();
+  backgroundItems.forEach(item=>{
+    const wrapper=document.createElement('div');wrapper.className='background-item';
+    const button=document.createElement('button');button.type='button';button.className='background-choice'+((scene().background||'studio')===item.id?' selected':'');button.setAttribute('aria-pressed',String((scene().background||'studio')===item.id));
+    const image=document.createElement('img');image.src=item.url;image.alt='';const name=document.createElement('span');name.textContent=item.name;
+    button.append(image,name);button.onclick=()=>{scene().background=item.id;saveScenes();renderBackgrounds();};wrapper.append(button);
+    if(item.custom){const remove=document.createElement('button');remove.type='button';remove.className='background-remove';remove.title='Удалить загруженный фон';remove.setAttribute('aria-label',`Удалить фон ${item.name}`);remove.textContent='×';remove.onclick=async()=>{if(!confirm(`Удалить фон «${item.name}»? Сцены с ним вернутся к фону студии.`))return;try{await backgroundStore.remove(item.id);for(const s of state.scenes)if(s.background===item.id)s.background='studio';saveScenes();const idx=backgroundItems.indexOf(item);if(idx>=0)backgroundItems.splice(idx,1);backgroundImages.delete(item.id);URL.revokeObjectURL(item.url);renderBackgrounds();}catch(e){toast(e.message);}};wrapper.append(remove);}
+    grid.append(wrapper);
+  });
+}
+function previewImage(blob){return new Promise((resolve,reject)=>{const url=URL.createObjectURL(blob),img=new Image();img.onload=()=>{try{LumaBackgrounds.validateDimensions(img.naturalWidth,img.naturalHeight);resolve({img,url});}catch(e){URL.revokeObjectURL(url);reject(e);}};img.onerror=()=>{URL.revokeObjectURL(url);reject(new Error('Не удалось прочитать изображение.'));};img.src=url;});}
+$('#backgroundUpload').onchange=async e=>{
+  const file=e.target.files?.[0];e.target.value='';if(!file)return;const targetScene=scene();let preview;
+  try{LumaBackgrounds.validateFile(file);preview=await previewImage(file);const item={id:`custom:${uid()}`,name:file.name.slice(0,60)||'Мой фон',blob:file};await backgroundStore.put(item);const entry={id:item.id,name:item.name,url:preview.url,custom:true};backgroundItems.push(entry);backgroundImages.set(entry.id,preview.img);if(state.scenes.includes(targetScene)){targetScene.background=entry.id;saveScenes();}renderBackgrounds();toast('Фон загружен и сохранён на этом устройстве.');}
+  catch(error){if(preview)URL.revokeObjectURL(preview.url);toast(error.message || 'Не удалось сохранить фон.');}
+};
+backgroundStore.list().then(items=>{for(const item of items){if(typeof item.id!=='string' || !item.id.startsWith('custom:') || !item.blob)continue;const url=URL.createObjectURL(item.blob);backgroundItems.push({id:item.id,name:String(item.name||'Мой фон').slice(0,60),url,custom:true});}renderBackgrounds();}).catch(()=>{toast('Загруженные фоны недоступны: проверьте локальное хранилище.');});
 function renderScenes(){
   const container=$('#scenes');container.replaceChildren();
   state.scenes.forEach((s,i)=>{const b=document.createElement('button');b.className='scene'+(s.id===state.scene?' selected':'');b.dataset.scene=s.id;const thumb=document.createElement('div');thumb.className='scene-thumb '+(['thumb-start','thumb-live','thumb-break'][i%3]);const title=document.createElement('span');title.textContent=s.name.toUpperCase();thumb.append(title);const info=document.createElement('div');info.className='scene-info';const group=document.createElement('div');const name=document.createElement('b');name.textContent=s.name;const sub=document.createElement('small');sub.textContent=`Объектов: ${s.objects.length}`;group.append(name,sub);const check=document.createElement('span');check.className='scene-check';check.textContent='✓';info.append(group,check);b.append(thumb,info);b.onclick=()=>{state.scene=s.id;state.selected=null;renderScenes();renderEditor();};container.append(b);});
-  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();
+  $('#sceneCount').textContent=state.scenes.length;$('#previewScene').textContent=$('#footerScene').textContent=scene().name;updateGameVisibility();renderBackgrounds();
 }
 function renderEditor(){
   $('#editorPanel').hidden=!state.editing;$('#editBtn').classList.toggle('selected',state.editing);$('#editBtn').textContent=state.editing?'✓ Готово':'✎ Редактировать';
@@ -120,7 +145,7 @@ function renderEditor(){
 }
 $('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
 $('#addSceneBtn').onclick=()=>{$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
-$('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
+$('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,background:'studio',objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
 $('#deleteSceneBtn').onclick=()=>{if(state.scenes.length===1)return toast('Должна остаться хотя бы одна сцена.');if(!confirm(`Удалить сцену «${scene().name}»?`))return;state.scenes=state.scenes.filter(s=>s.id!==state.scene);state.scene=state.scenes[0].id;state.selected=null;saveScenes();renderScenes();renderEditor();};
 function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},game:state.game?.type==='race'?{x:80,y:45,w:1120,h:630}:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
 $$('[data-add]').forEach(b=>b.onclick=()=>addObject(b.dataset.add));
@@ -277,3 +302,57 @@ $('#gameBtn').onclick=()=>{
 };
 $('#gameStop').onclick=()=>{if(state.game?.active && !confirm('Остановить текущую игру?'))return;state.game=null;$('#raceResults').replaceChildren();$('#raceResults').dataset.count='0';$('#raceResults').hidden=true;$('#gameStatus').textContent='Игра остановлена';$('#gameBtn').textContent='Начать игру';$('#gameStop').hidden=true;updateGameVisibility();renderEditor();};
 setInterval(updateRaceUi,250);
+
+// Twitch channel settings are separate from IRC and the RTMP stream key.
+let twitchSettings=null, twitchGeneration=0, twitchCategoryId='', twitchCategoryName='';
+function twitchMessage(text){$('#twitchSettingsMessage').textContent=text;}
+function setTwitchFields(data){
+  twitchSettings.initial=data.channel;twitchSettings.user=data.user;
+  $('#twitchAccount').textContent=`Канал: ${data.user.display_name || data.user.login} (@${data.user.login})`;
+  $('#twitchTitle').value=data.channel.title;$('#twitchLanguage').value=data.channel.broadcaster_language;
+  $('#twitchTags').value=data.channel.tags.join(', ');$('#twitchBranded').checked=data.channel.is_branded_content;
+  twitchCategoryId=data.channel.game_id;twitchCategoryName=data.channel.game_name;$('#twitchCategoryQuery').value='';$('#twitchCategoryResults').hidden=true;showTwitchCategory();
+}
+function showTwitchCategory(){$('#twitchCategorySelected').textContent=twitchCategoryName?`Выбрано: ${twitchCategoryName}`:'Категория не выбрана';}
+$('#twitchSettingsConnect').onclick=()=>{$('#twitchConnectMessage').textContent='';$('#twitchSettingsDialog').showModal();};
+function closeTwitchDialog(){$('#twitchManageToken').value='';$('#twitchSettingsDialog').close();}
+$('#closeTwitchSettings').onclick=closeTwitchDialog;
+$('#twitchSettingsDialog').addEventListener('close',()=>{twitchGeneration++;$('#twitchManageToken').value='';});
+$('#twitchMakeAuthLink').onclick=()=>{
+  const client=$('#twitchClientId').value.trim();
+  if(!/^[a-z0-9]{1,100}$/i.test(client)){$('#twitchConnectMessage').textContent='Сначала укажите Client ID приложения Twitch.';return;}
+  const params=new URLSearchParams({response_type:'token',client_id:client,redirect_uri:'http://localhost:3000',scope:'channel:manage:broadcast'});
+  $('#twitchAuthLink').value='https://id.twitch.tv/oauth2/authorize?'+params;$('#twitchAuthHelp').hidden=false;$('#twitchConnectMessage').textContent='';
+};
+$('#twitchConnectForm').onsubmit=async e=>{
+  e.preventDefault();const generation=++twitchGeneration;const button=$('#twitchConnectSubmit');button.disabled=true;$('#twitchConnectMessage').textContent='Подключаемся к Twitch…';
+  try{
+    const api=LumaTwitch.create($('#twitchClientId').value,$('#twitchManageToken').value,fetch);const data=await api.load();if(generation!==twitchGeneration)return;
+    twitchSettings={api};setTwitchFields(data);$('#twitchSettingsForm').hidden=false;$('#twitchSettingsConnect').hidden=true;$('#twitchSettingsStatus').textContent='Подключено';closeTwitchDialog();twitchMessage('Настройки загружены. Изменения применяются кнопкой «Сохранить на Twitch».');
+  }catch(error){if(generation===twitchGeneration)$('#twitchConnectMessage').textContent=error.message;}
+  finally{button.disabled=false;}
+};
+$('#twitchDisconnect').onclick=()=>{twitchGeneration++;twitchSettings=null;twitchCategoryId='';twitchCategoryName='';$('#twitchSettingsForm').hidden=true;$('#twitchSettingsConnect').hidden=false;$('#twitchSettingsStatus').textContent='Не подключено';$('#twitchManageToken').value='';twitchMessage('');};
+$('#twitchCategorySearch').onclick=async()=>{
+  if(!twitchSettings)return;const api=twitchSettings.api,query=$('#twitchCategoryQuery').value.trim(),button=$('#twitchCategorySearch');if(!query)return twitchMessage('Введите название категории для поиска.');button.disabled=true;twitchMessage('Ищем категории…');
+  try{const results=await api.searchCategories(query);if(twitchSettings?.api!==api)return;const select=$('#twitchCategoryResults');select.replaceChildren();const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent=results.length?'Выберите категорию':'Ничего не найдено';select.append(placeholder);for(const item of results){const option=document.createElement('option');option.value=item.id;option.textContent=item.name;select.append(option);}select.hidden=false;twitchMessage(results.length?'Выберите категорию из списка.':'Попробуйте другой запрос.');}
+  catch(error){if(twitchSettings?.api===api)twitchMessage(error.message);}finally{button.disabled=false;}
+};
+$('#twitchCategoryResults').onchange=e=>{const option=e.target.selectedOptions[0];if(option?.value){twitchCategoryId=option.value;twitchCategoryName=option.textContent;showTwitchCategory();}};
+$('#twitchCategoryClear').onclick=()=>{twitchCategoryId='';twitchCategoryName='';$('#twitchCategoryResults').hidden=true;$('#twitchCategoryQuery').value='';showTwitchCategory();};
+$('#twitchRefresh').onclick=async()=>{
+  if(!twitchSettings || !confirm('Обновить настройки с Twitch? Несохранённые изменения будут потеряны.'))return;
+  const api=twitchSettings.api,button=$('#twitchRefresh');button.disabled=true;$('#twitchSave').disabled=true;twitchMessage('Загружаем настройки…');
+  try{const data=await api.load();if(twitchSettings?.api!==api)return;setTwitchFields(data);twitchMessage('Настройки обновлены.');}catch(error){if(twitchSettings?.api===api)twitchMessage(error.message);}finally{button.disabled=false;$('#twitchSave').disabled=false;}
+};
+$('#twitchSettingsForm').onsubmit=async e=>{
+  e.preventDefault();if(!twitchSettings)return;const session=twitchSettings,button=$('#twitchSave');
+  try{
+    const selectedName=twitchCategoryName;const patch=LumaTwitch.makePatch(session.initial,{title:$('#twitchTitle').value,game_id:twitchCategoryId,broadcaster_language:$('#twitchLanguage').value,tagsText:$('#twitchTags').value,is_branded_content:$('#twitchBranded').checked});
+    if(!Object.keys(patch).length)return twitchMessage('Нет изменений для сохранения.');
+    button.disabled=true;$('#twitchRefresh').disabled=true;twitchMessage('Сохраняем на Twitch…');await session.api.update(session.user.id,patch);if(twitchSettings!==session)return;
+    // Apply only submitted values; edits made while the request was in flight stay unsaved.
+    Object.assign(session.initial,patch);if('game_id' in patch)session.initial.game_name=selectedName;
+    twitchMessage('Изменения отправлены на Twitch.');
+  }catch(error){if(twitchSettings===session)twitchMessage(error.message);}finally{button.disabled=false;$('#twitchRefresh').disabled=false;}
+};

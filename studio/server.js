@@ -5,7 +5,7 @@ const { spawn, spawnSync } = require('child_process');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const root = path.join(__dirname, 'public');
-const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
   if (req.url === '/api/status') {
     const check = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
