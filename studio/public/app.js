@@ -277,7 +277,7 @@ $('#openScenePanel').onclick=async()=>{
   try{
     if(globalThis.lumaWindows?.openScenes)await globalThis.lumaWindows.openScenes(scenePanelToken);
     else if(scenePanelWindow && !scenePanelWindow.closed)scenePanelWindow.focus();
-    else {scenePanelWindow=window.open(`/scene-remote.html#${scenePanelToken}`,'luma-scenes-'+scenePanelToken,'popup,width=470,height=350');if(!scenePanelWindow)throw Error('popup blocked');}
+    else {scenePanelWindow=window.open(`/scene-remote.html#${scenePanelToken}`,'luma-scenes-'+scenePanelToken,'popup,width=220,height=110');if(!scenePanelWindow)throw Error('popup blocked');}
     broadcastScenes();
   }catch{toast('Не удалось открыть панель сцен. Разрешите всплывающие окна и повторите.');}
 };

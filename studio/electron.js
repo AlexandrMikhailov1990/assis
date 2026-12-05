@@ -18,7 +18,7 @@ ipcMain.handle('luma:open-scene-panel',async(event,token)=>{
   requireStudio(event);
   if(typeof token!=='string' || !/^[a-f0-9]{32}$/.test(token))throw Error('Неверный идентификатор панели.');
   if(scenePanel && !scenePanel.isDestroyed()){scenePanel.focus();return true;}
-  const panel=new BrowserWindow({parent:mainWindow,width:470,height:350,minWidth:280,minHeight:220,title:'Панель сцен · Luma Studio',backgroundColor:'#151514',webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
+  const panel=new BrowserWindow({parent:mainWindow,width:220,height:90,minWidth:120,minHeight:72,useContentSize:true,title:'Панель сцен · Luma Studio',backgroundColor:'#151514',webPreferences:{contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false}});
   scenePanel=panel;panel.on('closed',()=>{if(scenePanel===panel)scenePanel=null;});
   panel.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   const panelUrl=`http://127.0.0.1:${server.address().port}/scene-remote.html#${token}`;
