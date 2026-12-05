@@ -23,6 +23,41 @@ function saveScenes(){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(state.
 function uid(){return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2,9)}`;}
 const objectLabels={text:'Текст',screen:'Экран',camera:'Камера',chat:'Чат',game:'Игра'};
 function rounded(x,y,w,h,r=12){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+const raceBackground=new Image();raceBackground.src='/race-bg.png';
+const raceColors=['#f4c46f','#e8a6a4','#8bc8b4','#9db6e8','#e7cb86','#d0a3e1','#e1ab77','#a9d59c'];
+function formatRaceTime(seconds){return `${String(Math.floor(seconds/60)).padStart(2,'0')}:${String(seconds%60).padStart(2,'0')}`;}
+function drawHorse(x,y,color,moving,now){
+  ctx.save();ctx.translate(x,y+(moving?Math.sin(now/180)*1.5:0));ctx.fillStyle=color;ctx.strokeStyle=color;ctx.lineWidth=3;ctx.lineCap='round';
+  ctx.beginPath();ctx.ellipse(0,0,13,7,0,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.moveTo(7,-3);ctx.lineTo(12,-14);ctx.lineTo(20,-15);ctx.lineTo(23,-9);ctx.lineTo(16,-7);ctx.lineTo(14,1);ctx.closePath();ctx.fill();
+  ctx.beginPath();ctx.moveTo(-11,-3);ctx.lineTo(-18,-9);ctx.stroke();
+  const step=moving?Math.sin(now/170)*4:0;ctx.beginPath();ctx.moveTo(-8,4);ctx.lineTo(-10+step,12);ctx.moveTo(7,4);ctx.lineTo(9-step,12);ctx.stroke();
+  ctx.fillStyle='#17241d';ctx.beginPath();ctx.arc(19,-12,1.2,0,Math.PI*2);ctx.fill();ctx.restore();
+}
+function drawRace(o,game,now){
+  ctx.save();ctx.translate(o.x,o.y);ctx.scale(o.w/1000,o.h/560);
+  ctx.fillStyle='#14291e';ctx.fillRect(0,0,1000,560);if(raceBackground.complete && raceBackground.naturalWidth)cover(raceBackground,0,0,1000,560);
+  ctx.fillStyle='rgba(8,21,17,.86)';ctx.fillRect(0,0,1000,560);
+  ctx.strokeStyle='#d1a862';ctx.lineWidth=3;ctx.strokeRect(3,3,994,554);
+  ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillStyle='#d5af6b';ctx.font='bold 20px Arial';ctx.fillText('LUMA  /  ИГРА ДЛЯ ЧАТА',35,35);
+  ctx.fillStyle='#fff5dd';ctx.font='bold 36px Arial';ctx.fillText('СКАЧКИ',35,80);
+  const phase=game.phase;ctx.textAlign='right';ctx.fillStyle='#f4d190';ctx.font='bold 32px Arial';ctx.fillText(formatRaceTime(LumaCore.raceSecondsLeft(game,now)),965,57);
+  ctx.font='bold 16px Arial';ctx.fillStyle='#cbbd9b';ctx.fillText(phase==='registration'?'ДО СТАРТА':phase==='racing'?'ДО ФИНИША':'ЗАБЕГ ОКОНЧЕН',965,88);
+  ctx.textAlign='left';ctx.font='20px Arial';ctx.fillStyle='#dbd6be';
+  const subtitle=phase==='registration'?`Напишите !скачки в чат  ·  участников ${game.players.length}/8`:phase==='racing'?'Финиш через 3 минуты после старта':phase==='cancelled'?'Никто не записался — начните новый раунд':`Победитель: ${game.winner}`;
+  ctx.fillText(subtitle,35,120,915);
+  const firstY=158,rowHeight=41,trackStart=245,trackEnd=920;
+  ctx.setLineDash([5,5]);ctx.strokeStyle='rgba(244,219,162,.65)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(trackEnd,139);ctx.lineTo(trackEnd,495);ctx.stroke();ctx.setLineDash([]);
+  for(let i=0;i<8;i++){
+    const y=firstY+i*rowHeight,player=game.players[i];ctx.fillStyle='rgba(255,255,255,.045)';ctx.fillRect(26,y-16,948,34);
+    ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='bold 16px Arial';ctx.fillStyle=player?raceColors[i]:'#70847a';ctx.fillText(player?`${i+1}. ${player.name}`:`${i+1}. Ожидание`,38,y,190);
+    ctx.strokeStyle='rgba(235,224,192,.20)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(trackStart,y+12);ctx.lineTo(trackEnd,y+12);ctx.stroke();
+    if(player){const progress=LumaCore.raceProgress(game,player,now);drawHorse(trackStart+progress*(trackEnd-trackStart),y-1,raceColors[i],phase==='racing',now+i*130);}
+  }
+  ctx.textAlign='center';ctx.font='bold 18px Arial';ctx.fillStyle=phase==='finished'?'#f3ce83':'#afc1aa';
+  ctx.fillText(phase==='finished'?`✦  ПОБЕДИТЕЛЬ: ${game.winner}  ✦`:phase==='registration'?'Ваша лошадь ждёт вас на старте':phase==='racing'?'Удача на стороне смелых!':'Ожидаем нового забега',500,524,920);
+  ctx.restore();
+}
 function drawObject(o,color){
   ctx.save();ctx.beginPath();ctx.rect(o.x,o.y,o.w,o.h);ctx.clip();
   if(o.type==='text') {
@@ -39,6 +74,8 @@ function drawObject(o,color){
   } else if(o.type==='chat') {
     ctx.fillStyle='rgba(18,17,17,.82)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.textAlign='left';ctx.textBaseline='top';ctx.fillStyle=color;ctx.font='bold 22px Arial';ctx.fillText('ЧАТ TWITCH',o.x+20,o.y+16,o.w-40);
     ctx.font='18px Arial';let y=o.y+52; for(const m of state.messages.slice(-Math.max(0,Math.floor((o.h-55)/30)))){if(y+25>o.y+o.h)break;ctx.fillStyle=color;ctx.fillText(m.user+':',o.x+20,y,Math.min(o.w*.3,120));ctx.fillStyle='#eee';ctx.fillText(m.text,o.x+Math.min(o.w*.33,145),y,Math.max(10,o.w-Math.min(o.w*.33,145)-15));y+=30;}
+  } else if(o.type==='game' && state.game?.type==='race') {
+    drawRace(o,state.game,Date.now());
   } else if(o.type==='game') {
     ctx.fillStyle='rgba(25,20,19,.93)';rounded(o.x,o.y,o.w,o.h);ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=2;rounded(o.x+1,o.y+1,o.w-2,o.h-2);ctx.stroke();ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=color;ctx.font=`bold ${Math.max(14,Math.min(22,o.h*.10))}px Arial`;ctx.fillText('ИГРА ДЛЯ ЧАТА TWITCH',o.x+o.w/2,o.y+o.h*.18,o.w-20);
     ctx.fillStyle='#fff';ctx.font=`bold ${Math.max(16,Math.min(34,o.h*.15))}px Arial`;ctx.fillText(state.game?.question || 'Игра скоро начнётся',o.x+o.w/2,o.y+o.h*.43,o.w-30);
@@ -66,7 +103,7 @@ $('#editBtn').onclick=()=>{state.editing=!state.editing;renderEditor();};
 $('#addSceneBtn').onclick=()=>{$('#sceneName').value='';$('#sceneDialog').showModal();};$('#closeSceneDialog').onclick=()=>$('#sceneDialog').close();
 $('#sceneForm').onsubmit=e=>{e.preventDefault();const name=$('#sceneName').value.trim();if(!name)return;const s={id:uid(),name,objects:[]};state.scenes.push(s);state.scene=s.id;state.selected=null;state.editing=true;saveScenes();renderScenes();renderEditor();$('#sceneDialog').close();};
 $('#deleteSceneBtn').onclick=()=>{if(state.scenes.length===1)return toast('Должна остаться хотя бы одна сцена.');if(!confirm(`Удалить сцену «${scene().name}»?`))return;state.scenes=state.scenes.filter(s=>s.id!==state.scene);state.scene=state.scenes[0].id;state.selected=null;saveScenes();renderScenes();renderEditor();};
-function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},game:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
+function addObject(type){const sizes={text:{x:240,y:260,w:800,h:90,text:'Новый текст'},screen:{x:0,y:0,w:1280,h:720},camera:{x:920,y:430,w:300,h:200},chat:{x:800,y:100,w:400,h:360},game:state.game?.type==='race'?{x:80,y:45,w:1120,h:630}:{x:300,y:170,w:680,h:300}};const o={id:uid(),type,...sizes[type]};scene().objects.push(o);state.selected=o.id;saveScenes();renderScenes();renderEditor();return o;}
 $$('[data-add]').forEach(b=>b.onclick=()=>addObject(b.dataset.add));
 $('#objectSelect').onchange=e=>{state.selected=e.target.value||null;renderEditor();};
 $('#objectText').oninput=e=>{const o=selectedObject();if(o?.type==='text'){o.text=e.target.value;saveScenes();}};
@@ -167,6 +204,7 @@ $('#chatDialog').addEventListener('close',()=>{$('#chatToken').value='';});
 function chatUi(status){$('#chatStatus').textContent=status;$('#chatConnectBtn').textContent=state.chatSocket?'Отключить чат':'Подключить чат ↗';}
 function appendChat(message){
   state.messages.push(message);if(state.messages.length>50)state.messages.shift();const list=$('#chatMessages');const empty=list.querySelector('.chat-empty');if(empty)empty.remove();const row=document.createElement('div');row.className='chat-message';const name=document.createElement('b');name.textContent=message.user+':';const text=document.createElement('span');text.textContent=message.text;row.append(name,text);list.append(row);while(list.children.length>50)list.firstChild.remove();list.scrollTop=list.scrollHeight;
+  if(state.game?.type==='race') { const result=LumaCore.joinRace(state.game,message,Date.now()); if(result==='joined')updateRaceUi(); }
   if(LumaCore.play(state.game,message)){ $('#gameStatus').textContent=`Победитель: ${state.game.winner} · ответ: ${state.game.answer}`;toast(`Игра завершена: победил ${state.game.winner}!`); }
 }
 $('#chatForm').onsubmit=e=>{
@@ -181,8 +219,22 @@ $('#chatForm').onsubmit=e=>{
   socket.onerror=()=>toast('Ошибка подключения к Twitch. Проверьте сеть и данные авторизации.');
   socket.onclose=()=>{clearTimeout(joinTimeout);token='';if(state.chatSocket===socket){state.chatSocket=null;chatJoined=false;chatUi('Не подключён');}};
 };
+function updateRaceUi(){
+  const game=state.game;if(!game||game.type!=='race')return;
+  const before=game.phase;LumaCore.tickRace(game,Date.now());
+  const time=formatRaceTime(LumaCore.raceSecondsLeft(game,Date.now()));
+  const status=game.phase==='registration'?`Запись ${time} · участников ${game.players.length}/8`:game.phase==='racing'?`Скачка ${time} · участников ${game.players.length}`:game.phase==='cancelled'?'Раунд отменён: нет участников':`Победитель: ${game.winner}`;
+  if($('#gameStatus').textContent!==status)$('#gameStatus').textContent=status;
+  if(before!==game.phase){if(game.phase==='racing')toast('Запись закрыта. Скачка началась!');if(game.phase==='finished')toast(`Финиш! Победитель: ${game.winner}`);if(game.phase==='cancelled')toast('Скачка отменена: никто не записался.');}
+}
+$('#gameType').onchange=()=>{$('#gameDetails').hidden=$('#gameType').value!=='race';};
 $('#gameBtn').onclick=()=>{
-  state.game=LumaCore.newGame($('#gameType').value);$('#gameStatus').textContent=state.game.type==='guess'?'Раунд запущен · команда !число 1–10':'Раунд запущен · команда !ответ ...';
+  if(state.game?.active && !confirm('Остановить текущую игру и начать новую?'))return;
+  const type=$('#gameType').value;state.game=type==='race'?LumaCore.newRace(Date.now()):LumaCore.newGame(type);
+  if(type==='race')updateRaceUi();else $('#gameStatus').textContent=type==='guess'?'Раунд запущен · команда !число 1–10':'Раунд запущен · команда !ответ ...';
+  $('#gameStop').hidden=false;$('#gameBtn').textContent='Новый раунд';
   if(!scene().objects.some(o=>o.type==='game'))addObject('game');
-  toast(chatJoined?'Игра добавлена на сцену. Зрители могут отвечать в чате Twitch.':'Игра добавлена на сцену. Подключите чат Twitch для ответов зрителей.');
+  toast(chatJoined?'Игра добавлена на сцену. Зрители могут участвовать в чате Twitch.':'Игра добавлена на сцену. Подключите чат Twitch для участия зрителей.');
 };
+$('#gameStop').onclick=()=>{if(state.game?.active && !confirm('Остановить текущую игру?'))return;state.game=null;$('#gameStatus').textContent='Игра остановлена';$('#gameBtn').textContent='Начать игру';$('#gameStop').hidden=true;};
+setInterval(updateRaceUi,250);
