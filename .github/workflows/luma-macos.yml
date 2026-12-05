@@ -7,6 +7,11 @@ on:
       - studio/**
       - .github/workflows/luma-macos.yml
   workflow_dispatch:
+    inputs:
+      signed:
+        description: 'Подписать Developer ID и отправить на нотариальное заверение'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -23,7 +28,25 @@ jobs:
           cache: npm
           cache-dependency-path: studio/package-lock.json
       - run: npm ci --include=dev --ignore-scripts=false --no-audit --no-fund
-      - run: npm run dist:mac -- --arm64
+      - run: npm test
+      - name: Build ad-hoc DMG
+        if: ${{ !inputs.signed }}
+        run: npm run dist:mac -- --arm64
+      - name: Build and notarize signed DMG
+        if: ${{ inputs.signed }}
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.MAC_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.MAC_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.MAC_APPLE_TEAM_ID }}
+        run: |
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name}" ]; then echo "Missing required GitHub secret for signed build: $name"; exit 1; fi
+          done
+          npm run dist:mac -- --arm64 --config.mac.identity="$APPLE_TEAM_ID" --config.forceCodeSigning=true --config.mac.hardenedRuntime=true --config.mac.notarize=true --config.mac.entitlements=entitlements.mac.plist --config.mac.entitlementsInherit=entitlements.mac.plist
+          codesign --verify --deep --strict "release/mac-arm64/Luma Studio.app"
+          xcrun stapler validate "release/mac-arm64/Luma Studio.app"
       - uses: actions/upload-artifact@v4
         with:
           name: Luma-Studio-macOS-Apple-Silicon

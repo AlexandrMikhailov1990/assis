@@ -1,8 +1,19 @@
 const { app, BrowserWindow, session, desktopCapturer, ipcMain, dialog } = require('electron');
 const path = require('path');
+const { createRecordingStore } = require('./recording');
+const recordings = createRecordingStore();
 let server, mainWindow;
 const pickers = new Map();
 
+// Only the studio window can open a user-selected recording destination.
+function requireStudio(event){if(!mainWindow || event.sender!==mainWindow.webContents || event.senderFrame!==mainWindow.webContents.mainFrame)throw Error('Недопустимый запрос записи.');}
+ipcMain.handle('luma:record-start',async event=>{
+  requireStudio(event);const result=await dialog.showSaveDialog(mainWindow,{title:'Сохранить запись',defaultPath:`luma-${new Date().toISOString().slice(0,10)}.webm`,filters:[{name:'WebM',extensions:['webm']}]});
+  if(result.canceled || !result.filePath)return false;
+  await recordings.start(event.sender.id,result.filePath);return true;
+});
+ipcMain.handle('luma:record-append',async(event,buffer)=>{requireStudio(event);if(!(buffer instanceof ArrayBuffer))throw Error('Неверный фрагмент записи.');await recordings.append(event.sender.id,buffer);});
+ipcMain.handle('luma:record-finish',async event=>{requireStudio(event);return recordings.finish(event.sender.id);});
 // A picker can return only an index belonging to its own WebContents.
 ipcMain.on('luma:choose-source', (event, index) => {
   const pending = pickers.get(event.sender.id);
@@ -50,7 +61,8 @@ app.whenReady().then(() => {
   server.on('error', () => { dialog.showErrorBox('Luma Studio', 'Не удалось открыть студию. Возможно, порт 4173 уже занят. Закройте другую копию Luma Studio и попробуйте снова.'); app.quit(); });
   session.defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(['media', 'display-capture'].includes(permission)));
   session.defaultSession.setDisplayMediaRequestHandler((request, callback) => chooseDisplaySource(request, callback), { useSystemPicker: true });
-  mainWindow = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+  mainWindow = new BrowserWindow({ width: 1510, height: 980, minWidth: 1000, minHeight: 700, backgroundColor: '#101010', title: 'Luma Studio', webPreferences: { preload: path.join(__dirname,'main-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } });
+  const recordingOwner=mainWindow.webContents.id;mainWindow.webContents.on('destroyed',()=>{recordings.abort(recordingOwner).catch(()=>{});});
   const loadStudio = () => {
     const base = `http://127.0.0.1:${server.address().port}/`;
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

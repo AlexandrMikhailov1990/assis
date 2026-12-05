@@ -35,11 +35,17 @@
       const result=await request('/search/categories?query='+encodeURIComponent(query)+'&first=20');
       return (Array.isArray(result?.data)?result.data:[]).filter(item=>/^\d+$/.test(item.id||'') && typeof item.name==='string').map(item=>({id:item.id,name:item.name.slice(0,150)}));
     }
+    async function liveStatus(userId){
+      if(!/^\d+$/.test(userId||''))throw new Error('Не удалось определить канал Twitch.');
+      const result=await request('/streams?user_id='+encodeURIComponent(userId));
+      if(!Array.isArray(result?.data))throw new Error('Twitch вернул некорректный статус эфира.');
+      return result.data.some(stream=>stream.user_id===userId && stream.type==='live');
+    }
     async function update(userId,patch){
       if(!/^\d+$/.test(userId||''))throw new Error('Не удалось определить канал Twitch.');
       return request('/channels?broadcaster_id='+encodeURIComponent(userId),{method:'PATCH',body:JSON.stringify(patch)});
     }
-    return {load,searchCategories,update};
+    return {load,searchCategories,update,liveStatus};
   }
   function tagsFromInput(value){
     const tags=value.split(',').map(tag=>tag.trim()).filter(Boolean);

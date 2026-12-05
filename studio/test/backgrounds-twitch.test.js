@@ -38,3 +38,7 @@ test('Twitch failures do not expose tokens or response content',async()=>{
  const offline=twitch.create('client','secret',async()=>{throw Error('secret')});await assert.rejects(offline.load(),err=>!err.message.includes('secret'));
  assert.throws(()=>twitch.create('client','token with spaces',async()=>{}));
 });
+test('Twitch status checks the owner stream and reports offline correctly',async()=>{
+ const urls=[];let online=true;const api=twitch.create('client','token',async url=>{urls.push(url);return {ok:true,status:200,json:async()=>({data:online?[{user_id:'123',type:'live'}]:[]})}});
+ assert.equal(await api.liveStatus('123'),true);online=false;assert.equal(await api.liveStatus('123'),false);assert.match(urls[0],/streams\?user_id=123/);await assert.rejects(api.liveStatus('bad'));
+});

@@ -1,0 +1,7 @@
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');const {createRecordingStore}=require('../recording');
+test('recording appends ordered chunks incrementally and closes the file',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'luma-recording-'));try{const store=createRecordingStore(),file=path.join(dir,'video.webm');await store.start(1,file);await store.append(1,Uint8Array.from([1,2,3]).buffer);assert.deepEqual([...await fs.readFile(file)],[1,2,3]);await store.append(1,Uint8Array.from([4,5]).buffer);assert.equal(await store.finish(1),5);assert.deepEqual([...await fs.readFile(file)],[1,2,3,4,5]);await assert.rejects(store.append(1,new ArrayBuffer(1)));}finally{await fs.rm(dir,{recursive:true,force:true});}
+});
+test('recordings are isolated, bounded and reject a second session',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'luma-recording-'));try{const store=createRecordingStore();await store.start(1,path.join(dir,'one'));await store.start(2,path.join(dir,'two'));await assert.rejects(store.start(1,path.join(dir,'three')));await assert.rejects(store.append(1,new ArrayBuffer(0)));await assert.rejects(store.append(1,new ArrayBuffer(8*1024*1024+1)));await store.append(2,Uint8Array.from([9]).buffer);await store.abort(1);assert.equal(await store.finish(2),1);}finally{await fs.rm(dir,{recursive:true,force:true});}
+});

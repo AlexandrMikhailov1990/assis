@@ -16,18 +16,18 @@ const scenes=loadScenes(); if(!scenes.length) scenes.push(...LumaCore.defaultSce
 const state = { scene:scenes[0].id, scenes, theme:'amber', screen:null, camera:null, destinations:{}, socket:null, liveRecorder:null, recordRecorder:null, startedAt:null, editing:false, selected:null, chatSocket:null, messages:[], game:null };
 const VIDEO_STORAGE='luma-video-v1';
 function loadVideoPreferences(){try{const saved=JSON.parse(localStorage.getItem(VIDEO_STORAGE)||'{}');const video=LumaVideo.settings(saved.resolution||'720',saved.fps||30);return {...video,chromaEnabled:saved.chromaEnabled===true,chromaSensitivity:Number.isFinite(saved.chromaSensitivity)?Math.max(0,Math.min(100,saved.chromaSensitivity)):50};}catch{return {...LumaVideo.settings('720',30),chromaEnabled:false,chromaSensitivity:50};}}
-let videoPreferences=loadVideoPreferences(), liveStarting=false, lastDrawTime=null, frameNumber=0, keyedFrameNumber=-1, chromaFailureNotified=false;
+let videoPreferences=loadVideoPreferences(), liveStarting=false, recordStarting=false, liveWanted=false, lastDrawTime=null, frameNumber=0, keyedFrameNumber=-1, chromaFailureNotified=false;
 const keyCanvas=document.createElement('canvas');let keyContext;const manualOutputTracks=new Set();
 function saveVideoPreferences(){try{localStorage.setItem(VIDEO_STORAGE,JSON.stringify({resolution:videoPreferences.resolution,fps:videoPreferences.fps,chromaEnabled:videoPreferences.chromaEnabled,chromaSensitivity:videoPreferences.chromaSensitivity}));}catch{toast('Не удалось сохранить настройки видео.');}}
 function syncVideoControls(){
   $('#videoResolution').value=videoPreferences.resolution;$('#videoFps').value=String(videoPreferences.fps);$('#chromaEnabled').checked=videoPreferences.chromaEnabled;$('#chromaSensitivity').value=String(videoPreferences.chromaSensitivity);$('#chromaSensitivity').disabled=!videoPreferences.chromaEnabled;$('#chromaValue').textContent=videoPreferences.chromaSensitivity;
   $('#videoQuality').textContent=`${videoPreferences.resolution}p · ${videoPreferences.fps} FPS`;
-  const locked=liveStarting || !!state.socket || !!state.liveRecorder || !!state.recordRecorder;
+  const locked=recordStarting || liveStarting || liveWanted || !!state.socket || !!state.liveRecorder || !!state.recordRecorder;
   $('#videoResolution').disabled=locked;$('#videoFps').disabled=locked;
   $('#videoSettingsHint').textContent=locked?'Остановите эфир и запись, чтобы изменить качество.':'Для эфира и записи. Меняется до запуска. Фактическая частота зависит от устройства.';
 }
 function applyVideoSize(){canvas.width=videoPreferences.width;canvas.height=videoPreferences.height;lastDrawTime=null;}
-function changeVideoQuality(){if(liveStarting || state.socket || state.liveRecorder || state.recordRecorder){syncVideoControls();return;}try{videoPreferences={...videoPreferences,...LumaVideo.settings($('#videoResolution').value,$('#videoFps').value)};applyVideoSize();saveVideoPreferences();syncVideoControls();}catch{syncVideoControls();toast('Неподдерживаемые настройки видео.');}}
+function changeVideoQuality(){if(recordStarting || liveStarting || liveWanted || state.socket || state.liveRecorder || state.recordRecorder){syncVideoControls();return;}try{videoPreferences={...videoPreferences,...LumaVideo.settings($('#videoResolution').value,$('#videoFps').value)};applyVideoSize();saveVideoPreferences();syncVideoControls();}catch{syncVideoControls();toast('Неподдерживаемые настройки видео.');}}
 $('#videoResolution').onchange=$('#videoFps').onchange=changeVideoQuality;
 $('#chromaEnabled').onchange=()=>{videoPreferences.chromaEnabled=$('#chromaEnabled').checked;chromaFailureNotified=false;saveVideoPreferences();syncVideoControls();};
 $('#chromaSensitivity').oninput=()=>{videoPreferences.chromaSensitivity=Number($('#chromaSensitivity').value);saveVideoPreferences();syncVideoControls();};
@@ -43,7 +43,7 @@ function keyedVideo(video){
   }catch{if(!chromaFailureNotified){chromaFailureNotified=true;toast('Не удалось обработать хромакей: показывается исходное изображение.');}return video;}
 }
 const themeColors = { amber:'#efa15f', violet:'#c99bff', minimal:'#e4e2d9' };
-let mixer=null, voiceSourceId='', voiceLevels=Array(16).fill(0), toastTimer;
+let renderedFrames=0, mixer=null, voiceSourceId='', voiceLevels=Array(16).fill(0), toastTimer;
 function toast(text) { const el = $('#toast'); el.textContent = text; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 5000); }
 function videoFor(stream) { const video = document.createElement('video'); video.srcObject = stream; video.muted = true; video.playsInline = true; video.play().catch(()=>{}); return video; }
 function cover(img, x, y, w, h, crop) { const iw = img.videoWidth || img.naturalWidth || img.width, ih = img.videoHeight || img.naturalHeight || img.height; if (!iw || !ih) return; const r=LumaCore.coverSourceRect(iw,ih,w,h,crop);ctx.drawImage(img,r.x,r.y,r.w,r.h,x,y,w,h); }
@@ -138,7 +138,7 @@ function draw(timestamp=performance.now()) {
   requestAnimationFrame(draw);
   const interval=1000/videoPreferences.fps;
   if(lastDrawTime!==null && timestamp-lastDrawTime<interval-1)return;
-  lastDrawTime=lastDrawTime===null || timestamp-lastDrawTime>interval*2 ? timestamp : lastDrawTime+interval;frameNumber++;
+  lastDrawTime=lastDrawTime===null || timestamp-lastDrawTime>interval*2 ? timestamp : lastDrawTime+interval;frameNumber++;renderedFrames++;
   // Scene coordinates remain 1280 × 720 regardless of the output canvas size.
   ctx.setTransform(canvas.width/1280,0,0,canvas.height/720,0,0);
   const w=1280,h=720,color=themeColors[state.theme];ctx.fillStyle='#1c1714';ctx.fillRect(0,0,w,h);const background=getBackgroundImage(scene().background||'studio');if(background?.complete && background.naturalWidth)cover(background,0,0,w,h);
@@ -305,6 +305,14 @@ $('#musicFile').onchange=async e=>{
 };
 $('#audioMonitor').onchange=e=>{try{ensureMixer().setMonitor(e.target.checked);}catch{e.target.checked=false;toast('Прослушивание недоступно.');}};
 $('#voiceSource').onchange=e=>{voiceSourceId=e.target.value;};
+let audioTestTimer=null;
+$('#audioTest').onclick=()=>{
+  clearInterval(audioTestTimer);const item=mixer?.sources.get(voiceSourceId),output=$('#audioTestResult');
+  if(!item){output.textContent='Сначала выберите подключённый источник для визуализатора.';return;}
+  if(item.muted||item.volume===0){output.textContent='Источник заглушён или громкость равна нулю. Включите звук и повторите проверку.';return;}
+  let samples=0,peak=0;output.textContent='Проверяем 5 секунд. Включите музыку или говорите в микрофон…';
+  audioTestTimer=setInterval(()=>{if(!mixer.sources.has(item.id)){clearInterval(audioTestTimer);output.textContent='Источник отключён во время проверки.';return;}peak=Math.max(peak,...mixer.spectrum(item.id));if(++samples>=25){clearInterval(audioTestTimer);output.textContent=peak>.04?'Сигнал обнаружен. Сделайте пробную запись и проверьте уровень и эхо.':'Сигнал не обнаружен. Проверьте источник, громкость и разрешения macOS; для системного звука может понадобиться виртуальный вход.';}},200);
+};
 function renderAudio(){
   const list=$('#audioSources'),select=$('#voiceSource');list.replaceChildren();select.replaceChildren();const none=document.createElement('option');none.value='';none.textContent='Нет источника';select.append(none);
   const items=mixer?[...mixer.sources.values()]:[];
@@ -326,29 +334,83 @@ setInterval(updateAudioMeters,120);refreshAudioDevices();
 function outputStream(){const activeMixer=ensureMixer();let stream=canvas.captureStream(0);const track=stream.getVideoTracks()[0];if(track && typeof track.requestFrame==='function')manualOutputTracks.add(track);else{stream.getVideoTracks().forEach(t=>t.stop());stream=canvas.captureStream(videoPreferences.fps);}activeMixer.destination.stream.getAudioTracks().forEach(t=>stream.addTrack(t));return stream;}
 function stopOutputStream(stream){stream?.getVideoTracks().forEach(t=>{manualOutputTracks.delete(t);t.stop();});}
 function makeRecorder(stream){ const mime=['video/webm;codecs=vp8,opus','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));return new MediaRecorder(stream, mime?{mimeType:mime,videoBitsPerSecond:videoPreferences.bitrateKbps*1300}:undefined); }
-$('#recordBtn').onclick=()=>{
-  if(state.recordRecorder){state.recordRecorder.stop(); return;}
-  let stream;try {stream=outputStream();const recorder=makeRecorder(stream), chunks=[];state.recordRecorder=recorder;recorder.ondataavailable=e=>{if(e.data.size) chunks.push(e.data);};recorder.onstop=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type:'video/webm'}));a.download=`luma-${new Date().toISOString().slice(0,10)}.webm`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);stopOutputStream(stream);state.recordRecorder=null;syncVideoControls();$('#recordBtn').innerHTML='<span class="record-dot"></span> Записать';toast('Запись сохранена в формате WebM.');};recorder.start(1000);syncVideoControls();$('#recordBtn').innerHTML='<span class="record-dot"></span> Остановить запись';toast('Запись началась.');}catch(e){stopOutputStream(stream);state.recordRecorder=null;syncVideoControls();toast('Запись недоступна в этом браузере.');}
+$('#recordBtn').onclick=async()=>{
+  if(state.recordRecorder){if(state.recordRecorder.state==='recording')state.recordRecorder.stop();return;}
+  if(recordStarting)return;recordStarting=true;$('#recordBtn').disabled=true;syncVideoControls();let stream,writer=null,native=false;
+  try {
+    if(window.lumaRecording){native=true;if(!await window.lumaRecording.start())return;writer={write:buffer=>window.lumaRecording.append(buffer),close:()=>window.lumaRecording.finish()};}
+    else if(window.showSaveFilePicker){const handle=await window.showSaveFilePicker({suggestedName:`luma-${new Date().toISOString().slice(0,10)}.webm`,types:[{description:'WebM',accept:{'video/webm':['.webm']}}]});const writable=await handle.createWritable();writer={write:buffer=>writable.write(buffer),close:()=>writable.close()};}
+    stream=outputStream();const recorder=makeRecorder(stream),chunks=[];let pending=0,totalBytes=0,queue=Promise.resolve(),failed=null;state.recordRecorder=recorder;
+    recorder.ondataavailable=e=>{
+      if(!e.data.size)return;totalBytes+=e.data.size;if(!writer){chunks.push(e.data);return;}if(failed)return;
+      pending+=e.data.size;
+      if(e.data.size>8*1024*1024 || pending>32*1024*1024){failed=Error('Диск не успевает записывать видео или фрагмент слишком большой.');if(recorder.state==='recording')recorder.stop();return;}
+      queue=queue.then(async()=>writer.write(await e.data.arrayBuffer())).catch(error=>{failed=error;if(recorder.state==='recording')recorder.stop();}).finally(()=>{pending-=e.data.size;});
+    };
+    recorder.onerror=()=>{failed=Error('Ошибка записи видео.');};
+    recorder.onstop=async()=>{
+      $('#recordBtn').disabled=true;await queue;if(!totalBytes&&!failed)failed=Error('Запись не содержит данных.');
+      try{if(writer)await writer.close();else if(!failed){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(chunks,{type:'video/webm'}));a.download=`luma-${new Date().toISOString().slice(0,10)}.webm`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);}}
+      catch(error){failed=error;}
+      stopOutputStream(stream);state.recordRecorder=null;syncVideoControls();$('#recordBtn').innerHTML='<span class="record-dot"></span> Записать';$('#recordBtn').disabled=false;
+      toast(failed?'Ошибка записи. Проверьте место на диске; файл может быть неполным.':'Запись сохранена в формате WebM.');
+    };
+    recorder.start(1000);syncVideoControls();$('#recordBtn').innerHTML='<span class="record-dot"></span> Остановить запись';toast(writer?'Запись началась: видео сохраняется на диск.':'Запись началась. В этом браузере видео хранится в памяти до остановки.');
+  } catch(error){stopOutputStream(stream);if(writer)try{await writer.close();}catch{}state.recordRecorder=null;syncVideoControls();if(error?.name!=='AbortError')toast(native?'Не удалось начать запись на диск. Проверьте доступ и свободное место.':'Не удалось начать запись.');}
+  finally{recordStarting=false;$('#recordBtn').disabled=false;syncVideoControls();}
 };
 const defaults={twitch:'rtmps://live.twitch.tv/app',youtube:'rtmps://a.rtmps.youtube.com/live2',vk:''}, labels={twitch:'Twitch',youtube:'YouTube',vk:'VK Видео'}; let currentPlatform;
 $$('[data-platform]').forEach(button=>button.onclick=()=>{currentPlatform=button.dataset.platform;$('#dialogTitle').textContent=labels[currentPlatform];$('#serverInput').value=state.destinations[currentPlatform]?.url||defaults[currentPlatform];$('#keyInput').value=state.destinations[currentPlatform]?.key||'';$('#disconnectBtn').style.display=state.destinations[currentPlatform]?'':'none';$('#platformDialog').showModal();});
 $('#platformForm').addEventListener('submit',e=>{if(e.submitter.value!=='save') return; e.preventDefault();try{const url=new URL($('#serverInput').value.trim());const key=$('#keyInput').value.trim();if(!['rtmp:','rtmps:'].includes(url.protocol)||url.username||url.password||!key||/[\s?#]/.test(key))throw Error();state.destinations[currentPlatform]={url:url.toString(),key};updatePlatforms();$('#platformDialog').close();toast('Настройки площадки сохранены на время работы студии.');}catch{toast('Укажите корректный RTMP-адрес и ключ без пробелов.');}});
 $('#disconnectBtn').onclick=()=>{delete state.destinations[currentPlatform];updatePlatforms();$('#platformDialog').close();};
 function updatePlatforms(){for(const id of Object.keys(labels)){const configured=!!state.destinations[id];$(`#${id}State`).textContent=configured?'Настроен':'Не подключён';$(`[data-platform="${id}"]`).textContent=configured?'Изменить':'Подключить';}$('#platformCount').textContent=`${Object.keys(state.destinations).length} / 3`;}
-function resetLive(){state.startedAt=null;$('#statusText').textContent='Не в эфире';$('.status i').classList.remove('on');$('.live-indicator').classList.remove('on');$('#footerStatus').textContent='Эфир не запущен';$('#liveBtn').innerHTML='<span class="broadcast">◉</span> Выйти в эфир <span>↗</span>';$('#duration').textContent='00:00:00';}
+let liveAttempt=null,liveRetryTimer=null,liveRetries=0,liveDestinations=[],lastHealthFrames=0,lastHealthTime=0;
+function resetLive(){state.startedAt=null;$('#statusText').textContent='Не в эфире';$('.status i').classList.remove('on');$('.live-indicator').classList.remove('on');$('#footerStatus').textContent='Эфир не запущен';$('#liveBtn').innerHTML='<span class="broadcast">◉</span> Выйти в эфир <span>↗</span>';$('#duration').textContent='00:00:00';$('#healthText').textContent='';syncVideoControls();}
+function retryLive(){
+  if(!liveWanted){resetLive();return;}
+  if(liveRetries>=5){liveWanted=false;resetLive();toast('Не удалось восстановить передачу после 5 попыток. Проверьте сеть и настройки площадки.');return;}
+  const delay=Math.min(30000,2000*2**liveRetries++);$('#statusText').textContent=`Переподключение ${liveRetries}/5`;$('#footerStatus').textContent='Переподключение';$('.status i').classList.remove('on');$('.live-indicator').classList.remove('on');$('#healthText').textContent=`Повтор через ${delay/1000} с`;
+  liveRetryTimer=setTimeout(()=>{liveRetryTimer=null;if(liveWanted)openLiveAttempt();},delay);syncVideoControls();
+}
+function finishLiveAttempt(attempt){
+  if(attempt.finished)return;attempt.finished=true;clearTimeout(attempt.timeout);if(attempt.stream)stopOutputStream(attempt.stream);if(liveAttempt===attempt)liveAttempt=null;if(state.socket===attempt.socket)state.socket=null;if(state.liveRecorder===attempt.recorder)state.liveRecorder=null;
+  if(attempt.readyAt && Date.now()-attempt.readyAt>=60000)liveRetries=0;
+  if(liveWanted)retryLive();else resetLive();
+}
+function closeLiveAttempt(attempt){
+  if(!attempt||attempt.closing)return;attempt.closing=true;
+  if(attempt.socket.readyState<2)attempt.socket.close();
+  if(attempt.recorder && attempt.recorder.state!=='inactive'){try{attempt.recorder.stop();return;}catch{}}
+  finishLiveAttempt(attempt);
+}
+function openLiveAttempt(){
+  if(!liveWanted)return;let socket;try{socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}`);}catch{retryLive();return;}const attempt={socket,recorder:null,stream:null,closing:false,finished:false,readyAt:0,lastDataAt:0};liveAttempt=attempt;state.socket=socket;$('#statusText').textContent='Подключение…';$('#liveBtn').textContent='Остановить эфир';syncVideoControls();
+  attempt.timeout=setTimeout(()=>{if(!attempt.readyAt){toast('Нет ответа кодировщика. Пробуем снова.');closeLiveAttempt(attempt);}},15000);
+  socket.onopen=()=>{if(liveWanted&&!attempt.closing)socket.send(JSON.stringify({destinations:liveDestinations,video:{resolution:videoPreferences.resolution,fps:videoPreferences.fps}}));};
+  socket.onmessage=e=>{
+    if(attempt.closing)return;let msg;try{msg=JSON.parse(e.data);}catch{return;}
+    if(msg.type==='error'){toast(msg.message);closeLiveAttempt(attempt);return;}
+    if(msg.type==='ready' && !attempt.recorder){try{
+      attempt.stream=outputStream();const recorder=makeRecorder(attempt.stream);attempt.recorder=recorder;state.liveRecorder=recorder;
+      recorder.ondataavailable=e=>{if(!e.data.size||socket.readyState!==WebSocket.OPEN)return;attempt.lastDataAt=Date.now();if(socket.bufferedAmount>10*1024*1024){toast('Передача не успевает за видео. Переподключение.');closeLiveAttempt(attempt);return;}socket.send(e.data);};
+      recorder.onerror=()=>{toast('Ошибка видеозаписи для эфира. Переподключение.');closeLiveAttempt(attempt);};
+      recorder.onstop=()=>{if(socket.readyState<2)socket.close();finishLiveAttempt(attempt);};
+      recorder.start(1000);attempt.readyAt=Date.now();attempt.lastDataAt=attempt.readyAt;clearTimeout(attempt.timeout);if(!state.startedAt)state.startedAt=Date.now();lastHealthFrames=renderedFrames;lastHealthTime=performance.now();$('#statusText').textContent='Передача запущена';$('.status i').classList.add('on');$('.live-indicator').classList.add('on');$('#footerStatus').textContent='Передача запущена';$('#healthText').textContent='Приём площадкой не подтверждён';toast('Данные передаются кодировщику. Проверьте приём на площадке.');if(twitchSettings)checkTwitchLive();
+    }catch{toast('Не удалось запустить видео. Пробуем снова.');closeLiveAttempt(attempt);}}
+  };
+  socket.onerror=()=>{};socket.onclose=()=>closeLiveAttempt(attempt);
+}
 $('#liveBtn').onclick=async()=>{
-  if(state.socket){if(state.liveRecorder && state.liveRecorder.state!=='inactive')state.liveRecorder.stop();else state.socket.close();return;}
-  if(state.liveRecorder){toast('Подождите завершения предыдущего эфира.');return;}
+  if(liveWanted){liveWanted=false;clearTimeout(liveRetryTimer);liveRetryTimer=null;if(liveAttempt)closeLiveAttempt(liveAttempt);else resetLive();return;}
   const destinations=Object.values(state.destinations);if(!destinations.length){toast('Сначала настройте хотя бы одну площадку.');return;}
-  if(liveStarting)return;liveStarting=true;syncVideoControls();
-  try {const status=await fetch('/api/status').then(r=>r.json());if(!status.ffmpeg){toast('FFmpeg не найден. Установите его и перезапустите студию.');return;}
-    const socket=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}`);state.socket=socket;$('#statusText').textContent='Подключение…';$('#liveBtn').textContent='Отменить';
-    socket.onopen=()=>socket.send(JSON.stringify({destinations,video:{resolution:videoPreferences.resolution,fps:videoPreferences.fps}}));
-    socket.onmessage=e=>{const msg=JSON.parse(e.data);if(msg.type==='error'){toast(msg.message);if(state.liveRecorder?.state==='recording')state.liveRecorder.stop();else socket.close();return;}if(msg.type==='ready'){let stream;try{stream=outputStream();const recorder=makeRecorder(stream);state.liveRecorder=recorder;recorder.ondataavailable=e=>{if(e.data.size && socket.readyState===WebSocket.OPEN) socket.send(e.data);};recorder.onstop=()=>{stopOutputStream(stream);if(state.liveRecorder===recorder)state.liveRecorder=null;socket.close();syncVideoControls();};recorder.start(1000);state.startedAt=Date.now();$('#statusText').textContent='Передача запущена';$('.status i').classList.add('on');$('.live-indicator').classList.add('on');$('#footerStatus').textContent='Передача запущена';$('#liveBtn').textContent='Остановить эфир';toast('Передача в кодировщик запущена. Проверьте статус эфира на площадке.');}catch{stopOutputStream(stream);state.liveRecorder=null;syncVideoControls();toast('Не удалось запустить передачу видео.');socket.close();}}};
-    socket.onerror=()=>toast('Не удалось подключиться к локальному серверу студии.');socket.onclose=()=>{if(state.liveRecorder?.state==='recording')state.liveRecorder.stop();state.socket=null;resetLive();syncVideoControls();};
-  }catch(e){toast('Не удалось проверить FFmpeg или запустить эфир.');}finally{liveStarting=false;syncVideoControls();}
+  if(liveStarting||state.liveRecorder)return;liveStarting=true;syncVideoControls();
+  try{const status=await fetch('/api/status').then(r=>r.json());if(!status.ffmpeg){toast('FFmpeg не найден. Установите его и перезапустите студию.');return;}liveDestinations=destinations.map(d=>({...d}));liveRetries=0;liveWanted=true;openLiveAttempt();}
+  catch{toast('Не удалось проверить FFmpeg или запустить эфир.');}finally{liveStarting=false;syncVideoControls();}
 };
-setInterval(()=>{if(state.startedAt){const seconds=Math.floor((Date.now()-state.startedAt)/1000);$('#duration').textContent=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');}},1000);
+setInterval(()=>{
+  if(state.startedAt){const seconds=Math.floor((Date.now()-state.startedAt)/1000);$('#duration').textContent=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');}
+  if(liveWanted && liveAttempt?.readyAt && !liveAttempt.closing){if(Date.now()-liveAttempt.lastDataAt>8000){toast('Нет видеоданных. Пробуем переподключиться.');closeLiveAttempt(liveAttempt);return;}const now=performance.now(),elapsed=now-lastHealthTime;if(elapsed>=5000){const ratio=(renderedFrames-lastHealthFrames)/(elapsed/1000*videoPreferences.fps);$('#healthText').textContent=ratio<.8?'Мало кадров в композиции: снизьте качество.':'Приём площадкой не подтверждён';lastHealthFrames=renderedFrames;lastHealthTime=now;}}
+},1000);
 
 // Twitch chat is a separate read-only connection; tokens are never persisted.
 let chatJoined=false;
@@ -417,7 +479,7 @@ setInterval(updateRaceUi,250);
 let twitchSettings=null, twitchGeneration=0, twitchCategoryId='', twitchCategoryName='';
 function twitchMessage(text){$('#twitchSettingsMessage').textContent=text;}
 function setTwitchFields(data){
-  twitchSettings.initial=data.channel;twitchSettings.user=data.user;
+  $('#twitchLiveStatus').textContent='Статус эфира неизвестен';twitchSettings.initial=data.channel;twitchSettings.user=data.user;
   $('#twitchAccount').textContent=`Канал: ${data.user.display_name || data.user.login} (@${data.user.login})`;
   $('#twitchTitle').value=data.channel.title;$('#twitchLanguage').value=data.channel.broadcaster_language;
   $('#twitchTags').value=data.channel.tags.join(', ');$('#twitchBranded').checked=data.channel.is_branded_content;
@@ -442,6 +504,8 @@ $('#twitchConnectForm').onsubmit=async e=>{
   }catch(error){if(generation===twitchGeneration)$('#twitchConnectMessage').textContent=error.message;}
   finally{button.disabled=false;}
 };
+async function checkTwitchLive(){if(!twitchSettings || $('#twitchCheckLive').disabled)return;const current=twitchSettings,button=$('#twitchCheckLive');button.disabled=true;$('#twitchLiveStatus').textContent='Проверяем Twitch…';try{const live=await current.api.liveStatus(current.user.id);if(twitchSettings===current)$('#twitchLiveStatus').textContent=live?`Twitch: канал @${current.user.login} в эфире`:`Twitch: канал @${current.user.login} пока не в эфире`; }catch{if(twitchSettings===current)$('#twitchLiveStatus').textContent='Не удалось проверить статус Twitch.';}finally{button.disabled=false;}}
+$('#twitchCheckLive').onclick=checkTwitchLive;setInterval(()=>{if(liveWanted&&twitchSettings)checkTwitchLive();},30000);
 $('#twitchDisconnect').onclick=()=>{twitchGeneration++;twitchSettings=null;twitchCategoryId='';twitchCategoryName='';$('#twitchSettingsForm').hidden=true;$('#twitchSettingsConnect').hidden=false;$('#twitchSettingsStatus').textContent='Не подключено';$('#twitchManageToken').value='';twitchMessage('');};
 $('#twitchCategorySearch').onclick=async()=>{
   if(!twitchSettings)return;const api=twitchSettings.api,query=$('#twitchCategoryQuery').value.trim(),button=$('#twitchCategorySearch');if(!query)return twitchMessage('Введите название категории для поиска.');button.disabled=true;twitchMessage('Ищем категории…');

@@ -36,7 +36,7 @@ test('cropped window keys only camera source and leaves letterboxing transparent
 test('render loop scales scene coordinates and requests frames at chosen output fps',()=>{
  const app=fs.readFileSync(require.resolve('../public/app.js'),'utf8'),body=app.slice(app.indexOf('function draw('),app.indexOf('function getBackgroundImage('));
  let frameCount=0;const transforms=[];const ctx=new Proxy({setTransform:(...args)=>transforms.push(args)},{get:(o,k)=>o[k]||(()=>{})});
- const sandbox={ctx,canvas:{width:1920,height:1080},lastDrawTime:null,frameNumber:0,videoPreferences:{fps:30},themeColors:{amber:'#fff'},state:{theme:'amber'},manualOutputTracks:new Set([{requestFrame(){frameCount++}}]),requestAnimationFrame:()=>{},mixer:null,voiceLevels:[],LumaFrames:frames,scene:()=>({objects:[]}),getBackgroundImage:()=>null,performance:{now:()=>0},cover:()=>{}};
+ const sandbox={ctx,canvas:{width:1920,height:1080},lastDrawTime:null,frameNumber:0,renderedFrames:0,videoPreferences:{fps:30},themeColors:{amber:'#fff'},state:{theme:'amber'},manualOutputTracks:new Set([{requestFrame(){frameCount++}}]),requestAnimationFrame:()=>{},mixer:null,voiceLevels:[],LumaFrames:frames,scene:()=>({objects:[]}),getBackgroundImage:()=>null,performance:{now:()=>0},cover:()=>{}};
  vm.runInNewContext(body,sandbox);for(let i=0;i<=60;i++)sandbox.draw(i*1000/60);
  assert(frameCount>=30&&frameCount<=32,`frames: ${frameCount}`);assert.deepEqual(transforms[0],[1.5,0,0,1.5,0,0]);
 });

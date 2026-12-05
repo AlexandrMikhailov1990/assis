@@ -1,6 +1,8 @@
 (function(root,factory){if(typeof module==='object'&&module.exports)module.exports=factory();else root.LumaAudio=factory();})(typeof globalThis!=='undefined'?globalThis:this,function(){
   function create(context,onEnded=()=>{}){
     const destination=context.createMediaStreamDestination(),monitor=context.createGain();monitor.gain.value=0;monitor.connect(context.destination);
+    // Keep a silent signal feeding the shared track even before the first input is added.
+    const silence=context.createConstantSource();silence.offset.value=0;silence.connect(destination);silence.start();
     const sources=new Map();let nextId=0;
     function add(name,input,kind,cleanup=()=>{}){
       const gain=context.createGain(),analyser=context.createAnalyser();analyser.fftSize=256;analyser.smoothingTimeConstant=.7;

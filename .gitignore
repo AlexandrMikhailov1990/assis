@@ -1,3 +1,6 @@
 node_modules/
 .env
 /studio/release/
+
+# Generated presentation files are deliverables, not source code.
+/deliverables/

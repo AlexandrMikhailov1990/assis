@@ -28,9 +28,9 @@ wss.on('connection', (socket, req) => {
   // Only pages served by this studio can start an encoder.
   try { if (new URL(req.headers.origin).host !== req.headers.host) return socket.close(1008, 'Invalid origin'); }
   catch { return socket.close(1008, 'Origin required'); }
-  let encoders = []; let started = false;
+  let encoders = []; let started = false, stopping = false;
   const send = (obj) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj)); };
-  const stop = () => { for (const p of encoders) { if (!p.stdin.destroyed) p.stdin.end(); } encoders = []; };
+  const stop = () => { stopping = true; for (const p of encoders) { if (!p.stdin.destroyed) p.stdin.end(); } encoders = []; };
   socket.on('message', (data, binary) => {
     if (!binary) {
       if (started) return;
@@ -55,7 +55,7 @@ wss.on('connection', (socket, req) => {
         p.stderr.on('data', () => {}); // Encoder errors can include stream keys; never log them.
         p.stdin.on('error', () => {});
         p.on('error', () => { send({ type: 'error', message: 'Не удалось запустить FFmpeg. Установите FFmpeg и перезапустите студию.' }); stop(); });
-        p.on('exit', (code) => { if (code && socket.readyState === WebSocket.OPEN) { send({ type: 'error', message: 'Кодировщик остановился. Проверьте адрес, ключ трансляции и доступность платформы.' }); stop(); } });
+        p.on('exit', () => { if (!stopping && socket.readyState === WebSocket.OPEN) { send({ type: 'error', message: 'Кодировщик остановился. Проверьте адрес, ключ трансляции и доступность платформы.' }); stop(); } });
       }
       send({ type: 'ready' });
     } else if (started) {

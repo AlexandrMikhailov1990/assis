@@ -1,7 +1,7 @@
 const test=require('node:test');const assert=require('node:assert/strict');const audio=require('../public/audio-mixer'),frames=require('../public/frames');
 function fakeContext(){
  function node(){return {links:[],connect(n){this.links.push(n)},disconnect(){this.links=[]}};}
- return {destination:node(),createMediaStreamDestination(){const n=node();n.stream={getAudioTracks:()=>[{id:'mixed'}]};return n;},createGain(){return {...node(),gain:{value:1}};},createAnalyser(){return {...node(),frequencyBinCount:128,getByteFrequencyData(a){a.fill(128);}};},createMediaStreamSource(){return node()},createMediaElementSource(){return node()}};
+ return {destination:node(),createMediaStreamDestination(){const n=node();n.stream={getAudioTracks:()=>[{id:'mixed'}]};return n;},createGain(){return {...node(),gain:{value:1}};},createConstantSource(){return {...node(),offset:{value:0},start(){}};},createAnalyser(){return {...node(),frequencyBinCount:128,getByteFrequencyData(a){a.fill(128);}};},createMediaStreamSource(){return node()},createMediaElementSource(){return node()}};
 }
 function stream(){const track={readyState:'live',stopped:false,handlers:[],addEventListener(_e,fn){this.handlers.push(fn)},stop(){this.stopped=true},end(){this.readyState='ended';this.handlers.forEach(fn=>fn())}};return {track,getAudioTracks:()=>[track],getTracks:()=>[track]};}
 test('multiple sources share a stable mix but have independent volume and mute',()=>{
