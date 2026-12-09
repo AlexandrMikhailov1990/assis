@@ -12,7 +12,7 @@
   function cursorStatus(stream){
     let cursor;try{cursor=stream?.getVideoTracks?.()[0]?.getSettings?.().cursor;}catch{}
     if(cursor==='never')return 'Источник сообщает, что системный указатель скрыт. Курсор, нарисованный самой игрой, может оставаться видимым.';
-    return 'Скрытие указателя не подтверждено: macOS или браузер могут показывать его в захвате. Проверьте пробную запись; курсор игры тоже может оставаться видимым.';
+    return 'Скрытие указателя не подтверждено: система или браузер могут показывать его в захвате. Проверьте пробную запись; курсор игры тоже может оставаться видимым.';
   }
   // Green dominance works across a range of lighting levels.
   // Sensitivity lowers the dominance required; a soft transition retains natural edges.

@@ -6,3 +6,6 @@ contextBridge.exposeInMainWorld('lumaRecording',{
 });
 
 contextBridge.exposeInMainWorld('lumaWindows',{openScenes:token=>ipcRenderer.invoke('luma:open-scene-panel',token)});
+
+// A small, read-only platform identifier; never expose Node APIs to the page.
+contextBridge.exposeInMainWorld('lumaPlatform', process.platform);

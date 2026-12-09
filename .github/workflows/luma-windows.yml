@@ -1,0 +1,53 @@
+name: Build Luma Studio for Windows
+on:
+  push:
+    branches:
+      - arena/f6949b68-assis
+    paths:
+      - studio/**
+      - .github/workflows/luma-windows.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: studio
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - run: npm ci --include=dev --ignore-scripts=false --no-audit --no-fund
+      - run: npm test
+      - name: Build unsigned x64 installer
+        run: npm run dist:win
+      - name: Smoke test unpacked desktop app
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath "$PWD/release/win-unpacked/Luma Studio.exe" -PassThru
+          try {
+            $ok = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              if ($app.HasExited) { throw 'Desktop app exited during startup' }
+              try {
+                $response = Invoke-WebRequest -Uri 'http://127.0.0.1:4173/' -TimeoutSec 2 -UseBasicParsing
+                if ($response.StatusCode -eq 200 -and $response.Content.Contains('Luma Studio')) { $ok = $true; break }
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $ok) { throw 'Desktop app did not serve the studio in time' }
+          } finally {
+            if (-not $app.HasExited) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Luma-Studio-Windows-x64-unsigned
+          path: studio/release/Luma-Studio-*-x64.exe
+          if-no-files-found: error
+          retention-days: 30

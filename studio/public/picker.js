@@ -1,6 +1,7 @@
 const container = document.querySelector('#sources');
 document.querySelector('#cancel').onclick = () => window.sourcePicker.cancel();
-window.sourcePicker.onSources(sources => {
+window.sourcePicker.onSources(({sources,audioRequested,windows}) => {
+  if(audioRequested){document.querySelector('#pickerHint').textContent=windows?'Выберите экран. Будет захвачен общий звук компьютера, включая другие приложения и уведомления. Звук не ограничивается выбранным окном.':'Выберите источник. Доступность системного звука зависит от вашей системы.';}
   container.replaceChildren();
   sources.forEach((source, index) => {
     const button = document.createElement('button'); button.className = 'picker-source';

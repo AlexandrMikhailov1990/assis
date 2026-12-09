@@ -361,7 +361,7 @@ function showCrop(stream,existing){
 }
 $('#fragmentBtn').onclick=async()=>{
   try {const stream=await navigator.mediaDevices.getDisplayMedia(LumaVideo.displayOptions());showCrop(stream,false);}
-  catch {toast('Окно не выбрано. Проверьте разрешение на запись экрана в macOS.');}
+  catch {toast('Окно не выбрано. Проверьте доступ к захвату экрана в настройках системы.');}
 };
 $('#editCropBtn').onclick=()=>{if(state.camera?.mode==='window')showCrop(state.camera.stream,true);};
 $('#stopFragmentBtn').onclick=()=>{if(state.camera?.mode==='window')disconnectSource('camera');};
@@ -395,6 +395,9 @@ async function addAudioInput(id,label){
   catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось подключить аудиовход. Проверьте устройство и разрешения микрофона.');return false;}
 }
 $('#audioAdd').onclick=()=>{const select=$('#audioDevice');return addAudioInput(select.value,select.selectedOptions[0]?.textContent||'Аудиовход');};
+const isWindows=globalThis.lumaPlatform==='win32'||(!globalThis.lumaPlatform && /Windows/i.test(navigator.userAgent));
+if(isWindows){$('#gameAudioTitle').textContent='Звук игры в Windows';$('#gameAudioMac').hidden=true;$('#gameAudioWindows').hidden=false;$('#connectBlackHole').hidden=true;$('#connectWindowsAudio').hidden=false;}
+$('#connectWindowsAudio').onclick=()=>{$('#gameAudioDialog').close();$('#audioCapture').click();};
 $('#gameAudioHelpBtn').onclick=()=>$('#gameAudioDialog').showModal();$('#closeGameAudio').onclick=()=>$('#gameAudioDialog').close();
 $('#connectBlackHole').onclick=async()=>{
   const button=$('#connectBlackHole'),status=$('#gameAudioStatus');button.disabled=true;status.textContent='Ищем BlackHole…';let permission;
@@ -409,8 +412,9 @@ $('#connectBlackHole').onclick=async()=>{
   finally{permission?.getTracks().forEach(t=>t.stop());button.disabled=false;}
 };
 $('#audioCapture').onclick=async()=>{
-  let stream;try{ensureMixer();stream=await navigator.mediaDevices.getDisplayMedia(LumaVideo.displayOptions(true));if(!stream.getAudioTracks().some(t=>t.readyState!=='ended')){stream.getTracks().forEach(t=>t.stop());toast('Системный звук недоступен. Проверьте разрешения macOS или подключите виртуальный аудиовход.');return;}const item=ensureMixer().addStream('Звук экрана / системы',stream,'system');addedAudio(item);toast('Звук подключён. Проверьте индикатор: некоторые версии macOS могут передавать тишину.');}
-  catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось захватить звук. Проверьте разрешения или используйте виртуальный аудиовход.');}
+  const button=$('#audioCapture');if(button.disabled)return;if(mixer && [...mixer.sources.values()].some(item=>item.kind==='system')){toast('Системный звук уже подключён.');return;}button.disabled=true;
+  let stream;try{ensureMixer();stream=await navigator.mediaDevices.getDisplayMedia(LumaVideo.displayOptions(true));if(!stream.getAudioTracks().some(t=>t.readyState!=='ended')){stream.getTracks().forEach(t=>t.stop());toast('Системный звук недоступен. Проверьте настройки системы или подключите виртуальный аудиовход.');return;}const item=ensureMixer().addStream('Звук экрана / системы',stream,'system');addedAudio(item);toast('Звук подключён. Проверьте индикатор и сделайте пробную запись: источник может передавать тишину.');}
+  catch{stream?.getTracks().forEach(t=>t.stop());toast('Не удалось захватить звук. Проверьте разрешения или используйте виртуальный аудиовход.');}finally{button.disabled=false;}
 };
 $('#musicFile').onchange=async e=>{
   const file=e.target.files?.[0];e.target.value='';if(!file)return;let url,item,audio;
@@ -426,7 +430,7 @@ $('#audioTest').onclick=()=>{
   if(!item){output.textContent='Сначала выберите подключённый источник для проверки.';return;}
   if(item.muted||item.volume===0){output.textContent='Источник заглушён или громкость равна нулю. Включите звук и повторите проверку.';return;}
   let samples=0,peak=0;output.textContent='Проверяем 5 секунд. Включите музыку или говорите в микрофон…';
-  audioTestTimer=setInterval(()=>{if(!mixer.sources.has(item.id)){clearInterval(audioTestTimer);output.textContent='Источник отключён во время проверки.';return;}peak=Math.max(peak,...mixer.spectrum(item.id));if(++samples>=25){clearInterval(audioTestTimer);output.textContent=peak>.04?'Сигнал обнаружен. Сделайте пробную запись и проверьте уровень и эхо.':'Сигнал не обнаружен. Проверьте источник, громкость и разрешения macOS; для системного звука может понадобиться виртуальный вход.';}},200);
+  audioTestTimer=setInterval(()=>{if(!mixer.sources.has(item.id)){clearInterval(audioTestTimer);output.textContent='Источник отключён во время проверки.';return;}peak=Math.max(peak,...mixer.spectrum(item.id));if(++samples>=25){clearInterval(audioTestTimer);output.textContent=peak>.04?'Сигнал обнаружен. Сделайте пробную запись и проверьте уровень и эхо.':'Сигнал не обнаружен. Проверьте источник, громкость и разрешения системы; для системного звука может понадобиться виртуальный вход.';}},200);
 };
 function renderAudio(){
   const list=$('#audioSources'),select=$('#voiceSource'),testSelect=$('#audioTestSource');list.replaceChildren();select.replaceChildren();testSelect.replaceChildren();const none=document.createElement('option');none.value='';none.textContent='Нет источника';select.append(none);const testNone=document.createElement('option');testNone.value='';testNone.textContent='Нет источника';testSelect.append(testNone);

@@ -1,14 +1,15 @@
 {
   "name": "luma-stream-studio",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "private": true,
-  "description": "Локальная студия прямых эфиров для macOS",
+  "description": "Локальная студия прямых эфиров для macOS и Windows",
   "main": "electron.js",
   "scripts": {
     "start": "node server.js",
     "desktop": "electron .",
     "dist:mac": "electron-builder --mac dmg",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "dist:win": "electron-builder --win nsis"
   },
   "dependencies": {
     "ws": "^8.18.0"
@@ -63,7 +64,25 @@
         }
       ]
     },
-    "artifactName": "Luma-Studio-${version}-${arch}.${ext}"
+    "artifactName": "Luma-Studio-${version}-${arch}.${ext}",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   },
   "allowScripts": {
     "electron@35.7.5": true

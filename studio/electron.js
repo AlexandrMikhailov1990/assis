@@ -56,7 +56,7 @@ async function chooseDisplaySource(request, callback) {
     picker.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     const pickerUrl = `http://127.0.0.1:${server.address().port}/picker.html`;
     picker.webContents.on('will-navigate', (event, url) => { if (url !== pickerUrl) event.preventDefault(); });
-    picker.webContents.once('did-finish-load', () => picker.webContents.send('luma:source-list', sources.map(source => ({ name: source.name, image: source.thumbnail.toDataURL(), type: source.id.startsWith('screen:') ? 'Экран' : 'Окно' }))));
+    picker.webContents.once('did-finish-load', () => picker.webContents.send('luma:source-list', {sources:sources.map(source => ({ name: source.name, image: source.thumbnail.toDataURL(), type: source.id.startsWith('screen:') ? 'Экран' : 'Окно' })), audioRequested:!!request.audioRequested, windows:process.platform==='win32'}));
     picker.webContents.once('did-fail-load', () => finish({}));
     picker.loadURL(pickerUrl).catch(() => finish({}));
   } catch {
