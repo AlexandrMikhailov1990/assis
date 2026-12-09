@@ -25,6 +25,8 @@ if (process.env.ADMIN_PASSWORD) {
   });
 }
 
+// Автономная игра доступна отдельно от сервиса рассылок: /game/
+app.use('/game', express.static(path.join(__dirname, '..', 'game')));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // Обёртка для async-обработчиков
