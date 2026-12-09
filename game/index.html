@@ -37,6 +37,7 @@
       <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .6-1.5 1-1.5 2.5M12 17h.01"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
       <symbol id="i-crown" viewBox="0 0 24 24"><path d="m3 6 5 5 4-7 4 7 5-5-2 13H5L3 6Z"/><path d="M5 16h14"/></symbol>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></symbol>
     </defs>
   </svg>
 
@@ -64,31 +65,53 @@
         <h1>НОЧНОЙ<br><em>ДОЗОР</em></h1>
         <p class="menu-lead">Ночь длинная. Клинок — быстрый.<br>Собери достаточно душ, чтобы дожить до утра.</p>
 
-        <div class="section-label"><span>ТВОЙ ОХОТНИК</span><b id="heroTrait">Сбалансированный</b></div>
+        <div class="section-label"><span>ТВОЙ ОХОТНИК</span><b id="heroTrait">Метательные клинки</b></div>
         <div class="hero-picker" role="radiogroup" aria-label="Выбор охотника">
           <button class="hero-card selected" data-hero="ranger" role="radio" aria-checked="true">
             <span class="hero-portrait ranger"><svg><use href="#i-sword"/></svg></span>
-            <strong>Странник</strong>
-            <small>Клинки</small>
-            <i class="select-dot"></i>
+            <strong>Странник</strong><small>Клинки</small><i class="select-dot"></i><i class="hero-lock" hidden><svg><use href="#i-lock"/></svg></i>
           </button>
           <button class="hero-card" data-hero="witch" role="radio" aria-checked="false">
             <span class="hero-portrait witch"><svg><use href="#i-flame"/></svg></span>
-            <strong>Ведьма</strong>
-            <small>Пепел</small>
-            <i class="select-dot"></i>
+            <strong>Ведьма</strong><small>Пепел</small><i class="select-dot"></i><i class="hero-lock" hidden><svg><use href="#i-lock"/></svg></i>
           </button>
           <button class="hero-card" data-hero="guardian" role="radio" aria-checked="false">
             <span class="hero-portrait guardian"><svg><use href="#i-skull"/></svg></span>
-            <strong>Страж</strong>
-            <small>Кость</small>
-            <i class="select-dot"></i>
+            <strong>Страж</strong><small>Кость</small><i class="select-dot"></i><i class="hero-lock" hidden><svg><use href="#i-lock"/></svg></i>
+          </button>
+          <button class="hero-card locked" data-hero="reaper" role="radio" aria-checked="false" aria-disabled="false">
+            <span class="hero-portrait reaper"><svg><use href="#i-orbit"/></svg></span>
+            <strong>Жнец</strong><small>Пепельный лес</small><i class="select-dot"></i><i class="hero-lock"><svg><use href="#i-lock"/></svg></i>
+          </button>
+          <button class="hero-card locked" data-hero="storm" role="radio" aria-checked="false" aria-disabled="false">
+            <span class="hero-portrait storm"><svg><use href="#i-bolt"/></svg></span>
+            <strong>Громовержец</strong><small>Погост</small><i class="select-dot"></i><i class="hero-lock"><svg><use href="#i-lock"/></svg></i>
+          </button>
+          <button class="hero-card locked" data-hero="frost" role="radio" aria-checked="false" aria-disabled="false">
+            <span class="hero-portrait frost"><svg><use href="#i-gem"/></svg></span>
+            <strong>Ледяная дева</strong><small>Руины</small><i class="select-dot"></i><i class="hero-lock"><svg><use href="#i-lock"/></svg></i>
+          </button>
+        </div>
+
+        <div class="section-label map-label"><span>КАРТА ОХОТЫ</span><b id="mapModifier">Классическая охота</b></div>
+        <div class="map-picker" role="radiogroup" aria-label="Выбор карты">
+          <button class="map-card selected" data-map="forest" role="radio" aria-checked="true">
+            <span class="map-thumb forest"><i></i><i></i><i></i></span>
+            <span><strong>Пепельный лес</strong><small class="map-reward">Награда: Жнец</small></span><i class="select-dot"></i>
+          </button>
+          <button class="map-card" data-map="graveyard" role="radio" aria-checked="false">
+            <span class="map-thumb graveyard"><i></i><i></i><i></i></span>
+            <span><strong>Забытый погост</strong><small class="map-reward">Награда: Громовержец</small></span><i class="select-dot"></i>
+          </button>
+          <button class="map-card" data-map="frost" role="radio" aria-checked="false">
+            <span class="map-thumb frost"><i></i><i></i><i></i></span>
+            <span><strong>Ледяные руины</strong><small class="map-reward">Награда: Ледяная дева</small></span><i class="select-dot"></i>
           </button>
         </div>
 
         <button id="startButton" class="start-button">
           <span class="start-icon"><svg><use href="#i-sword"/></svg></span>
-          <span><strong>НАЧАТЬ ОХОТУ</strong><small>5 минут · одна жизнь</small></span>
+          <span><strong>НАЧАТЬ ОХОТУ</strong><small id="startDetails">15 минут · Пепельный лес</small></span>
           <svg class="start-arrow"><use href="#i-arrow"/></svg>
         </button>
 
@@ -119,7 +142,7 @@
           <div class="xp-track"><i id="xpFill"></i></div>
           <div class="level-line"><span id="levelText">УР. 1</span><span id="killsText">0 ПОВЕРЖЕНО</span></div>
         </div>
-        <div class="timer-block"><span>ДО РАССВЕТА</span><strong id="timerText">05:00</strong><i id="waveText">ВОЛНА I</i></div>
+        <div class="timer-block"><span>ДО РАССВЕТА</span><strong id="timerText">15:00</strong><i id="waveText">ВОЛНА I</i></div>
         <button id="pauseButton" class="pause-button" aria-label="Пауза"><svg><use href="#i-pause"/></svg></button>
       </header>
 
@@ -159,13 +182,17 @@
         <div id="resultEyebrow" class="eyebrow">РАССВЕТ НАСТУПИЛ</div>
         <h2 id="resultTitle">ТЫ ВЫЖИЛ</h2>
         <p id="resultSubtitle">Пустоши запомнят твоё имя.</p>
-        <div class="result-time" id="resultTime">05:00</div>
+        <div class="result-time" id="resultTime">15:00</div>
         <div class="result-stats">
           <div><span>ПОВЕРЖЕНО</span><strong id="resultKills">0</strong></div>
           <div><span>УРОВЕНЬ</span><strong id="resultLevel">1</strong></div>
           <div><span>СОБРАНО ДУШ</span><strong id="resultSouls">0</strong></div>
         </div>
         <div id="newRecord" class="new-record" hidden>✦ НОВЫЙ РЕКОРД ✦</div>
+        <div id="unlockBanner" class="unlock-banner" hidden>
+          <span><svg><use href="#i-lock"/></svg></span>
+          <div><small>НОВЫЙ ОХОТНИК ОТКРЫТ</small><strong id="unlockedHeroName">Жнец</strong><p id="unlockedHeroWeapon">Серп жнеца</p></div>
+        </div>
         <button id="againButton" class="primary-button"><svg><use href="#i-sword"/></svg> ЕЩЁ ОДНА ОХОТА</button>
         <button id="menuButton" class="secondary-button">В главное меню</button>
       </div>
@@ -180,7 +207,9 @@
           <div><span><svg><use href="#i-boot"/></svg></span><p><strong>Двигайся</strong>Веди пальцем по экрану. На компьютере — WASD или стрелки.</p></div>
           <div><span><svg><use href="#i-sword"/></svg></span><p><strong>Атакуй автоматически</strong>Охотник сам выбирает ближайшего врага. Твоя задача — не стоять на месте.</p></div>
           <div><span><svg><use href="#i-gem"/></svg></span><p><strong>Собирай синие души</strong>Они повышают уровень. Каждый уровень даёт одно из трёх усилений.</p></div>
-          <div><span><svg><use href="#i-heart"/></svg></span><p><strong>Береги здоровье</strong>Красные искры восстанавливают HP. На 3-й минуте придёт босс.</p></div>
+          <div><span><svg><use href="#i-heart"/></svg></span><p><strong>Береги здоровье</strong>Красные искры восстанавливают HP. Боссы приходят на 5-й и 12-й минутах.</p></div>
+          <div><span><svg><use href="#i-crown"/></svg></span><p><strong>Убивай элитных тварей</strong>Они появляются редко, но за их убийство сразу даётся апгрейд.</p></div>
+          <div><span><svg><use href="#i-lock"/></svg></span><p><strong>Открывай охотников</strong>Продержись 15 минут на карте, чтобы получить нового героя с уникальным оружием.</p></div>
         </div>
         <button class="primary-button" data-close>ВСЁ ПОНЯТНО</button>
       </div>

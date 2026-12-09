@@ -7,34 +7,77 @@
   const ctx = canvas.getContext('2d', { alpha: false });
   const TAU = Math.PI * 2;
   const WORLD = 2600;
-  const RUN_DURATION = 300;
-  const BOSS_TIME = 180;
+  const RUN_DURATION = 900;
+  const BOSS_TIME = 300;
+  const FINAL_BOSS_TIME = 720;
   const SAVE_KEY = 'duskbound.save.v1';
 
-  const heroes = {
-    ranger: {
-      name: 'Странник', trait: 'Сбалансированный', maxHp: 100, speed: 182, damage: 17,
-      cooldown: 0.68, projectiles: 1, magnet: 88, color: '#e8d7ad', projectile: 'knife'
+  const maps = {
+    forest: {
+      name: 'Пепельный лес', short: 'Лес', reward: 'reaper', modifier: 'Классическая охота',
+      description: 'Ровный бой и много душ.', ground: '#10231f', patchA: 'rgba(4, 15, 13, .2)',
+      patchB: 'rgba(56, 79, 59, .08)', path: 'rgba(116, 105, 74, .055)', enemyHp: 1, enemySpeed: 1, soul: 1
     },
-    witch: {
-      name: 'Пепельная ведьма', trait: 'Урон и взрывы', maxHp: 84, speed: 178, damage: 21,
-      cooldown: 0.76, projectiles: 1, magnet: 96, color: '#f3a45d', projectile: 'fire', splash: 30
+    graveyard: {
+      name: 'Забытый погост', short: 'Погост', reward: 'storm', modifier: 'Враги +15% HP · души +20%',
+      description: 'Крепкие враги и щедрая награда.', ground: '#1b1822', patchA: 'rgba(10, 7, 16, .25)',
+      patchB: 'rgba(83, 65, 91, .09)', path: 'rgba(112, 91, 112, .06)', enemyHp: 1.15, enemySpeed: 1, soul: 1.2
     },
-    guardian: {
-      name: 'Костяной страж', trait: 'Здоровье и охрана', maxHp: 138, speed: 158, damage: 15,
-      cooldown: 0.73, projectiles: 1, magnet: 82, color: '#d3ddce', projectile: 'bone', orbit: 1
+    frost: {
+      name: 'Ледяные руины', short: 'Руины', reward: 'frost', modifier: 'Враги медленнее на 12%',
+      description: 'Холод замедляет тварей из пустошей.', ground: '#13242a', patchA: 'rgba(5, 13, 20, .24)',
+      patchB: 'rgba(104, 157, 170, .08)', path: 'rgba(132, 178, 187, .05)', enemyHp: 1, enemySpeed: 0.88, soul: 1
     }
   };
 
+  const heroes = {
+    ranger: {
+      name: 'Странник', trait: 'Сбалансированный', weapon: 'Метательные клинки', maxHp: 100, speed: 182, damage: 17,
+      cooldown: 0.68, projectiles: 1, magnet: 88, color: '#e8d7ad', projectile: 'knife', unlockMap: null
+    },
+    witch: {
+      name: 'Пепельная ведьма', trait: 'Урон и взрывы', weapon: 'Пепельный шар', maxHp: 84, speed: 178, damage: 21,
+      cooldown: 0.76, projectiles: 1, magnet: 96, color: '#f3a45d', projectile: 'fire', splash: 30, unlockMap: null
+    },
+    guardian: {
+      name: 'Костяной страж', trait: 'Здоровье и охрана', weapon: 'Костяной топор', maxHp: 138, speed: 158, damage: 15,
+      cooldown: 0.73, projectiles: 1, magnet: 82, color: '#d3ddce', projectile: 'axe', pierce: 1, orbit: 1, unlockMap: null
+    },
+    reaper: {
+      name: 'Жнец', trait: 'Жатва и орбитальные серпы', weapon: 'Серп жнеца', maxHp: 108, speed: 188, damage: 18,
+      cooldown: 0.78, projectiles: 1, magnet: 96, color: '#c8b5e0', projectile: 'scythe', pierce: 1, orbit: 2, unlockMap: 'forest'
+    },
+    storm: {
+      name: 'Громовержец', trait: 'Цепная молния', weapon: 'Громовая искра', maxHp: 92, speed: 184, damage: 20,
+      cooldown: 0.86, projectiles: 0, magnet: 90, color: '#8fd8ef', projectile: 'chain', unlockMap: 'graveyard'
+    },
+    frost: {
+      name: 'Ледяная дева', trait: 'Замедление и хрупкий лёд', weapon: 'Ледяной осколок', maxHp: 96, speed: 176, damage: 16,
+      cooldown: 0.6, projectiles: 1, magnet: 94, color: '#a8e4e6', projectile: 'frost', unlockMap: 'frost'
+    }
+  };
+
+  const makeMapRecords = () => Object.fromEntries(Object.keys(maps).map((id) => [id, { time: 0, kills: 0, wins: 0 }]));
   const defaults = {
     bestTime: 0, bestKills: 0, wins: 0, runs: 0, totalKills: 0,
-    selectedHero: 'ranger', sound: true, haptics: true
+    selectedHero: 'ranger', selectedMap: 'forest', sound: true, haptics: true,
+    unlockedHeroes: ['ranger', 'witch', 'guardian'], mapRecords: makeMapRecords()
   };
-  let save = { ...defaults };
+  let save = { ...defaults, mapRecords: makeMapRecords(), unlockedHeroes: [...defaults.unlockedHeroes] };
   try {
     const stored = JSON.parse(localStorage.getItem(SAVE_KEY) || '{}');
-    save = { ...defaults, ...stored };
-    if (!heroes[save.selectedHero]) save.selectedHero = 'ranger';
+    save = { ...defaults, ...stored, mapRecords: { ...makeMapRecords(), ...(stored.mapRecords || {}) } };
+    for (const id of Object.keys(maps)) {
+      save.mapRecords[id] = { ...makeMapRecords()[id], ...(save.mapRecords[id] || {}) };
+    }
+    save.unlockedHeroes = Array.isArray(stored.unlockedHeroes)
+      ? stored.unlockedHeroes.filter((id) => heroes[id])
+      : [...defaults.unlockedHeroes];
+    for (const [id, hero] of Object.entries(heroes)) {
+      if (hero.unlockMap && save.mapRecords[hero.unlockMap].wins > 0 && !save.unlockedHeroes.includes(id)) save.unlockedHeroes.push(id);
+    }
+    if (!heroes[save.selectedHero] || !save.unlockedHeroes.includes(save.selectedHero)) save.selectedHero = 'ranger';
+    if (!maps[save.selectedMap]) save.selectedMap = 'forest';
   } catch (_) { /* localStorage может быть недоступен в приватном режиме */ }
 
   const persist = () => {
@@ -65,6 +108,7 @@
   let mode = 'menu';
   let game = null;
   let selectedHero = save.selectedHero;
+  let selectedMap = save.selectedMap;
   let lastFrame = 0;
   let uiClock = 0;
   let toastTimer = 0;
@@ -75,27 +119,64 @@
 
   // ---------- Интерфейс ----------
   function updateMenu() {
-    $('bestTime').textContent = formatTime(save.bestTime);
-    $('bestKills').textContent = save.bestKills.toLocaleString('ru-RU');
-    $('wins').textContent = save.wins.toLocaleString('ru-RU');
+    const record = save.mapRecords[selectedMap] || makeMapRecords()[selectedMap];
+    $('bestTime').textContent = formatTime(record.time);
+    $('bestKills').textContent = record.kills.toLocaleString('ru-RU');
+    $('wins').textContent = record.wins.toLocaleString('ru-RU');
     $('soundToggle').checked = save.sound;
     $('hapticsToggle').checked = save.haptics;
     document.querySelectorAll('.hero-card').forEach((card) => {
-      const active = card.dataset.hero === selectedHero;
+      const id = card.dataset.hero;
+      const unlocked = save.unlockedHeroes.includes(id);
+      const active = id === selectedHero;
       card.classList.toggle('selected', active);
+      card.classList.toggle('locked', !unlocked);
       card.setAttribute('aria-checked', String(active));
+      card.setAttribute('aria-disabled', 'false');
+      const lock = card.querySelector('.hero-lock');
+      if (lock) lock.hidden = unlocked;
     });
-    $('heroTrait').textContent = heroes[selectedHero].trait;
+    document.querySelectorAll('.map-card').forEach((card) => {
+      const id = card.dataset.map;
+      const active = id === selectedMap;
+      const rewardUnlocked = save.unlockedHeroes.includes(maps[id].reward);
+      card.classList.toggle('selected', active);
+      card.classList.toggle('reward-open', rewardUnlocked);
+      card.setAttribute('aria-checked', String(active));
+      const reward = card.querySelector('.map-reward');
+      if (reward) reward.textContent = rewardUnlocked ? `Открыт: ${heroes[maps[id].reward].name}` : `Награда: ${heroes[maps[id].reward].name}`;
+    });
+    $('heroTrait').textContent = heroes[selectedHero].weapon;
+    $('mapModifier').textContent = maps[selectedMap].modifier;
+    $('startDetails').textContent = `15 минут · ${maps[selectedMap].name}`;
     $('settingsButton').querySelector('use').setAttribute('href', save.sound ? '#i-sound' : '#i-mute');
   }
 
   function selectHero(id) {
     if (!heroes[id]) return;
+    if (!save.unlockedHeroes.includes(id)) {
+      const map = maps[heroes[id].unlockMap];
+      toast(`Продержись 15:00 на карте «${map.name}», чтобы открыть героя`);
+      return;
+    }
     selectedHero = id;
     save.selectedHero = id;
     persist();
     updateMenu();
+    const card = document.querySelector(`.hero-card[data-hero="${id}"]`);
+    card?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
     tone(420, 0.05, 'sine', 0.018, 520);
+  }
+
+  function selectMap(id) {
+    if (!maps[id]) return;
+    selectedMap = id;
+    save.selectedMap = id;
+    persist();
+    updateMenu();
+    const card = document.querySelector(`.map-card[data-map="${id}"]`);
+    card?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    tone(360, 0.06, 'triangle', 0.018, 460);
   }
 
   function hideModals() {
@@ -232,7 +313,10 @@
       const x = 30 + seeded() * (WORLD - 60);
       const y = 30 + seeded() * (WORLD - 60);
       const r = seeded();
-      const type = r < 0.21 ? 'tree' : r < 0.28 ? 'grave' : r < 0.38 ? 'rock' : r < 0.47 ? 'stump' : 'grass';
+      let type;
+      if (selectedMap === 'graveyard') type = r < 0.14 ? 'tree' : r < 0.43 ? 'grave' : r < 0.54 ? 'rock' : r < 0.63 ? 'stump' : 'grass';
+      else if (selectedMap === 'frost') type = r < 0.18 ? 'tree' : r < 0.3 ? 'grave' : r < 0.52 ? 'rock' : r < 0.59 ? 'stump' : 'grass';
+      else type = r < 0.21 ? 'tree' : r < 0.28 ? 'grave' : r < 0.38 ? 'rock' : r < 0.47 ? 'stump' : 'grass';
       decorations.push({ x, y, type, scale: 0.7 + seeded() * 0.8, variant: Math.floor(seeded() * 4), rotation: seeded() * TAU });
     }
     for (let i = 0; i < 210; i++) {
@@ -251,8 +335,10 @@
     ensureAudio();
     hideModals();
     const hero = heroes[selectedHero];
+    buildWorld();
     game = {
       hero: selectedHero,
+      map: selectedMap,
       elapsed: 0,
       kills: 0,
       souls: 0,
@@ -262,19 +348,21 @@
       novaTimer: 4,
       orbitAngle: 0,
       shake: 0,
-      bossSpawned: false,
-      bossDefeated: false,
+      bossesSpawned: new Set(),
+      bossesDefeated: new Set(),
+      nextEliteAt: rand(80, 105),
+      pendingUpgrade: false,
       nextWaveAt: 30,
       player: {
         x: WORLD / 2, y: WORLD / 2, hp: hero.maxHp, maxHp: hero.maxHp,
         speed: hero.speed, damage: hero.damage, cooldown: hero.cooldown,
-        projectiles: hero.projectiles, magnet: hero.magnet, pierce: 0,
+        projectiles: hero.projectiles, magnet: hero.magnet, pierce: hero.pierce || 0, chainCount: 3,
         regen: 0, armor: 0, orbit: hero.orbit || 0, nova: 0, splash: hero.splash || 0,
         level: 1, xp: 0, xpNext: 7, invuln: 0, facing: -Math.PI / 2,
         moving: false, walkTime: 0, upgrades: {}
       },
       camera: { x: WORLD / 2, y: WORLD / 2 },
-      enemies: [], projectiles: [], gems: [], hearts: [], particles: [], texts: [], rings: []
+      enemies: [], projectiles: [], gems: [], hearts: [], particles: [], texts: [], rings: [], lightnings: []
     };
     const p = game.player;
     mode = 'playing';
@@ -298,7 +386,7 @@
       enemy.spawn = 0;
     }
     updateHUD(true);
-    showWave('ВОЛНА I', 'ОХОТА НАЧИНАЕТСЯ');
+    showWave('ВОЛНА I', maps[selectedMap].name.toUpperCase());
     tone(196, 0.25, 'triangle', 0.025, 294);
     setTimeout(() => { if (mode === 'playing') $('moveHint').style.opacity = '0'; }, 6500);
   }
@@ -312,8 +400,17 @@
     waveTimer = setTimeout(() => el.classList.remove('show'), 2100);
   }
 
+  let gameToastTimer = 0;
+  function showGameToast(message, duration = 2200) {
+    const el = $('gameToast');
+    el.textContent = message;
+    el.classList.add('show');
+    clearTimeout(gameToastTimer);
+    gameToastTimer = setTimeout(() => el.classList.remove('show'), duration);
+  }
+
   function spawnEnemy(forceType = null) {
-    if (!game || game.enemies.length >= 145) return;
+    if (!game || game.enemies.length >= 145) return null;
     const p = game.player;
     const margin = 70;
     const spawnRadius = Math.max(W, H) * 0.62 + 80;
@@ -336,26 +433,38 @@
       else if (t > 18 && r < 0.57) type = 'bat';
       else type = 'ghoul';
     }
-    const scale = 1 + t / 210;
+    const scale = 1 + t / 300;
+    const map = maps[game.map];
     const stats = {
-      ghoul: { hp: 20 * scale, speed: rand(34, 46) + t * 0.055, radius: 12, damage: 9, xp: 1, color: '#77917a' },
-      bat: { hp: 13 * scale, speed: rand(62, 78) + t * 0.07, radius: 9, damage: 7, xp: 1, color: '#9b82ad' },
-      brute: { hp: 78 * scale, speed: rand(24, 31) + t * 0.035, radius: 19, damage: 17, xp: 4, color: '#a66554' },
-      wraith: { hp: 38 * scale, speed: rand(43, 55) + t * 0.05, radius: 13, damage: 12, xp: 2, color: '#73aaa8' },
-      boss: { hp: 2450, speed: 25, radius: 35, damage: 25, xp: 45, color: '#b65b4d' }
+      ghoul: { hp: 20 * scale, speed: rand(34, 46) + t * 0.035, radius: 12, damage: 9, xp: 1, color: '#77917a' },
+      bat: { hp: 13 * scale, speed: rand(62, 78) + t * 0.045, radius: 9, damage: 7, xp: 1, color: '#9b82ad' },
+      brute: { hp: 78 * scale, speed: rand(24, 31) + t * 0.025, radius: 19, damage: 17, xp: 4, color: '#a66554' },
+      wraith: { hp: 38 * scale, speed: rand(43, 55) + t * 0.035, radius: 13, damage: 12, xp: 2, color: '#73aaa8' },
+      elite: { hp: 430 * scale, speed: rand(20, 25), radius: 27, damage: 22, xp: 12, color: '#c28b4d' },
+      boss: { hp: 2450, speed: 25, radius: 35, damage: 25, xp: 45, color: '#b65b4d' },
+      finalboss: { hp: 6800, speed: 28, radius: 44, damage: 32, xp: 100, color: '#9d4f62' }
     }[type];
-    game.enemies.push({
-      type, x, y, ...stats, maxHp: stats.hp, flash: 0, orbitHit: 0,
+    stats.hp *= map.enemyHp;
+    stats.speed *= map.enemySpeed;
+    const enemy = {
+      type, x, y, ...stats, maxHp: stats.hp, flash: 0, orbitHit: 0, slowTime: 0, slowFactor: 1,
       phase: Math.random() * TAU, dead: false, hitBy: new Set(), spawn: 0.45
-    });
-    if (type === 'boss') {
-      game.bossSpawned = true;
+    };
+    game.enemies.push(enemy);
+    if (type === 'boss' || type === 'finalboss') {
+      game.bossesSpawned.add(type);
       $('bossBar').hidden = false;
+      $('bossBar').querySelector('span').textContent = type === 'finalboss' ? 'ВЛАДЫКА БЕЗДНЫ' : 'ХРАНИТЕЛЬ ПУСТОШИ';
       $('bossFill').style.width = '100%';
-      showWave('ХРАНИТЕЛЬ ПУСТОШИ', 'ОСОБЫЙ ПРОТИВНИК');
+      showWave(type === 'finalboss' ? 'ВЛАДЫКА БЕЗДНЫ' : 'ХРАНИТЕЛЬ ПУСТОШИ', 'ОСОБЫЙ ПРОТИВНИК');
       sfx('boss');
       haptic([40, 50, 80]);
+    } else if (type === 'elite') {
+      showGameToast('ЭЛИТНАЯ ТВАЬ · УБИЙСТВО ДАСТ АПГРЕЙД', 3200);
+      sfx('boss');
+      haptic([30, 40, 30]);
     }
+    return enemy;
   }
 
   function addParticles(x, y, color, count = 8, speed = 90, size = 2.4) {
@@ -397,16 +506,46 @@
     if (!target) return false;
     const baseAngle = Math.atan2(target.y - p.y, target.x - p.x);
     p.facing = baseAngle;
+    const weapon = heroes[game.hero].projectile;
+
+    if (weapon === 'chain') {
+      const chain = [target];
+      const hit = new Set([target]);
+      let current = target;
+      for (let i = 1; i < p.chainCount + Math.floor(p.level / 10); i++) {
+        let next = null;
+        let best = 185 * 185;
+        for (const e of game.enemies) {
+          if (e.dead || hit.has(e)) continue;
+          const d = (e.x - current.x) ** 2 + (e.y - current.y) ** 2;
+          if (d < best) { best = d; next = e; }
+        }
+        if (!next) break;
+        chain.push(next);
+        hit.add(next);
+        current = next;
+      }
+      const points = [{ x: p.x, y: p.y }, ...chain.map((e) => ({ x: e.x, y: e.y }))];
+      game.lightnings.push({ points, life: 0.22, max: 0.22, color: '#9be6ff' });
+      chain.forEach((e, i) => {
+        damageEnemy(e, p.damage * (1 - i * 0.16), 2);
+        addParticles(e.x, e.y, '#9be6ff', 7, 95, 2);
+      });
+      addParticles(p.x, p.y, '#9be6ff', 5, 65, 2);
+      tone(780, 0.08, 'sawtooth', 0.014, 240);
+      return true;
+    }
+
     const count = p.projectiles;
     for (let i = 0; i < count; i++) {
       const spread = count === 1 ? 0 : (i - (count - 1) / 2) * 0.13;
       const angle = baseAngle + spread + rand(-0.018, 0.018);
-      const speed = game.hero === 'witch' ? 470 : 620;
+      const speed = weapon === 'fire' ? 470 : weapon === 'axe' ? 520 : weapon === 'scythe' ? 560 : weapon === 'frost' ? 540 : 680;
+      const radius = weapon === 'fire' ? 6 : weapon === 'axe' ? 7 : weapon === 'scythe' ? 8 : weapon === 'frost' ? 5 : 4;
       game.projectiles.push({
         x: p.x + Math.cos(angle) * 18, y: p.y + Math.sin(angle) * 18,
         vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
-        damage: p.damage, radius: game.hero === 'witch' ? 6 : 4,
-        pierce: p.pierce, life: 1.45, type: heroes[game.hero].projectile,
+        damage: p.damage, radius, pierce: p.pierce, life: 1.45, type: weapon,
         splash: p.splash, hit: new Set(), angle
       });
     }
@@ -417,6 +556,7 @@
 
   function damageEnemy(enemy, amount, knockback = 0) {
     if (enemy.dead) return;
+    if (game.hero === 'frost' && enemy.slowTime > 0) amount *= 1.25;
     enemy.hp -= amount;
     enemy.flash = 0.11;
     if (knockback > 0) {
@@ -432,19 +572,36 @@
     if (enemy.dead) return;
     enemy.dead = true;
     game.kills++;
-    addParticles(enemy.x, enemy.y, enemy.color, enemy.type === 'boss' ? 45 : enemy.type === 'brute' ? 16 : 8, enemy.type === 'boss' ? 210 : 105, enemy.type === 'boss' ? 4 : 2.5);
-    addRing(enemy.x, enemy.y, enemy.type === 'boss' ? 120 : 22, enemy.type === 'boss' ? '#e7855d' : enemy.color, 0.45);
-    game.gems.push({ x: enemy.x, y: enemy.y, value: enemy.xp, phase: Math.random() * TAU, life: 0 });
-    if (Math.random() < (enemy.type === 'boss' ? 1 : 0.045) && game.player.hp < game.player.maxHp) {
+    const big = enemy.type === 'boss' || enemy.type === 'finalboss';
+    addParticles(enemy.x, enemy.y, enemy.color, big ? 55 : enemy.type === 'elite' ? 30 : enemy.type === 'brute' ? 16 : 8, big ? 230 : enemy.type === 'elite' ? 165 : 105, big ? 4.5 : enemy.type === 'elite' ? 3.4 : 2.5);
+    addRing(enemy.x, enemy.y, big ? 135 : enemy.type === 'elite' ? 70 : 22, big ? '#e7855d' : enemy.type === 'elite' ? '#ffc071' : enemy.color, big ? 0.7 : 0.45);
+    game.gems.push({ x: enemy.x, y: enemy.y, value: Math.max(1, Math.round(enemy.xp * maps[game.map].soul)), phase: Math.random() * TAU, life: 0 });
+    if ((big || enemy.type === 'elite' || Math.random() < 0.045) && game.player.hp < game.player.maxHp) {
       game.hearts.push({ x: enemy.x + rand(-12, 12), y: enemy.y + rand(-12, 12), phase: Math.random() * TAU, life: 0 });
     }
-    if (enemy.type === 'boss') {
-      game.bossDefeated = true;
+    if (enemy.type === 'elite') {
+      game.pendingUpgrade = true;
+      game.shake = 10;
+      showGameToast('ЭЛИТА ПОВЕРЖЕН · ВЫБЕРИ АПГРЕЙД', 3000);
+      addText(enemy.x, enemy.y - 42, '+ АПГРЕЙД', '#ffc071', 16);
+      haptic([50, 40, 80]);
+    }
+    if (big) {
+      game.bossesDefeated.add(enemy.type);
       $('bossBar').hidden = true;
-      game.shake = 13;
-      showWave('ХРАНИТЕЛЬ ПОВЕРЖЕН', 'НОЧЬ СТИХАЕТ');
-      addText(enemy.x, enemy.y - 45, 'ХРАНИТЕЛЬ ПОВЕРЖЕН', '#ffc071', 17);
+      game.shake = 15;
+      const name = enemy.type === 'finalboss' ? 'ВЛАДЫКА ПОВЕРЖЕН' : 'ХРАНИТЕЛЬ ПОВЕРЖЕН';
+      showWave(name, 'ПУТЬ К РАССВЕТУ СВОБОДЕН');
+      addText(enemy.x, enemy.y - 50, name, '#ffc071', 17);
       haptic([60, 40, 120]);
+    }
+    if (game.hero === 'reaper') {
+      addRing(enemy.x, enemy.y, 62, '#bda1dc', 0.32);
+      for (const other of game.enemies) {
+        if (other !== enemy && !other.dead && Math.hypot(other.x - enemy.x, other.y - enemy.y) < 68 + other.radius) {
+          damageEnemy(other, game.player.damage * 0.22, 4);
+        }
+      }
     }
   }
 
@@ -471,7 +628,7 @@
   const upgradePool = [
     { id: 'damage', name: 'Заточка', desc: '+25% урона всех атак', icon: 'sword', max: 8, apply: (p) => { p.damage *= 1.25; } },
     { id: 'haste', name: 'Быстрые руки', desc: '+18% скорости атаки', icon: 'bolt', max: 7, apply: (p) => { p.cooldown *= 0.84; } },
-    { id: 'multishot', name: 'Двойной клинок', desc: '+1 снаряд за атаку', icon: 'sword', max: 4, apply: (p) => { p.projectiles++; } },
+    { id: 'multishot', name: 'Двойной клинок', desc: '+1 снаряд или цель молнии', icon: 'sword', max: 4, apply: (p) => { if (game.hero === 'storm') p.chainCount++; else p.projectiles++; } },
     { id: 'speed', name: 'Лёгкий шаг', desc: '+12% скорости движения', icon: 'boot', max: 6, apply: (p) => { p.speed *= 1.12; } },
     { id: 'vitality', name: 'Крепкое сердце', desc: '+25 макс. HP и лечение', icon: 'heart', max: 7, apply: (p) => { p.maxHp += 25; p.hp = Math.min(p.maxHp, p.hp + 35); } },
     { id: 'magnet', name: 'Магнит душ', desc: '+45% радиуса сбора душ', icon: 'magnet', max: 5, apply: (p) => { p.magnet *= 1.45; } },
@@ -482,12 +639,15 @@
     { id: 'armor', name: 'Каменная кожа', desc: '−12% входящего урона', icon: 'shield', max: 5, apply: (p) => { p.armor = Math.min(0.6, p.armor + 0.12); } }
   ];
 
-  function levelUp() {
+  function levelUp(free = false) {
     const p = game.player;
-    p.xp -= p.xpNext;
+    if (!free) p.xp -= p.xpNext;
     p.level++;
     p.xpNext = Math.floor(6 + p.level * 4 + Math.pow(p.level, 1.28) * 1.4);
     mode = 'levelup';
+    pointer.active = false;
+    pointer.dx = pointer.dy = 0;
+    $('joystick').hidden = true;
     const available = upgradePool.filter((u) => (p.upgrades[u.id] || 0) < u.max);
     const choices = [];
     while (choices.length < 3 && available.length) {
@@ -558,24 +718,41 @@
     pointer.dx = pointer.dy = 0;
     $('joystick').hidden = true;
     $('bossBar').hidden = true;
-    const previousBestTime = save.bestTime;
-    const previousBestKills = save.bestKills;
+    const record = save.mapRecords[game.map];
+    const previousBestTime = record.time;
+    const previousBestKills = record.kills;
     save.runs++;
     save.totalKills += game.kills;
     save.bestTime = Math.max(save.bestTime, game.elapsed);
     save.bestKills = Math.max(save.bestKills, game.kills);
-    if (victory) save.wins++;
+    record.time = Math.max(record.time, game.elapsed);
+    record.kills = Math.max(record.kills, game.kills);
+    let unlocked = null;
+    if (victory) {
+      save.wins++;
+      record.wins++;
+      const rewardId = maps[game.map].reward;
+      if (!save.unlockedHeroes.includes(rewardId)) {
+        save.unlockedHeroes.push(rewardId);
+        unlocked = heroes[rewardId];
+      }
+    }
     persist();
     $('resultEmblem').classList.toggle('defeat', !victory);
     $('resultEmblem').querySelector('use').setAttribute('href', victory ? '#i-crown' : '#i-skull');
     $('resultEyebrow').textContent = victory ? 'РАССВЕТ НАСТУПИЛ' : 'НОЧЬ ОКАЗАЛАСЬ СИЛЬНЕЕ';
     $('resultTitle').textContent = victory ? 'ТЫ ВЫЖИЛ' : 'ОХОТА ОКОНЧЕНА';
-    $('resultSubtitle').textContent = victory ? 'Пустоши запомнят твоё имя.' : 'Собери души — и вернись сильнее.';
+    $('resultSubtitle').textContent = victory ? `${maps[game.map].name} запомнит твоё имя.` : 'Собери души — и вернись сильнее.';
     $('resultTime').textContent = formatTime(game.elapsed);
     $('resultKills').textContent = game.kills.toLocaleString('ru-RU');
     $('resultLevel').textContent = game.player.level;
     $('resultSouls').textContent = game.souls.toLocaleString('ru-RU');
     $('newRecord').hidden = !(game.elapsed > previousBestTime + 0.5 || game.kills > previousBestKills);
+    $('unlockBanner').hidden = !unlocked;
+    if (unlocked) {
+      $('unlockedHeroName').textContent = unlocked.name;
+      $('unlockedHeroWeapon').textContent = unlocked.weapon;
+    }
     openModal('resultModal');
     sfx(victory ? 'win' : 'lose');
     haptic(victory ? [40, 40, 40, 40, 100] : [80, 50, 120]);
@@ -619,13 +796,17 @@
       game.nextWaveAt += 30;
       showWave(`ВОЛНА ${roman(game.wave)}`);
     }
-    if (!game.bossSpawned && game.elapsed >= BOSS_TIME) spawnEnemy('boss');
+    if (!game.bossesSpawned.has('boss') && game.elapsed >= BOSS_TIME) spawnEnemy('boss');
+    if (!game.bossesSpawned.has('finalboss') && game.elapsed >= FINAL_BOSS_TIME) spawnEnemy('finalboss');
 
     game.spawnTimer -= dt;
     if (game.spawnTimer <= 0) {
-      const pressure = Math.min(4, 1 + Math.floor(game.elapsed / 50));
+      const pressure = Math.min(5, 1 + Math.floor(game.elapsed / 70));
       for (let i = 0; i < pressure; i++) spawnEnemy();
-      game.spawnTimer = Math.max(0.18, 0.92 - game.elapsed * 0.0024) * rand(0.82, 1.15);
+      game.spawnTimer = Math.max(0.2, 0.94 - game.elapsed * 0.0018) * rand(0.82, 1.15);
+    }
+    if (game.elapsed >= game.nextEliteAt && !game.enemies.some((e) => e.type === 'elite' && !e.dead)) {
+      if (spawnEnemy('elite')) game.nextEliteAt = game.elapsed + rand(85, 120);
     }
 
     game.attackTimer -= dt;
@@ -667,6 +848,7 @@
       if (e.dead) continue;
       e.flash = Math.max(0, e.flash - dt);
       e.orbitHit = Math.max(0, e.orbitHit - dt);
+      e.slowTime = Math.max(0, e.slowTime - dt);
       e.spawn = Math.max(0, e.spawn - dt);
       e.phase += dt * (e.type === 'bat' ? 8 : 3);
       const dxp = p.x - e.x;
@@ -677,8 +859,9 @@
       if (e.type === 'wraith') sway = Math.sin(e.phase * 0.5) * 0.34;
       const nx = dxp / d;
       const ny = dyp / d;
-      e.x += (nx - ny * sway) * e.speed * dt;
-      e.y += (ny + nx * sway) * e.speed * dt;
+      const moveSpeed = e.speed * (e.slowTime > 0 ? e.slowFactor : 1);
+      e.x += (nx - ny * sway) * moveSpeed * dt;
+      e.y += (ny + nx * sway) * moveSpeed * dt;
       if (d < e.radius + 14) hurtPlayer(e.damage);
       if (mode !== 'playing') return;
     }
@@ -693,6 +876,11 @@
         if (Math.hypot(e.x - projectile.x, e.y - projectile.y) < e.radius + projectile.radius) {
           projectile.hit.add(e);
           damageEnemy(e, projectile.damage, 3);
+          if (projectile.type === 'frost') {
+            e.slowTime = 2.4;
+            e.slowFactor = 0.52;
+            addParticles(e.x, e.y, '#a8e4e6', 6, 65, 1.8);
+          }
           if (projectile.splash > 0) {
             addRing(projectile.x, projectile.y, projectile.splash, '#f2a34b', 0.28);
             addParticles(projectile.x, projectile.y, '#f2a34b', 9, 90, 2);
@@ -761,7 +949,14 @@
     game.texts = game.texts.filter((text) => text.life > 0);
     for (const ring of game.rings) ring.life -= dt;
     game.rings = game.rings.filter((ring) => ring.life > 0);
+    for (const lightning of game.lightnings) lightning.life -= dt;
+    game.lightnings = game.lightnings.filter((lightning) => lightning.life > 0);
 
+    if (game.pendingUpgrade && mode === 'playing') {
+      game.pendingUpgrade = false;
+      levelUp(true);
+      return;
+    }
     if (game.elapsed >= RUN_DURATION && mode === 'playing') endGame(true);
     uiClock += dt;
     if (uiClock > 0.08) { updateHUD(); uiClock = 0; }
@@ -786,8 +981,11 @@
     $('killsText').textContent = `${game.kills} ПОВЕРЖЕНО`;
     $('timerText').textContent = formatTime(RUN_DURATION - game.elapsed);
     $('waveText').textContent = `ВОЛНА ${roman(game.wave)}`;
-    const boss = game.enemies.find((e) => e.type === 'boss' && !e.dead);
-    if (boss) $('bossFill').style.width = `${clamp(boss.hp / boss.maxHp * 100, 0, 100)}%`;
+    const boss = game.enemies.find((e) => e.type === 'finalboss' && !e.dead) || game.enemies.find((e) => e.type === 'boss' && !e.dead);
+    if (boss) {
+      $('bossFill').style.width = `${clamp(boss.hp / boss.maxHp * 100, 0, 100)}%`;
+      $('bossBar').querySelector('span').textContent = boss.type === 'finalboss' ? 'ВЛАДЫКА БЕЗДНЫ' : 'ХРАНИТЕЛЬ ПУСТОШИ';
+    }
   }
 
   // ---------- Отрисовка ----------
@@ -798,13 +996,14 @@
   }
 
   function drawGround() {
-    ctx.fillStyle = '#10231f';
+    const map = maps[game.map];
+    ctx.fillStyle = map.ground;
     ctx.fillRect(0, 0, W, H);
     const left = game.camera.x - W / 2;
     const top = game.camera.y - H / 2;
     for (const patch of groundPatches) {
       if (!visible(patch.x, patch.y, 150)) continue;
-      ctx.fillStyle = patch.shade > 0.5 ? 'rgba(4, 15, 13, .2)' : 'rgba(56, 79, 59, .08)';
+      ctx.fillStyle = patch.shade > 0.5 ? map.patchA : map.patchB;
       ctx.beginPath();
       ctx.ellipse(screenX(patch.x), screenY(patch.y), patch.rx, patch.ry, 0, 0, TAU);
       ctx.fill();
@@ -830,13 +1029,46 @@
       }
     }
     // Тропа через центр арены.
-    ctx.strokeStyle = 'rgba(116, 105, 74, .055)';
+    ctx.strokeStyle = map.path;
     ctx.lineWidth = 120;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(screenX(150), screenY(WORLD - 200));
     ctx.bezierCurveTo(screenX(850), screenY(1900), screenX(1750), screenY(700), screenX(WORLD - 150), screenY(150));
     ctx.stroke();
+  }
+
+  function drawAmbient() {
+    if (game.map === 'forest') {
+      for (let i = 0; i < 22; i++) {
+        const x = (hash(i, 3) * W + Math.sin(game.elapsed * 0.35 + i) * 18 + W) % W;
+        const y = (hash(i, 8) * H - game.elapsed * (5 + hash(i, 2) * 8) + H * 2) % H;
+        ctx.globalAlpha = 0.18 + hash(i, 5) * 0.35;
+        ctx.fillStyle = '#e9ad61';
+        ctx.fillRect(x, y, 1.6, 1.6);
+      }
+      ctx.globalAlpha = 1;
+    } else if (game.map === 'graveyard') {
+      for (let i = 0; i < 6; i++) {
+        const x = (hash(i, 11) * W + game.elapsed * (3 + i)) % (W + 300) - 150;
+        const y = hash(i, 17) * H;
+        ctx.fillStyle = `rgba(167, 148, 181, ${0.018 + i * 0.003})`;
+        ctx.beginPath();
+        ctx.ellipse(x, y, 150 + i * 12, 24 + i * 4, -0.08, 0, TAU);
+        ctx.fill();
+      }
+    } else {
+      for (let i = 0; i < 46; i++) {
+        const x = (hash(i, 21) * W + Math.sin(game.elapsed * 0.5 + i) * 12 + W) % W;
+        const y = (hash(i, 22) * H + game.elapsed * (10 + hash(i, 23) * 14)) % H;
+        ctx.globalAlpha = 0.2 + hash(i, 24) * 0.45;
+        ctx.fillStyle = '#d8f2f4';
+        ctx.beginPath();
+        ctx.arc(x, y, 0.8 + hash(i, 25) * 1.2, 0, TAU);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 
   function drawDecoration(d) {
@@ -849,35 +1081,52 @@
     if (d.type === 'tree') {
       ctx.fillStyle = 'rgba(0, 0, 0, .22)';
       ctx.beginPath(); ctx.ellipse(8, 6, 25, 9, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#15241f';
-      ctx.fillRect(-4, -22, 8, 29);
-      const shades = ['#0b1b18', '#0d201b', '#10261f', '#0a1816'];
-      ctx.fillStyle = shades[d.variant];
-      for (let i = 0; i < 3; i++) {
-        const yy = -74 + i * 20;
-        const half = 17 + i * 9;
+      if (game.map === 'forest') {
+        ctx.fillStyle = '#15241f';
+        ctx.fillRect(-4, -22, 8, 29);
+        const shades = ['#0b1b18', '#0d201b', '#10261f', '#0a1816'];
+        ctx.fillStyle = shades[d.variant];
+        for (let i = 0; i < 3; i++) {
+          const yy = -74 + i * 20;
+          const half = 17 + i * 9;
+          ctx.beginPath();
+          ctx.moveTo(0, yy - 20);
+          ctx.lineTo(-half, yy + 25);
+          ctx.lineTo(half, yy + 25);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else {
+        ctx.strokeStyle = game.map === 'frost' ? '#263a40' : '#241f2a';
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(0, 5); ctx.lineTo(0, -58); ctx.stroke();
+        ctx.lineWidth = 3;
         ctx.beginPath();
-        ctx.moveTo(0, yy - 20);
-        ctx.lineTo(-half, yy + 25);
-        ctx.lineTo(half, yy + 25);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(0, -30); ctx.lineTo(-20, -46); ctx.lineTo(-27, -62);
+        ctx.moveTo(0, -42); ctx.lineTo(18, -55); ctx.lineTo(22, -72);
+        ctx.moveTo(-12, -39); ctx.lineTo(-22, -34);
+        ctx.stroke();
+        if (game.map === 'frost') {
+          ctx.strokeStyle = 'rgba(190, 227, 232, .45)'; ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(-2, -56); ctx.lineTo(2, -60); ctx.moveTo(15, -53); ctx.lineTo(21, -56); ctx.stroke();
+        }
       }
     } else if (d.type === 'grave') {
       ctx.fillStyle = 'rgba(0, 0, 0, .22)';
       ctx.beginPath(); ctx.ellipse(3, 4, 15, 5, 0, 0, TAU); ctx.fill();
       ctx.rotate(d.rotation * 0.04);
-      ctx.fillStyle = '#3b4c43';
+      ctx.fillStyle = game.map === 'frost' ? '#50646a' : game.map === 'graveyard' ? '#4a4253' : '#3b4c43';
       ctx.beginPath();
       ctx.moveTo(-8, 3); ctx.lineTo(-7, -17); ctx.quadraticCurveTo(0, -25, 7, -17); ctx.lineTo(8, 3); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = '#25372f'; ctx.lineWidth = 2;
+      ctx.strokeStyle = game.map === 'frost' ? '#33474d' : game.map === 'graveyard' ? '#332d3a' : '#25372f'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, -4); ctx.moveTo(-4, -10); ctx.lineTo(4, -10); ctx.stroke();
     } else if (d.type === 'rock') {
       ctx.fillStyle = 'rgba(0, 0, 0, .2)';
       ctx.beginPath(); ctx.ellipse(2, 4, 14, 5, 0, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#35483e';
+      ctx.fillStyle = game.map === 'frost' ? '#49616a' : game.map === 'graveyard' ? '#443d4b' : '#35483e';
       ctx.beginPath(); ctx.moveTo(-12, 2); ctx.lineTo(-8, -8); ctx.lineTo(2, -12); ctx.lineTo(12, -4); ctx.lineTo(9, 4); ctx.closePath(); ctx.fill();
-      ctx.strokeStyle = 'rgba(139, 157, 134, .16)'; ctx.lineWidth = 1;
+      ctx.strokeStyle = game.map === 'frost' ? 'rgba(196, 231, 236, .24)' : 'rgba(139, 157, 134, .16)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(-7, -7); ctx.lineTo(2, -10); ctx.lineTo(7, -5); ctx.stroke();
     } else if (d.type === 'stump') {
       ctx.fillStyle = '#27362c';
@@ -887,7 +1136,7 @@
       ctx.strokeStyle = '#2d3628'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.ellipse(0, -4, 5, 2.5, 0, 0, TAU); ctx.stroke();
     } else {
-      ctx.strokeStyle = 'rgba(91, 119, 83, .25)';
+      ctx.strokeStyle = game.map === 'frost' ? 'rgba(128, 174, 181, .22)' : game.map === 'graveyard' ? 'rgba(112, 94, 121, .22)' : 'rgba(91, 119, 83, .25)';
       ctx.lineWidth = 1.2;
       for (let i = 0; i < 4; i++) {
         ctx.beginPath();
@@ -975,29 +1224,51 @@
       ctx.beginPath(); ctx.moveTo(0, -18); ctx.quadraticCurveTo(14, -5, 10, 13); ctx.lineTo(4, 7); ctx.lineTo(0, 17); ctx.lineTo(-4, 7); ctx.lineTo(-10, 13); ctx.quadraticCurveTo(-14, -5, 0, -18); ctx.fill();
       ctx.fillStyle = '#b4eee0'; ctx.fillRect(-4, -7, 2.5, 2); ctx.fillRect(1.5, -7, 2.5, 2);
       ctx.globalAlpha = 1;
-    } else if (e.type === 'boss') {
-      const pulse = 1 + Math.sin(e.phase * 2) * 0.025;
+    } else if (e.type === 'elite') {
+      const pulse = 1 + Math.sin(e.phase * 2) * 0.035;
       ctx.scale(pulse, pulse);
-      ctx.fillStyle = flash ? '#fff0df' : '#4b3530';
+      ctx.fillStyle = flash ? '#fff4dc' : '#5b4030';
+      ctx.beginPath(); ctx.ellipse(0, 3, 21, 24, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#8f6848'; ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(-15, -4); ctx.lineTo(-25, 12); ctx.moveTo(15, -4); ctx.lineTo(25, 12); ctx.stroke();
+      ctx.fillStyle = flash ? '#ffffff' : '#b28a5d';
+      ctx.beginPath(); ctx.arc(0, -16, 13, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#f2c072'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(-10, -24); ctx.lineTo(-16, -35); ctx.lineTo(-5, -30); ctx.moveTo(10, -24); ctx.lineTo(16, -35); ctx.lineTo(5, -30); ctx.stroke();
+      ctx.fillStyle = '#ffd27e'; ctx.shadowColor = '#ffad45'; ctx.shadowBlur = 9;
+      ctx.fillRect(-6, -19, 4, 3); ctx.fillRect(2, -19, 4, 3);
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#e59b4c';
+      ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(6, 3); ctx.lineTo(0, 11); ctx.lineTo(-6, 3); ctx.closePath(); ctx.fill();
+    } else if (e.type === 'boss' || e.type === 'finalboss') {
+      const final = e.type === 'finalboss';
+      const pulse = 1 + Math.sin(e.phase * 2) * 0.025;
+      ctx.scale(pulse * (final ? 1.25 : 1), pulse * (final ? 1.25 : 1));
+      ctx.fillStyle = flash ? '#fff0df' : final ? '#422836' : '#4b3530';
       ctx.beginPath(); ctx.ellipse(0, 3, 27, 30, 0, 0, TAU); ctx.fill();
-      ctx.strokeStyle = '#8d6a52'; ctx.lineWidth = 7;
+      ctx.strokeStyle = final ? '#7e4b63' : '#8d6a52'; ctx.lineWidth = 7;
       ctx.beginPath(); ctx.moveTo(-17, -6); ctx.lineTo(-31, 13); ctx.moveTo(17, -6); ctx.lineTo(31, 13); ctx.stroke();
-      ctx.fillStyle = flash ? '#ffffff' : '#9b7b61';
+      ctx.fillStyle = flash ? '#ffffff' : final ? '#9b7187' : '#9b7b61';
       ctx.beginPath(); ctx.arc(0, -20, 16, 0, TAU); ctx.fill();
-      ctx.strokeStyle = '#d0b78e'; ctx.lineWidth = 3;
+      ctx.strokeStyle = final ? '#d8a1ba' : '#d0b78e'; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(-11, -30); ctx.quadraticCurveTo(-22, -46, -27, -34); ctx.moveTo(11, -30); ctx.quadraticCurveTo(22, -46, 27, -34); ctx.stroke();
-      ctx.fillStyle = '#ff7458'; ctx.shadowColor = '#ff5b42'; ctx.shadowBlur = 10;
+      ctx.fillStyle = final ? '#ff8eae' : '#ff7458'; ctx.shadowColor = final ? '#ff4f88' : '#ff5b42'; ctx.shadowBlur = 10;
       ctx.fillRect(-8, -23, 5, 3); ctx.fillRect(3, -23, 5, 3);
       ctx.shadowBlur = 0;
-      ctx.fillStyle = '#d95d4f';
+      ctx.fillStyle = final ? '#c84f78' : '#d95d4f';
       ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 2); ctx.lineTo(0, 10); ctx.lineTo(-6, 2); ctx.closePath(); ctx.fill();
     }
     ctx.restore();
-    if (e.hp < e.maxHp && e.type !== 'boss') {
-      const width = e.type === 'brute' ? 30 : 22;
+    if (e.slowTime > 0) {
+      ctx.strokeStyle = 'rgba(147, 226, 233, .55)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(x, y + e.radius * 0.55, e.radius + 5, (e.radius + 5) * 0.4, 0, 0, TAU); ctx.stroke();
+    }
+    if (e.hp < e.maxHp && e.type !== 'boss' && e.type !== 'finalboss') {
+      const width = e.type === 'elite' ? 44 : e.type === 'brute' ? 30 : 22;
       ctx.fillStyle = 'rgba(0, 0, 0, .55)';
       ctx.fillRect(x - width / 2, y - e.radius - 15, width, 3);
-      ctx.fillStyle = '#c76a55';
+      ctx.fillStyle = e.type === 'elite' ? '#e5ad5e' : '#c76a55';
       ctx.fillRect(x - width / 2, y - e.radius - 15, width * clamp(e.hp / e.maxHp, 0, 1), 3);
     }
   }
@@ -1041,7 +1312,7 @@
       ctx.fillStyle = '#35231f'; ctx.beginPath(); ctx.moveTo(-13, -12); ctx.lineTo(-3, -28); ctx.lineTo(7, -13); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = '#c89257'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-10, -13); ctx.lineTo(10, -13); ctx.stroke();
       ctx.fillStyle = '#ffc071'; ctx.shadowColor = '#ff9e45'; ctx.shadowBlur = 8; ctx.beginPath(); ctx.arc(12, 0, 3.5, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
-    } else {
+    } else if (game.hero === 'guardian') {
       ctx.fillStyle = '#58645a';
       ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(14, -5); ctx.lineTo(12, 15); ctx.lineTo(-12, 15); ctx.lineTo(-14, -5); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#c0c8b4'; ctx.beginPath(); ctx.arc(0, -10, 8.5, 0, TAU); ctx.fill();
@@ -1050,6 +1321,28 @@
       ctx.beginPath(); ctx.moveTo(-10, -2); ctx.lineTo(10, -2); ctx.moveTo(0, -2); ctx.lineTo(0, 10); ctx.stroke();
       ctx.fillStyle = '#768373'; ctx.beginPath(); ctx.arc(-13, 2, 6, 0, TAU); ctx.fill();
       ctx.strokeStyle = '#c6cdb9'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(-13, 2, 6, 0, TAU); ctx.stroke();
+    } else if (game.hero === 'reaper') {
+      ctx.fillStyle = '#332b42';
+      ctx.beginPath(); ctx.moveTo(0, -16); ctx.quadraticCurveTo(17, -3, 14, 17); ctx.lineTo(-14, 17); ctx.quadraticCurveTo(-17, -3, 0, -16); ctx.fill();
+      ctx.fillStyle = '#171320'; ctx.beginPath(); ctx.arc(0, -10, 9, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#c8b5e0'; ctx.fillRect(-4, -11, 2, 2); ctx.fillRect(2, -11, 2, 2);
+      ctx.strokeStyle = '#a88bc7'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.moveTo(12, 8); ctx.lineTo(16, -24); ctx.quadraticCurveTo(4, -30, -5, -20); ctx.stroke();
+    } else if (game.hero === 'storm') {
+      ctx.fillStyle = '#29424f';
+      ctx.beginPath(); ctx.moveTo(0, -15); ctx.lineTo(14, -4); ctx.lineTo(11, 16); ctx.lineTo(-11, 16); ctx.lineTo(-14, -4); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#b9d6df'; ctx.beginPath(); ctx.arc(0, -10, 8, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#23333c'; ctx.beginPath(); ctx.moveTo(-10, -13); ctx.lineTo(-3, -25); ctx.lineTo(8, -13); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#8fd8ef'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-7, 1); ctx.lineTo(0, -5); ctx.lineTo(5, 2); ctx.lineTo(10, -3); ctx.stroke();
+    } else {
+      ctx.fillStyle = '#36565c';
+      ctx.beginPath(); ctx.moveTo(0, -15); ctx.quadraticCurveTo(15, -3, 13, 16); ctx.lineTo(-13, 16); ctx.quadraticCurveTo(-15, -3, 0, -15); ctx.fill();
+      ctx.fillStyle = '#d5eef0'; ctx.beginPath(); ctx.arc(0, -10, 8, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#dceff1'; ctx.beginPath(); ctx.moveTo(-11, -13); ctx.lineTo(-4, -27); ctx.lineTo(7, -14); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#a8e4e6'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-9, 1); ctx.lineTo(0, 6); ctx.lineTo(9, 1); ctx.stroke();
+      ctx.fillStyle = '#bde9ec'; ctx.beginPath(); ctx.moveTo(13, 3); ctx.lineTo(17, -10); ctx.lineTo(19, 4); ctx.closePath(); ctx.fill();
     }
     ctx.restore();
 
@@ -1083,6 +1376,17 @@
         ctx.strokeStyle = '#d8ddc7'; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
         ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(8, 0); ctx.stroke();
         ctx.fillStyle = '#d8ddc7'; ctx.beginPath(); ctx.arc(-9, -2, 2.5, 0, TAU); ctx.arc(-9, 2, 2.5, 0, TAU); ctx.fill();
+      } else if (pr.type === 'axe') {
+        ctx.strokeStyle = '#9b7b58'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(-9, 0); ctx.lineTo(7, 0); ctx.stroke();
+        ctx.fillStyle = '#d3ddce'; ctx.beginPath(); ctx.moveTo(3, -8); ctx.quadraticCurveTo(13, -5, 11, 4); ctx.quadraticCurveTo(5, 7, 3, 3); ctx.closePath(); ctx.fill();
+      } else if (pr.type === 'scythe') {
+        ctx.strokeStyle = 'rgba(190, 161, 220, .3)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-16, 0); ctx.lineTo(-2, 0); ctx.stroke();
+        ctx.strokeStyle = '#c8b5e0'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(-7, 0); ctx.quadraticCurveTo(5, -10, 12, 1); ctx.stroke();
+      } else if (pr.type === 'frost') {
+        ctx.fillStyle = 'rgba(168, 228, 230, .16)'; ctx.beginPath(); ctx.arc(0, 0, 11, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#a8e4e6'; ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(0, -5); ctx.lineTo(-8, 0); ctx.lineTo(0, 5); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#e4ffff'; ctx.beginPath(); ctx.moveTo(5, 0); ctx.lineTo(0, -2); ctx.lineTo(-3, 0); ctx.lineTo(0, 2); ctx.closePath(); ctx.fill();
       } else {
         ctx.strokeStyle = 'rgba(242, 163, 75, .28)'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-17, 0); ctx.lineTo(-2, 0); ctx.stroke();
         ctx.strokeStyle = '#e7e0c7'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(9, 0); ctx.stroke();
@@ -1093,6 +1397,28 @@
   }
 
   function drawEffects() {
+    for (const lightning of game.lightnings) {
+      ctx.globalAlpha = clamp(lightning.life / lightning.max, 0, 1);
+      ctx.strokeStyle = lightning.color;
+      ctx.shadowColor = lightning.color;
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < lightning.points.length - 1; i++) {
+        const a = lightning.points[i];
+        const b = lightning.points[i + 1];
+        ctx.moveTo(screenX(a.x), screenY(a.y));
+        const steps = 5;
+        for (let s = 1; s < steps; s++) {
+          const t = s / steps;
+          ctx.lineTo(screenX(a.x + (b.x - a.x) * t + rand(-7, 7)), screenY(a.y + (b.y - a.y) * t + rand(-7, 7)));
+        }
+        ctx.lineTo(screenX(b.x), screenY(b.y));
+      }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
     for (const ring of game.rings) {
       const progress = 1 - ring.life / ring.max;
       ctx.strokeStyle = ring.color;
@@ -1118,7 +1444,7 @@
   }
 
   function drawBossPointer() {
-    const boss = game.enemies.find((e) => e.type === 'boss' && !e.dead);
+    const boss = game.enemies.find((e) => e.type === 'finalboss' && !e.dead) || game.enemies.find((e) => e.type === 'boss' && !e.dead);
     if (!boss || visible(boss.x, boss.y, 0)) return;
     const bx = screenX(boss.x);
     const by = screenY(boss.y);
@@ -1143,6 +1469,7 @@
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx.clearRect(0, 0, W, H);
     drawGround();
+    drawAmbient();
     const shakeX = game.shake > 0 ? rand(-game.shake, game.shake) : 0;
     const shakeY = game.shake > 0 ? rand(-game.shake, game.shake) : 0;
     ctx.save();
@@ -1239,6 +1566,7 @@
 
   // ---------- Кнопки ----------
   document.querySelectorAll('.hero-card').forEach((card) => card.addEventListener('click', () => selectHero(card.dataset.hero)));
+  document.querySelectorAll('.map-card').forEach((card) => card.addEventListener('click', () => selectMap(card.dataset.map)));
   $('startButton').addEventListener('click', startGame);
   $('againButton').addEventListener('click', startGame);
   $('pauseButton').addEventListener('click', togglePause);
@@ -1279,10 +1607,12 @@
   });
   $('resetProgressButton').addEventListener('click', () => {
     if (!window.confirm('Сбросить все рекорды и статистику?')) return;
-    const hero = selectedHero;
+    const hero = heroes[selectedHero].unlockMap ? 'ranger' : selectedHero;
+    const map = selectedMap;
     const sound = save.sound;
     const hapticsOn = save.haptics;
-    save = { ...defaults, selectedHero: hero, sound, haptics: hapticsOn };
+    save = { ...defaults, selectedHero: hero, selectedMap: map, sound, haptics: hapticsOn, mapRecords: makeMapRecords(), unlockedHeroes: [...defaults.unlockedHeroes] };
+    selectedHero = hero;
     persist();
     updateMenu();
     toast('Рекорды сброшены');
