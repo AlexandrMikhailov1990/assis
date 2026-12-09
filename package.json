@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "game": "node scripts/serve-game.js",
     "build:pages": "node scripts/build-pages.js"
   },
   "repository": {
