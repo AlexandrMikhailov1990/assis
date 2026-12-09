@@ -1,5 +1,5 @@
 /* Ночной дозор — офлайн-кэш. Меняйте версию при обновлении файлов. */
-const CACHE = 'duskbound-v1.0.0';
+const CACHE = 'duskbound-v1.1.0';
 const ROOT = new URL('./', self.location).href;
 const ASSETS = [
   ROOT,
