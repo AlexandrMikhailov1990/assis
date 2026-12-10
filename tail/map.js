@@ -83,6 +83,7 @@
   /* Провайдеры подложки. Ключ можно ввести в настройках приложения. */
   const TILES = {
     MAX_ZOOM: 18,
+    MIN_ZOOM: 3,
     providers: {
       demo: { id: 'demo', name: 'Демо-карта', note: 'собственная схема района, работает без ключа' },
       osm: {
@@ -143,7 +144,7 @@
         const lat0 = this.center.lat * Math.PI / 180;
         // стартовый зум: чтобы район ~ 1.4 км занимал экран
         // зум подбирается так, чтобы картинка совпадала по масштабу с демо-схемой при zoom = 0.95
-        this.tilesZoom = Math.max(11, Math.min(17, Math.round(Math.log2(65536 * 0.95))));
+        this.tilesZoom = Math.max(13, Math.min(17, Math.round(Math.log2(65536 * (this.zoom || 0.95)))));
         this.resizeTiles();
       } else if (this.tileCanvas) {
         this.tileCanvas.style.display = 'none';
@@ -170,7 +171,7 @@
     drawTiles() {
       if (!this.tiles || !this.tileCanvas || !this.tileW) return;
       if (!this.center || !isFinite(this.center.lat) || !isFinite(this.center.lng)) return;
-      const target = Math.max(3, Math.min(18, Math.round(Math.log2(Math.max(0.05, this.zoom) * 65536))));
+      const target = Math.max(TILES.MIN_ZOOM, Math.min(TILES.MAX_ZOOM, Math.round(Math.log2(Math.max(0.01, this.zoom) * 65536))));
       if (target !== this.tilesZoom) { this.tilesZoom = target; this._tileSig = ''; }
       const z = this.tileZoom();
       const sig = [z, this.center.lat.toFixed(6), this.center.lng.toFixed(6), this.tileW, this.tileH, this.tiles.id].join('|');
@@ -183,24 +184,37 @@
       ctx.fillStyle = '#eef1f4';
       ctx.fillRect(0, 0, this.tileW, this.tileH);
       const n = Math.pow(2, z);
-      const wx = lngToWorldX(this.center.lng) * n, wy = latToWorldY(this.center.lat) * n;
-      const halfW = this.tileW / 256, halfH = this.tileH / 256; // в тайлах
-      const x0 = Math.floor(wx - halfW), x1 = Math.floor(wx + halfW);
-      const y0 = Math.floor(wy - halfH), y1 = Math.floor(wy + halfH);
+      const S = this.tileScale();                        // пикселей на мир
+      const wx = lngToWorldX(this.center.lng) * S;        // центр карты в пикселях мира
+      const wy = latToWorldY(this.center.lat) * S;
+      const size = 256 * (this.tilesScale || 1);
+      const x0 = Math.floor((wx - this.tileW / 2) / size), x1 = Math.floor((wx + this.tileW / 2) / size);
+      const y0 = Math.floor((wy - this.tileH / 2) / size), y1 = Math.floor((wy + this.tileH / 2) / size);
+      // защита от «миллиона тайлов», если масштаб посчитан неверно
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 400) return;
+      // подгружаем на 1 тайл шире вьюпорта, чтобы при сдвиге не было дыр
+      for (let tx = x0 - 1; tx <= x1 + 1; tx++) {
+        for (let ty = y0 - 1; ty <= y1 + 1; ty++) {
+          if (ty < 0 || ty >= n) continue;
+          if (tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1) continue;
+          const X = ((tx % n) + n) % n;
+          this.prefetchTile(this.tiles, z, X, ty);
+        }
+      }
       for (let tx = x0; tx <= x1; tx++) {
         for (let ty = y0; ty <= y1; ty++) {
           if (ty < 0 || ty >= n) continue;
           const X = ((tx % n) + n) % n;
-          const left = this.tileW / 2 + (tx - wx) * 256 * (this.tilesScale || 1);
-          const top = this.tileH / 2 + (ty - wy) * 256 * (this.tilesScale || 1);
-          this.loadTile(ctx, this.tiles, z, X, ty, left, top);
+          const left = this.tileW / 2 + tx * size - wx;
+          const top = this.tileH / 2 + ty * size - wy;
+          this.loadTile(ctx, this.tiles, z, X, ty, left, top, size);
         }
       }
     }
 
-    loadTile(ctx, provider, z, tx, ty, left, top) {
+    loadTile(ctx, provider, z, tx, ty, left, top, sizeArg) {
       const key = `${provider.id}/${z}/${tx}/${ty}`;
-      const size = 256 * (this.tilesScale || 1);
+      const size = sizeArg || 256 * (this.tilesScale || 1);
       const paint = img => {
         ctx.imageSmoothingEnabled = true;
         ctx.drawImage(img, left, top, size, size);
@@ -208,20 +222,28 @@
       const cached = this._tileCache.get(key);
       const entry = cached || { img: null };
       if (entry.img && entry.img.complete && entry.img.naturalWidth) { paint(entry.img); return; }
+      if (entry.err) return;
       if (entry.ok || entry.loading) return;
       const img = new Image();
       img.decoding = 'async';
       img.onload = () => {
         entry.ok = true;
         entry.loading = false;
-        const c = this.tileCanvas;
-        if (c) {
-          const cx = c.getContext('2d');
-          cx.setTransform(this._tileDpr || 1, 0, 0, this._tileDpr || 1, 0, 0);
-          cx.drawImage(img, left, top, size, size);
-        }
+        if (this._pendingTileDraw) return;
+        this._pendingTileDraw = true;
+        // пачка догрузок → одна перерисовка кадра
+        requestAnimationFrame(() => {
+          this._pendingTileDraw = false;
+          this._tileSig = '';
+          this.drawTiles();
+        });
       };
-      img.onerror = () => { entry.err = true; if (!this._tileFailShown) { this._tileFailShown = true; if (this.onTileError) this.onTileError(provider); } };
+      img.onerror = () => {
+        entry.err = true; entry.loading = false;
+        // сеть могла моргнуть: дадим шанс перезапросить через 20 секунд
+        setTimeout(() => { if (entry.err) this._tileCache && this._tileCache.delete(key); }, 20000);
+        if (!this._tileFailShown) { this._tileFailShown = true; if (this.onTileError) this.onTileError(provider); }
+      };
       let url;
       try { url = provider.url(z, tx, ty, provider.apiKey); } catch { url = null; }
       if (!url) { this._tileCache.set(key, { err: true }); return; }
@@ -233,6 +255,21 @@
         const first = this._tileCache.keys().next().value;
         this._tileCache.delete(first);
       }
+    }
+
+    prefetchTile(provider, z, tx, ty) {
+      const key = `${provider.id}/${z}/${tx}/${ty}`;
+      if (this._tileCache.has(key)) return;
+      let url = null;
+      try { url = provider.url(z, tx, ty, provider.apiKey); } catch (e) { return; }
+      if (!url) return;
+      const img = new Image();
+      const entry = { img, loading: true };
+      img.onload = () => { entry.ok = true; entry.loading = false; };
+      img.onerror = () => { entry.err = true; entry.loading = false; };
+      img.src = url;
+      this._tileCache.set(key, entry);
+      if (this._tileCache.size > 700) this._tileCache.delete(this._tileCache.keys().next().value);
     }
 
     resize() {
@@ -284,14 +321,18 @@
         lat: this.center.lat + dy / 110540
       };
     }
+    /* пикселей на мировую единицу (1 = весь мир) для текущего зума тайлов */
+    tileScale() {
+      return 256 * Math.pow(2, this.tileZoom()) * (this.tilesScale || 1);
+    }
     /* целочисленный зум тайлов; плавный зум даёт пиксельный масштаб слоя */
     tileZoom() {
       if (!this.tiles) return 16;
-      return Math.max(2, Math.min(TILES.MAX_ZOOM, Number(this.tilesZoom) || 16));
+      return Math.max(TILES.MIN_ZOOM, Math.min(TILES.MAX_ZOOM, Number(this.tilesZoom) || 16));
     }
     setTilesZoom(z) {
       if (!this.tiles) return;
-      this.tilesZoom = Math.max(2, Math.min(TILES.MAX_ZOOM, Math.round(z)));
+      this.tilesZoom = Math.max(TILES.MIN_ZOOM, Math.min(TILES.MAX_ZOOM, Math.round(z)));
       this.tilesScale = 1;
       this._tileSig = '';
       if (this.tileCanvas) {
@@ -308,7 +349,7 @@
     }
     zoomAt(px, py, factor) {
       const before = this.unproject(px, py);
-      this.zoom = Math.max(0.45, Math.min(this.tiles ? Math.pow(2, TILES.MAX_ZOOM - 16.2) : 14, this.zoom * factor));
+      this.zoom = Math.max(this.tiles ? 0.05 : 0.45, Math.min(this.tiles ? Math.pow(2, TILES.MAX_ZOOM - 16.2) : 14, this.zoom * factor));
       const after = this.unproject(px, py);
       this.center.lat += before.lat - after.lat;
       this.center.lng += before.lng - after.lng;
@@ -393,7 +434,7 @@
           const [a, b] = [...pts.values()];
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-          const target = Math.max(0.45, Math.min(this.tiles ? Math.pow(2, TILES.MAX_ZOOM - 16.2) : 14, pinchStart.z * (d / (pinchStart.d || 1))));
+          const target = Math.max(this.tiles ? 0.05 : 0.45, Math.min(this.tiles ? Math.pow(2, TILES.MAX_ZOOM - 16.2) : 14, pinchStart.z * (d / (pinchStart.d || 1))));
           this.zoomAt(mid.x, mid.y, target / this.zoom);
           this.draw();
         } else if (last) {
