@@ -1,0 +1,93 @@
+# Отправка кода в Amvera по push в GitHub.
+#
+# Один раз настраивается, дальше деплой = `git push origin main`.
+#
+# Что нужно (Settings → Secrets and variables → Actions):
+#   AMVERA_USER      — логин Amvera (в примерах из инструкции: trafer1990)
+#   AMVERA_PASSWORD  — пароль Amvera
+#   AMVERA_REPO      — адрес git-репозитория проекта целиком,
+#                      например https://git.msk1.amvera.ru/trafer1990/tail-nearby
+#   AMVERA_REPO_ALL  — (необязательно) второй проект, если держите всё вместе
+#   AMVERA_SUBDIR    — (необязательно) что именно взять из репозитория:
+#                      '.'   — весь репозиторий (режим «всё в одном»)
+#                      'tail' — только приложение «Хвост Рядом» (по умолчанию)
+#
+# Если переменная AMVERA_REPO не задана, job просто пропускается:
+# не будет красных крестиков, пока деплой не настроен.
+
+name: Деплой в Amvera
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: amvera-deploy
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      AMVERA_USER: ${{ secrets.AMVERA_USER }}
+      AMVERA_PASSWORD: ${{ secrets.AMVERA_PASSWORD }}
+      AMVERA_REPO: ${{ secrets.AMVERA_REPO }}
+      AMVERA_REPO_ALL: ${{ secrets.AMVERA_REPO_ALL }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.AMVERA_REPO != ''
+
+      - name: Проверить, что настройки заданы
+        if: env.AMVERA_REPO != ''
+        run: |
+          for v in AMVERA_USER AMVERA_PASSWORD AMVERA_REPO; do
+            if [ -z "${!v}" ]; then echo "::error::Секрет $v не задан"; exit 1; fi
+          done
+
+      - name: Отправить «Хвост Рядом» (папка tail/)
+        if: env.AMVERA_REPO != ''
+        env:
+          SUBDIR: ${{ vars.AMVERA_SUBDIR || 'tail' }}
+        run: |
+          set -e
+          work="$(mktemp -d)"
+          if [ "$SUBDIR" = "." ]; then
+            tar -c --exclude=./node_modules --exclude=./.git --exclude=./.cache \
+                   --exclude=./_site --exclude='./data/*.db*' . | tar -x -C "$work"
+          else
+            tar -c --exclude=node_modules --exclude=data -C "./$SUBDIR" . | tar -x -C "$work"
+          fi
+          cd "$work"
+          git init -q -b master
+          git config user.email "deploy@amvera"
+          git config user.name "GitHub Actions"
+          git add -A
+          git commit -qm "Deploy ${GITHUB_SHA:0:7} from ${SUBDIR}"
+          # Amvera принимает учётные данные своего аккаунта, а не GitHub
+          ENC_USER="$(printf '%s' "$AMVERA_USER" | jq -sRr @uri)"
+          ENC_PASS="$(printf '%s' "$AMVERA_PASSWORD" | jq -sRr @uri)"
+          remote="$(printf '%s' "$AMVERA_REPO" | sed -E "s#^(https?://)(.*)#\1${ENC_USER}:${ENC_PASS}@\2#")"
+          git remote add origin "$remote"
+          git push -f -q origin master
+          echo "Отправлено в $AMVERA_REPO"
+
+      - name: Отправить весь проект (если задан AMVERA_REPO_ALL)
+        if: env.AMVERA_REPO_ALL != ''
+        run: |
+          set -e
+          work="$(mktemp -d)"
+          tar -c --exclude=./node_modules --exclude=./.git --exclude=./.cache \
+                 --exclude=./_site --exclude='./data/*.db*' . | tar -x -C "$work"
+          cd "$work"
+          git init -q -b master
+          git config user.email "deploy@amvera"
+          git config user.name "GitHub Actions"
+          git add -A
+          git commit -qm "Deploy ${GITHUB_SHA:0:7} (full)"
+          ENC_USER="$(printf '%s' "$AMVERA_USER" | jq -sRr @uri)"
+          ENC_PASS="$(printf '%s' "$AMVERA_PASSWORD" | jq -sRr @uri)"
+          remote="$(printf '%s' "$AMVERA_REPO_ALL" | sed -E "s#^(https?://)(.*)#\1${ENC_USER}:${ENC_PASS}@\2#")"
+          git remote add origin "$remote"
+          git push -f -q origin master
+          echo "Отправлено в $AMVERA_REPO_ALL"
