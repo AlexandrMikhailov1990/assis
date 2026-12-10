@@ -265,6 +265,13 @@
     if (onMap) stack.classList.add('map-toasts');
     el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span>${msg}</span>`;
     stack.appendChild(el);
+    // на карте держим максимум 2 сообщения, иначе они закрывают карту на телефоне
+    if (onMap) {
+      const all = [...stack.querySelectorAll('.toast')];
+      if (all.length > 2) all.slice(0, all.length - 2).forEach(t => t.remove());
+      clearTimeout(toast._clean);
+      toast._clean = setTimeout(() => stack.classList.remove('map-toasts'), 2000);
+    }
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, opts.time || 3200);
   }
   let bannerTimer = null;
@@ -1382,7 +1389,21 @@ nearbyMap.layers.dogs = true;
     return 'Добрый вечер';
   }
 
+  function syncViewportHeight() {
+    const vv = window.visualViewport;
+    const h = Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 0);
+    if (!h) return;
+    document.documentElement.style.setProperty('--app-h', h + 'px');
+  }
+  window.addEventListener('resize', syncViewportHeight);
+  window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 250));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => { syncViewportHeight(); try { map.resize(); map.drawTiles(); } catch (e) {} });
+  }
+  document.addEventListener('DOMContentLoaded', syncViewportHeight);
+
   function init() {
+    syncViewportHeight();
     $('#map-greeting').textContent = greeting();
     $('#map-dog-avatar').textContent = S.pet.avatar;
     map.setData({ hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS, dogs: [], user: USER });
@@ -1409,7 +1430,10 @@ nearbyMap.layers.dogs = true;
     if (!S.onboarded) openModal('modal-onboard');
     // геолокация: просим сразу, чтобы карта открылась «на вас», а не на демо-районе
     if (S.settings.geo !== false) setTimeout(() => { askGeo({ silent: true }); startGeoWatch(); }, S.onboarded ? 400 : 1200);
-    window.addEventListener('resize', () => { map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize(); });
+    window.addEventListener('resize', () => {
+      map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize();
+      map.resizeTiles(); walkMap.resizeTiles(); nearbyMap.resizeTiles(); if (wdMap && wdMap.resizeTiles) wdMap.resizeTiles();
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { map.active = false; map.stop(); }
       else { map.active = true; map.start(); }

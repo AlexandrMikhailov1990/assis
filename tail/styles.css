@@ -56,14 +56,16 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   margin: 0 auto;
   height: 100vh;            /* фолбэк: iOS 14/15.3, старый Chrome */
   height: 100dvh;
+  height: var(--app-h, 100dvh);   /* точная высота из JS (visualViewport) */
   min-height: 100vh;
+  min-height: var(--app-h, 100vh);
   background: var(--bg);
   overflow: hidden;
   isolation: isolate;
 }
 @media (min-width: 520px) {
   body { padding: 22px 0; }
-  .app { height: calc(100vh - 44px); height: calc(100dvh - 44px); border-radius: 38px; box-shadow: 0 40px 90px -30px rgba(0,0,0,.65); border: 1px solid rgba(255,255,255,.1); }
+  .app { height: calc(var(--app-h, 100dvh) - 44px); border-radius: 38px; box-shadow: 0 40px 90px -30px rgba(0,0,0,.65); border: 1px solid rgba(255,255,255,.1); }
 }
 
 /* ---------- экраны ---------- */
@@ -132,6 +134,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .basemap-opt small { font-size: 11px; color: var(--muted); font-weight: 600; display: block; margin-top: 2px; line-height: 1.35; }
 .basemap-opt .bm-check { margin-left: auto; color: var(--green); flex: 0 0 auto; opacity: 0; }
 .basemap-opt.sel .bm-check { opacity: 1; }
+.tile-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .map-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none;
   background: transparent;   /* фон лежит на экране, чтобы был виден слой тайлов */
@@ -179,11 +182,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .dot-online.off { background: #C9A227; }
 
 .chips-row {
-  position: absolute; top: calc(var(--safe-top) + 76px); left: 0; right: 62px; z-index: 3;
+  position: absolute; top: calc(var(--safe-top) + 76px); left: 0; right: 0; z-index: 3;
   display: flex; gap: 8px; overflow-x: auto; padding: 2px 14px 6px; scrollbar-width: none;
 }
 .chips-row::-webkit-scrollbar { display: none; }
-.chips-row { -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent 100%); mask-image: linear-gradient(90deg, #000 88%, transparent 100%); }
+.chips-row { padding-right: 64px; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%); }
 .chip {
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
   padding: 9px 13px; border-radius: 999px; font-size: 13px; font-weight: 700;
@@ -663,7 +666,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .toast-global {
   position: absolute; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 14px); z-index: 80;
 }
-.toast-global.map-toasts { top: calc(var(--safe-top) + 166px); bottom: auto; z-index: 30; right: 76px; }
+.toast-global.map-toasts { top: calc(var(--safe-top) + 154px); bottom: auto; z-index: 30; right: 66px; max-width: calc(100% - 90px); }
+.toast-global.map-toasts .toast { padding: 10px 12px; font-size: 12px; border-radius: 14px; }
 .toast {
   display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-radius: 15px;
   background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 700; line-height: 1.35;
@@ -678,6 +682,17 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .toast.warn .t-ico { background: rgba(255,255,255,.16); }
 .toast.ok { background: var(--green-deep); }
 .toast.alert { background: #4A110D; }
+@media (max-height: 780px) {
+  :root { --tabbar-h: 56px; }
+  .chip { padding: 8px 11px; font-size: 12.5px; }
+  .basemap-pill { top: calc(var(--safe-top) + 112px); }
+  .map-tools { gap: 8px; }
+  .tool-btn { width: 42px; height: 42px; border-radius: 14px; }
+  .tool-btn.zoom { width: 42px; height: 36px; }
+  .sheet { padding: 6px 14px 10px; }
+  .map-sheet .safety-banner { padding: 10px 12px; }
+  .map-sheet .btn-primary { padding: 13px 16px; }
+}
 @media (max-height: 700px) {
   .map-legend { display: none; }
   .tool-primary em { display: none; }
