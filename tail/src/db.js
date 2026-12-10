@@ -60,6 +60,13 @@ CREATE TABLE IF NOT EXISTS pets (
   avatar    TEXT,
   color     TEXT,
   note_public TEXT,
+  -- профиль, который видит только владелец (в «кто рядом» не уходит):
+  age       TEXT,
+  weight    TEXT,
+  note_private TEXT,
+  -- напоминания и прививки одним JSON: они должны ехать за аккаунтом,
+  -- иначе на новом устройстве здоровье питомца пустое
+  health_json TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS pets_owner ON pets(owner_id);
@@ -125,6 +132,12 @@ ensureColumn('owners', 'consent_ver', 'TEXT');
 ensureColumn('owners', 'delete_requested_at', 'TEXT');
 ensureColumn('owners', 'nick', 'TEXT');
 ensureColumn('owners', 'recovery_hash', 'TEXT');
+// профиль питомца и его здоровье переехали на сервер, чтобы данные были
+// одинаковыми на всех устройствах владельца
+ensureColumn('pets', 'age', 'TEXT');
+ensureColumn('pets', 'weight', 'TEXT');
+ensureColumn('pets', 'note_private', 'TEXT');
+ensureColumn('pets', 'health_json', 'TEXT');
 
 /*
  * Миграция старых баз: раньше логином была почта (NOT NULL), теперь — ник.
