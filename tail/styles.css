@@ -92,7 +92,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .screen-map.active { display: block; padding-bottom: 0; overflow: hidden; }
 
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: calc(var(--safe-top) + 20px) 20px 12px; }
-.page-head h1 { font-size: 27px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; margin-top: 3px; }
+.page-head h1 { font-size: 27px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; margin-top: 3px; overflow-wrap: anywhere; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--green); }
 .page-head .eyebrow { color: var(--muted); }
 
@@ -746,10 +746,17 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   .map-sheet .safety-banner { padding: 10px 12px; }
   .map-sheet .btn-primary { padding: 13px 16px; }
 }
-@media (max-height: 700px) {
-  .map-legend { display: none; }
+/* Кнопка «Отметить опасность» не должна вылезать за правый край и закрывать
+   карту. Правило по ширине экрана, а не по высоте: на 390×844 (телефон
+   в портрете, как на скриншоте) ширина та же, что и на 360×740. */
+@media (max-width: 430px) {
   .tool-primary em { display: none; }
   .tool-primary { width: 46px; height: 46px; padding: 0; justify-content: center; }
+}
+.tool-primary { max-width: 100%; }
+
+@media (max-height: 700px) {
+  .map-legend { display: none; }
   .map-legend { max-width: 168px; font-size: 10px; }
   .sheet-sub { display: none; }
   .map-sheet { padding-bottom: 10px; }
@@ -1054,3 +1061,85 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2px #fff;
 }
 .account-chip { position: relative; }
+
+/* ============ устойчивая вёрстка: длинные ники, узкие экраны, чат ============ */
+
+/* Заголовки экранов: длинный текст не выдавливает кнопки за край */
+.page-head > div:first-child { min-width: 0; flex: 1 1 auto; }
+.page-head h1, .page-head .eyebrow { overflow-wrap: anywhere; }
+.nearby-head-right { min-width: 0; }
+.nearby-head-right .account-chip { min-width: 0; flex: 0 1 auto; }
+.nearby-head-right .account-chip-nick { overflow: hidden; text-overflow: ellipsis; }
+
+/* «Рядом»: на узких экранах из чипа приватности остаётся только иконка,
+   сам чип не выезжает за край и не растягивает шапку */
+@media (max-width: 380px) {
+  .nearby-head-right .privacy-chip { font-size: 0; gap: 0; padding: 8px; flex: 0 0 auto; }
+  .nearby-head-right .privacy-chip svg { width: 15px; height: 15px; }
+  .nearby-head-right .account-chip { max-width: 104px; }
+  .nearby-head-right .account-chip-nick { font-size: 11px; }
+}
+
+/* Табы внутри экранов (шпаргалка, таблетки): равные колонки вместо «поехавших»
+   кнопок фиксированной ширины. Раньше последняя кнопка уходила за экран. */
+.seg-row.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 5px; overflow: visible; }
+.seg-row.tabs .seg { width: 100%; min-width: 0; padding: 10px 4px; font-size: 12px; text-align: center; }
+@media (max-width: 360px) {
+  .seg-row.tabs .seg { font-size: 11px; padding: 10px 2px; }
+}
+
+/* Чат: шапка и поле ввода всегда на месте, прокручивается только лента */
+#modal-chat { align-items: flex-end; }
+#modal-chat .modal-card.chat-card {
+  display: flex; flex-direction: column;
+  /* 92% от высоты приложения: чат никогда не вылезает за низ экрана */
+  height: 92%;
+  max-height: 92%;
+  overflow: hidden;
+}
+.chat-card .modal-head { flex: 0 0 auto; margin-bottom: 6px; min-width: 0; }
+.chat-who { min-width: 0; flex: 1 1 auto; }
+.chat-who > div { min-width: 0; }
+.chat-who h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.chat-card .chat-log { flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto; overscroll-behavior: contain; }
+.chat-card .sticker-row, .chat-card .chat-input, .chat-card > .micro { flex: 0 0 auto; }
+/* длинные ссылки и слова переносятся, а не растягивают пузырь */
+.msg { overflow-wrap: anywhere; word-break: break-word; max-width: min(78%, 100%); }
+.msg-time { overflow-wrap: normal; }
+
+/* Чат при открытой клавиатуре: лента прокручивается, а шапка и поле ввода
+   остаются на месте. Высота карточки ограничена и экраном, и видимой частью
+   (--app-h обновляется по visualViewport при появлении клавиатуры). */
+
+#modal-chat .chat-input { position: sticky; bottom: 0; background: var(--card); z-index: 2; }
+#modal-chat .chat-log { scroll-padding-bottom: 8px; }
+/* Подпись под именем в шапке чата — одна строка: иначе шапка «толстеет»
+   и съедает ленту сообщений на маленьких экранах */
+.chat-who p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Узкие экраны (≤360): шапка «Рядом» не должна ломать слова и жать заголовок */
+@media (max-width: 360px) {
+  #screen-nearby .page-head { gap: 6px; padding-left: 14px; padding-right: 14px; }
+  #screen-nearby .page-head .eyebrow { font-size: 9px; letter-spacing: .08em; white-space: nowrap; }
+  #screen-nearby .page-head h1 { font-size: 21px; }
+  #screen-nearby .nearby-head-right { gap: 4px; }
+  #screen-nearby .nearby-head-right .account-chip { max-width: 92px; }
+  #screen-nearby .nearby-head-right .account-chip-nick { font-size: 10.5px; }
+}
+@media (max-width: 330px) {
+  /* совсем тесно: чип приватности убираем — правило видно в карточке ниже */
+  #screen-nearby .nearby-head-right .privacy-chip { display: none; }
+  #screen-nearby .page-head h1 { font-size: 20px; }
+}
+@media (max-width: 360px) { .page-head h1 { font-size: 23px; } }
+/* табы-переключатели: подпись не обрезается «...», при нехватке места — мельче */
+.seg-row.tabs .seg { white-space: nowrap; overflow: hidden; text-overflow: clip; }
+
+/* Длинные модалки (аккаунт, настройки, люди) не должны вылезать за низ экрана:
+   карточка скроллится внутри, а не растягивает страницу. */
+/* Высота карточки считается от реальной высоты приложения (--app-h из JS по
+   visualViewport), а не от процентов родителя: иначе на части устройств
+   низ карточки уезжал на несколько пикселей за экран. */
+.modal { overflow: hidden; }
+.modal-card { max-height: calc(var(--app-h, 100dvh) - var(--safe-top, 0px) - 6px); }

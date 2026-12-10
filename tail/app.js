@@ -2517,6 +2517,35 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     stopInboxPolling();
   }
 
+  /*
+   * Чат и клавиатура. На мобильных открытая клавиатура уменьшает видимую
+   * высоту (visualViewport), и чат «уезжает»: поле ввода прячется под
+   * клавиатурой, лента прыгает. При фокусе в поле ввода держим его в кадре
+   * и прокручиваем ленту к последнему сообщению — но только внутри ленты,
+   * страницу не двигаем.
+   */
+  (function bindChatViewport() {
+    const input = $('#chat-text');
+    if (!input) return;
+    const keepInView = () => {
+      const log = $('#chat-log');
+      if (log) log.scrollTop = log.scrollHeight;
+      // iOS Safari подкручивает всю страницу к полю — возвращаем её на место
+      const card = document.querySelector('#modal-chat .modal-card');
+      if (card) card.scrollTop = 0;
+      if (document.activeElement === input) window.scrollTo(0, 0);
+    };
+    input.addEventListener('focus', () => {
+      keepInView();
+      setTimeout(keepInView, 320);   // после анимации клавиатуры
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        if (document.querySelector('#modal-chat.on')) keepInView();
+      });
+    }
+  })();
+
   $('#chat-form').addEventListener('submit', e => {
     e.preventDefault();
     const input = $('#chat-text');
