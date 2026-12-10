@@ -462,18 +462,13 @@
 <div class="modal" id="modal-basemap" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
-      <div><span class="eyebrow">Подложка карты</span><h2>Какую карту показать?</h2></div>
+      <div><span class="eyebrow">Подложка карты</span><h2>Карта</h2></div>
       <button class="icon-btn" data-close="modal-basemap" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
     </div>
     <div class="basemap-list" id="basemap-list"></div>
     <div id="basemap-status"></div>
-    <div class="field" id="basemap-key-field">
-      <label for="basemap-key">Ключ API <span class="muted">(если требуется провайдером)</span></label>
-      <input id="basemap-key" autocomplete="off" placeholder="например, ключ JavaScript API">
-      <p class="micro" id="basemap-hint"></p>
-    </div>
-    <p class="micro">Метки опасностей, маршруты, места и треки рисуются поверх любой подложки. Схема района при отключённых тайлах работает офлайн.</p>
-    <button class="btn-ghost wide" id="basemap-save-key"><svg><use href="#i-check"/></svg> Сохранить ключ и обновить карту</button>
+    <p class="micro" id="basemap-hint"></p>
+    <p class="micro">Метки опасностей, маршруты, места и треки рисуются поверх карты. Без интернета приложение показывает схему района — всё остальное продолжает работать.</p>
   </div>
 </div>
 

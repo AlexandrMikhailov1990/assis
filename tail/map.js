@@ -85,37 +85,11 @@
     MAX_ZOOM: 18,
     providers: {
       demo: { id: 'demo', name: 'Демо-карта', note: 'собственная схема района, работает без ключа' },
-      yandex: {
-        id: 'yandex', name: 'Яндекс Карты', keyName: 'apikey', free: true,
-        attribution: '© Яндекс', logo: 'https://yandex.ru/maps',
-        note: 'бесплатный Tiles API: 30 запросов/с, ключ — бесплатно в кабинете разработчика',
-        url: (z, x, y, key) => key
-          ? `https://tiles.api-maps.yandex.ru/v1/tiles/?l=map&lang=ru_RU&projection=web_mercator&x=${x}&y=${y}&z=${z}&scale=1&apikey=${encodeURIComponent(key)}`
-          : `https://core-renderer-tiles.maps.yandex.net/tiles?l=map&lang=ru_RU&x=${x}&y=${y}&z=${z}&style=light`
-      },
       osm: {
-        id: 'osm', name: 'OpenStreetMap', keyName: null, free: true,
+        id: 'osm', name: 'OpenStreetMap', free: true,
         attribution: '© OpenStreetMap contributors',
-        note: 'открытые данные, без ключа и без регистрации',
+        note: 'открытые данные OSM, без ключа и регистрации',
         url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
-      },
-      carto: {
-        id: 'carto', name: 'CARTO Voyager', keyName: 'key', free: true,
-        attribution: '© OpenStreetMap contributors, © CARTO',
-        note: 'мягкая светлая подложка с подписями, бесплатный ключ (5 млн тайлов в мес.)',
-        url: (z, x, y, key) => `https://${'abcd'[Math.abs(x + y) % 4]}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png${key ? '?key=' + encodeURIComponent(key) : ''}`
-      },
-      cartoLight: {
-        id: 'cartoLight', name: 'CARTO Positron', keyName: 'key', free: true,
-        attribution: '© OpenStreetMap contributors, © CARTO',
-        note: 'почти белая подложка — метки и маршруты читаются лучше всего',
-        url: (z, x, y, key) => `https://${'abcd'[Math.abs(x + y) % 4]}.basemaps.cartocdn.com/rastertiles/positron/${z}/${x}/${y}.png${key ? '?key=' + encodeURIComponent(key) : ''}`
-      },
-      gis: {
-        id: 'gis', name: '2ГИС', keyName: 'key',
-        attribution: '© 2ГИС',
-        note: 'требует договор с 2GIS — платно, оставлено для полноты',
-        url: (z, x, y, key) => `https://tile${(x + y + z) % 4}.maps.2gis.com/tiles?x=${x}&y=${y}&z=${z}&v=1&ts=online_sd${key ? '&key=' + encodeURIComponent(key) : ''}`
       }
     }
   };
@@ -170,7 +144,6 @@
         // стартовый зум: чтобы район ~ 1.4 км занимал экран
         // зум подбирается так, чтобы картинка совпадала по масштабу с демо-схемой при zoom = 0.95
         this.tilesZoom = Math.max(11, Math.min(17, Math.round(Math.log2(65536 * 0.95))));
-        if (this.tiles.id === 'yandex') this.tilesZoom = Math.min(this.tilesZoom, 17);
         this.resizeTiles();
       } else if (this.tileCanvas) {
         this.tileCanvas.style.display = 'none';
@@ -206,7 +179,7 @@
       const dpr = this._tileDpr || 1;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, this.tileW, this.tileH);
-      ctx.fillStyle = this.tiles.id === 'yandex' ? '#f2efe9' : '#eef1f4';
+      ctx.fillStyle = '#eef1f4';
       ctx.fillRect(0, 0, this.tileW, this.tileH);
       const n = Math.pow(2, z);
       const wx = lngToWorldX(this.center.lng) * n, wy = latToWorldY(this.center.lat) * n;
