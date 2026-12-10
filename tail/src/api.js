@@ -33,6 +33,7 @@ const express = require('express');
 const { db } = require('./db');
 const A = require('./auth');
 const { createPush, pushText } = require('./push');
+const { createGeocode } = require('./geo');
 
 const MAX_MESSAGE = 200;
 const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-10';
@@ -321,6 +322,9 @@ function tailRouter(opts) {
   r.use(express.json({ limit: '32kb' }));
 
   const ip = (req) => (req.ip || req.socket.remoteAddress || 'unknown');
+
+  /* Район по координатам (обратный геокодер с кэшем в базе). */
+  const geo = (opts && opts.geo === false) ? null : createGeocode(db);
 
   /* Web Push: ключи VAPID хранятся в базе, поэтому подписки не ломаются
      после перезапуска контейнера. В тестах модуль можно отключить. */
@@ -700,6 +704,25 @@ function tailRouter(opts) {
       message: { id, from_me: true, text, sticker, created_at: new Date().toISOString() },
       peer,
     });
+  }));
+
+  /* ================= география ================= */
+
+  /*
+   * Район, в котором находится человек: «Хамовники», «Пресненский» и т.п.
+   * Вход — координаты, выход — только название (точный адрес не возвращаем и
+   * не храним). Кэш на ~1 км ячейку: соседи получают ответ мгновенно.
+   */
+  r.get('/geo/district', h(async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      throw bad('Нужны координаты');
+    }
+    if (!A.rateLimit('geo:' + ip(req), 120, 3600e3)) throw bad('Слишком много запросов, подождите', 429);
+    if (!geo) return res.json({ district: null, available: false });
+    const out = await geo.district(lat, lng);
+    res.json({ district: out.label || null, available: true, cached: !!out.cached });
   }));
 
   /* ================= друзья ================= */

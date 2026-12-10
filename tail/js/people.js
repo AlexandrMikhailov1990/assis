@@ -179,15 +179,11 @@
 
   function syncAccountBadge() {
     const inc = (state.friends && state.friends.incoming.length) || 0;
-    const people = $('#set-people-name');
-    if (people) {
-      people.textContent = inc ? `${inc} заявк${inc === 1 ? 'а' : 'и'} в друзья · поиск по нику` : 'найти по нику, заявки, приватность';
-    }
-    const row = $('#set-people-row');
-    if (row) row.classList.toggle('has-badge', inc > 0);
+    const badge = $('#me-friends-badge');
+    if (badge) badge.classList.toggle('hidden', inc === 0);
     const app = T();
     app.relay.friendsIncoming = inc;
-    ['#btn-account-top', '#nearby-account'].forEach((sel) => {
+    ['#btn-profile', '#nearby-account'].forEach((sel) => {
       const el = document.querySelector(sel);
       if (el) el.classList.toggle('has-requests', inc > 0);
     });
@@ -321,7 +317,7 @@
       }
     }
     // открытие кабинета людей
-    if (e.target.closest('#btn-people-search, #set-people-row')) {
+    if (e.target.closest('#btn-people-search')) {
       e.preventDefault();
       openPeople();
     }

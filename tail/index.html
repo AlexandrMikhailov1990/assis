@@ -84,14 +84,13 @@
         <span class="map-greet-line" id="map-greeting">Доброе утро</span>
         <strong id="map-location">Определяем местоположение…</strong>
       </div>
-      <button class="account-chip" id="btn-account-top" aria-label="Мой аккаунт">
+      <!-- Одна кнопка вместо двух: аватар + ник = профиль и настройки -->
+      <button class="account-chip profile-btn" id="btn-profile" aria-label="Профиль и настройки" aria-haspopup="dialog">
         <span class="account-chip-ava" id="account-chip-ava">🐕</span>
         <span class="account-chip-nick" id="account-chip-nick">Вход</span>
-      </button>
-      <button class="avatar-btn" id="btn-settings" aria-label="Профиль и настройки">
-        <span id="map-dog-avatar">🐕</span>
         <span class="dot-online" id="net-dot"></span>
       </button>
+      <span id="map-dog-avatar" hidden>🐕</span>
     </header>
 
     <div class="chips-row" id="layer-chips">
@@ -749,55 +748,109 @@
   </div>
 </div>
 
-<!-- ================== НАСТРОЙКИ: аккаунт и уведомления ================== -->
-<div class="modal" id="modal-settings" role="dialog" aria-modal="true">
+<!-- ================== МОЙ ПРОФИЛЬ: аккаунт, настройки, друзья ================== -->
+<div class="modal" id="modal-me" role="dialog" aria-modal="true" aria-labelledby="me-title">
   <div class="modal-card">
     <div class="modal-head">
-      <div><span class="eyebrow">Настройки</span><h2>Приложение</h2></div>
+      <div><span class="eyebrow">Профиль и настройки</span><h2 id="me-title">Моё</h2></div>
+      <button class="icon-btn" data-close="modal-me" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+
+    <div class="me-head">
+      <span class="me-ava" id="me-ava">🐕</span>
+      <div class="me-copy">
+        <b id="me-who">Гость</b>
+        <small id="me-pet">питомец не добавлен</small>
+      </div>
+    </div>
+
+    <div class="me-list">
+      <button class="me-row" id="me-account">
+        <span class="me-ico"><svg><use href="#i-lock"/></svg></span>
+        <span class="me-main"><b>Личный кабинет</b><small>питомец и мои данные</small></span>
+        <svg class="me-chev"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="me-row" id="me-people">
+        <span class="me-ico"><svg><use href="#i-search"/></svg></span>
+        <span class="me-main"><b>Друзья и поиск<i class="me-badge hidden" id="me-friends-badge"></i></b><small>заявки и приватность</small></span>
+        <svg class="me-chev"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="me-row" id="me-nearby">
+        <span class="me-ico"><svg><use href="#i-paw"/></svg></span>
+        <span class="me-main"><b>Кто гуляет рядом</b><small>присутствие и переписка</small></span>
+        <svg class="me-chev"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="me-row" id="me-settings">
+        <span class="me-ico"><svg><use href="#i-settings"/></svg></span>
+        <span class="me-main"><b>Настройки</b><small>карта, уведомления, память</small></span>
+        <svg class="me-chev"><use href="#i-chevron"/></svg>
+      </button>
+    </div>
+
+    <button class="btn-primary wide" id="me-login"><svg><use href="#i-lock"/></svg> Войти или создать аккаунт</button>
+    <p class="micro">Вход по нику: почту и телефон не спрашиваем.</p>
+  </div>
+</div>
+
+<!-- ================== НАСТРОЙКИ: только то, что реально нужно ================== -->
+<div class="modal" id="modal-settings" role="dialog" aria-modal="true" aria-labelledby="set-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Настройки</span><h2 id="set-title">Приложение</h2></div>
       <button class="icon-btn" data-close="modal-settings" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
     </div>
-    <div class="settings-list">
-      <label class="switch-row"><div><b>Push о метках в 50 м</b><small>во время прогулки</small></div><input type="checkbox" id="set-push" checked><i></i></label>
-      <label class="switch-row"><div><b>Демо-офлайн</b><small>проверить работу без сети</small></div><input type="checkbox" id="set-offline"><i></i></label>
-      <label class="switch-row"><div><b>Точность GPS в фоне</b><small>balanced — экономия заряда</small></div><input type="checkbox" id="set-balanced" checked><i></i></label>
-      <button class="switch-row" id="set-diag-row" style="width:100%;text-align:left">
-        <div><b>Диагностика карты</b><small>какие тайлы грузятся и с какого сервера</small></div>
-        <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-warn"/></svg>
+
+    <div class="set-group">
+      <span class="set-label">Уведомления</span>
+      <button class="set-row" id="btn-enable-push">
+        <span class="set-ico"><svg><use href="#i-bell"/></svg></span>
+        <span class="set-main"><b id="btn-enable-push-text">Включить уведомления</b><small id="push-state">о новых сообщениях, даже когда приложение закрыто</small></span>
+        <i class="set-toggle" aria-hidden="true"></i>
       </button>
-      <button class="switch-row" id="set-geo-row" style="width:100%;text-align:left">
-        <div><b>Моё местоположение</b><small id="set-geo-name">запрашиваем GPS…</small></div>
-        <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-crosshair"/></svg>
+    </div>
+
+    <div class="set-group">
+      <span class="set-label">Местоположение и карта</span>
+      <button class="set-row" id="set-geo-row">
+        <span class="set-ico"><svg><use href="#i-crosshair"/></svg></span>
+        <span class="set-main"><b>Моё местоположение</b><small id="set-geo-name">запрашиваем GPS…</small></span>
+        <svg class="set-chev"><use href="#i-chevron"/></svg>
       </button>
       <p class="micro geo-status" id="geo-status"></p>
-      <button class="switch-row" id="set-basemap-row" style="width:100%;text-align:left">
-        <div><b>Подложка карты</b><small id="set-basemap-name">Демо-карта</small></div>
-        <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-chevron"/></svg>
+      <button class="set-row" id="set-basemap-row">
+        <span class="set-ico"><svg><use href="#i-layers"/></svg></span>
+        <span class="set-main"><b>Подложка карты</b><small id="set-basemap-name">Демо-карта</small></span>
+        <svg class="set-chev"><use href="#i-chevron"/></svg>
+      </button>
+      <label class="set-row">
+        <span class="set-ico"><svg><use href="#i-battery"/></svg></span>
+        <span class="set-main"><b>Экономить заряд</b><small>GPS в фоне — реже, но менее точно</small></span>
+        <input type="checkbox" class="set-switch" id="set-balanced" checked>
+        <i class="set-toggle" aria-hidden="true"></i>
+      </label>
+    </div>
+
+    <div class="set-group">
+      <span class="set-label">Память и данные</span>
+      <button class="set-row" id="btn-clear-cache">
+        <span class="set-ico"><svg><use href="#i-share"/></svg></span>
+        <span class="set-main"><b>Сбросить кэш и обновить</b><small>если интерфейс устарел</small></span>
+        <svg class="set-chev"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="set-row danger" id="btn-reset">
+        <span class="set-ico"><svg><use href="#i-trash"/></svg></span>
+        <span class="set-main"><b>Сбросить демо-данные</b><small>метки и прогулки на этом устройстве</small></span>
+        <svg class="set-chev"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="set-row" id="set-diag-row">
+        <span class="set-ico"><svg><use href="#i-warn"/></svg></span>
+        <span class="set-main"><b>Диагностика карты</b><small>какие тайлы грузятся</small></span>
+        <svg class="set-chev"><use href="#i-chevron"/></svg>
       </button>
     </div>
-    <div class="settings-note"><svg><use href="#i-eyeoff"/></svg><p>Точное местоположение никогда не отображается другим пользователям. Данные меток анонимны. Хранение — на серверах в РФ (152-ФЗ).</p></div>
-    <div class="settings-account" id="set-account-card">
-      <div class="sa-head">
-        <span class="sa-ava" id="set-account-ava">🐕</span>
-        <div>
-          <b id="set-account-nick">Вы не вошли</b>
-          <small id="set-account-sub">Войдите, чтобы писать соседям и друзьям</small>
-        </div>
-      </div>
-      <div class="sa-row">
-        <button class="sa-btn" id="set-account-row"><svg><use href="#i-lock"/></svg><span>Войти или создать аккаунт</span></button>
-        <button class="sa-btn" id="set-account-cabinet"><svg><use href="#i-settings"/></svg><span>Личный кабинет</span></button>
-      </div>
-      <button class="sa-btn hidden" id="btn-settings-logout"><svg><use href="#i-close"/></svg><span>Выйти из аккаунта</span></button>
-    </div>
-    <button class="switch-row" id="set-people-row" style="width:100%;text-align:left">
-      <div><b>Поиск людей и друзья</b><small id="set-people-name">найти по нику, заявки, приватность</small></div>
-      <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-search"/></svg>
-    </button>
-    <button class="btn-ghost wide" id="btn-enable-push"><svg><use href="#i-bell"/></svg> <span id="btn-enable-push-text">Включить уведомления о сообщениях</span></button>
-    <p class="micro push-state" id="push-state"></p>
-    <button class="btn-ghost wide" id="btn-clear-cache"><svg><use href="#i-share"/></svg> Сбросить кэш и обновить</button>
-    <button class="btn-ghost wide danger-text" id="btn-reset"><svg><use href="#i-trash"/></svg> Сбросить демо-данные</button>
-    <p class="micro">Демо-версия MVP · «Хвост Рядом» 0.9.0</p>
+
+    <div class="settings-note"><svg><use href="#i-eyeoff"/></svg><p>Точное местоположение не показывается другим пользователям: только зона ~200 м. Хранение — на серверах в РФ (152-ФЗ).</p></div>
+    <p class="micro">«Хвост Рядом» · <span id="set-version">demo</span></p>
   </div>
 </div>
 

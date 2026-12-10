@@ -524,6 +524,18 @@ async function pushProbe(base, ownerId, cookieClient) {
     r = await a('GET', '/me');
     ok(r.data.delete_requested_at === null, 'после отмены данных не удаляем');
 
+    console.log('\nРайон по координатам (обратный геокодер)');
+    // Внешней сети в тесте нет: смотрим, что маршрут отвечает и не падает,
+    // валидирует вход и не отдаёт точный адрес.
+    r = await guest('GET', '/geo/district?lat=55.75&lng=37.61');
+    ok(r.status === 200 && 'district' in r.data, 'район для гостя: 200 и поле district', r.data);
+    ok(r.data.district === null || typeof r.data.district === 'string', 'район — строка или null', r.data.district);
+    ok(!JSON.stringify(r.data).includes('55.7'), 'в ответе нет исходных координат');
+    r = await guest('GET', '/geo/district?lat=abc&lng=37.61');
+    ok(r.status === 400, 'некорректные координаты отклонены', r.status);
+    r = await guest('GET', '/geo/district?lat=91&lng=37.61');
+    ok(r.status === 400, 'широта вне диапазона отклонена', r.status);
+
     console.log('\nВыход');
     r = await a('POST', '/auth/logout');
     ok(r.status === 200, 'выход');
