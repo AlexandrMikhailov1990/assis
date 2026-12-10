@@ -40,8 +40,8 @@
   }
 
   const GEN = {
-    latTop: B.latTop + 0.026, latBottom: B.latBottom - 0.026,
-    lngLeft: B.lngLeft - 0.036, lngRight: B.lngRight + 0.036
+    latTop: B.latTop + 0.052, latBottom: B.latBottom - 0.052,
+    lngLeft: B.lngLeft - 0.072, lngRight: B.lngRight + 0.072
   };
 
   const CITY = (() => {
@@ -440,12 +440,13 @@
       this.draw();
     }
 
-    setData({ hazards, places, vets, dogs, selected, user, route, follow }) {
-      this.hazards = hazards || [];
+    setData({ hazards, places, vets, dogs, selected, user, route, follow } = {}) {
+      // не переданное поле не затирает уже загруженные данные (иначе значки мест исчезают)
+      if (Array.isArray(hazards)) this.hazards = hazards;
       /* клиники — часть общего слоя значков (тип vet) */
-      this.places = (places || []).concat(vets || []);
+      if (Array.isArray(places) || Array.isArray(vets)) this.places = (places || []).concat(vets || []);
       this.vets = [];
-      this.dogs = dogs || [];
+      if (Array.isArray(dogs)) this.dogs = dogs;
       this.selectedId = selected || null;
       if (user && isFinite(user.lat) && isFinite(user.lng)) this.user = { lat: +user.lat, lng: +user.lng };
       this.route = route || null;
