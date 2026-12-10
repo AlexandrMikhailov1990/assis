@@ -9,6 +9,7 @@
     "game": "node scripts/serve-game.js",
     "tail": "node scripts/serve-tail.js",
     "tail:standalone": "node tail/src/server.js",
+    "deploy:amvera": "node scripts/deploy-amvera.js",
     "icons:tail": "node scripts/gen-tail-icons.js",
     "build:pages": "node scripts/build-pages.js"
   },
