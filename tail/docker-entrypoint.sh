@@ -5,6 +5,13 @@
 # от непривилегированного пользователя node, если есть чем сбросить права.
 set -e
 
+# Без TAIL_DB_PATH база уедет внутрь контейнера и пропадёт при перезапуске.
+# Для Amvera правильный путь — /data/tail.db (постоянное хранилище).
+if [ -z "$TAIL_DB_PATH" ]; then
+  echo "⚠️  TAIL_DB_PATH не задан: база будет в $(pwd)/data и пропадёт при перезапуске." >&2
+  echo "    Задайте переменную TAIL_DB_PATH=/data/tail.db в настройках проекта." >&2
+fi
+
 if [ "$(id -u)" = "0" ]; then
   mkdir -p /data
   chown -R node:node /data 2>/dev/null || true
