@@ -18,10 +18,123 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const USER = { lat: 55.7353, lng: 37.5838 };
+  /* Местоположение: стартовое значение — центр демо-района (Хамовники),
+     реальные координаты подставляются после разрешения геолокации. */
+  const DEMO_USER = { lat: 55.7353, lng: 37.5838 };
+  const USER = { lat: DEMO_USER.lat, lng: DEMO_USER.lng };
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   const fmt = n => n.toFixed(2).replace('.', ',');
+
+
+  /* ---------------- геолокация ---------------- */
+  const GEO = { real: false, status: 'idle', accuracy: null, at: 0, watchId: null, error: '' };
+
+  const geoFmt = (v) => v.toFixed(5).replace('.', ',');
+
+  function directionName(lat, lng) {
+    // без обратного геокодера: координаты + удаление от демо-района (коротко, чтобы влезало в шапку)
+    const km = M.metersBetween(DEMO_USER.lat, DEMO_USER.lng, lat, lng) / 1000;
+    if (km < 0.6) return 'Хамовники · вы здесь';
+    if (km < 100) return (Math.round(km * 10) / 10).toString().replace('.', ',') + ' км от Хамовников';
+    return geoFmt(lat) + ', ' + geoFmt(lng);
+  }
+
+  function setGeoStatus(text, kind) {
+    const box = $('#geo-status');
+    if (!box) return;
+    box.textContent = text;
+    box.className = 'geo-status' + (kind ? ' ' + kind : '');
+  }
+
+  function applyPosition(pos, source) {
+    const lat = pos.coords.latitude, lng = pos.coords.longitude;
+    if (!isFinite(lat) || !isFinite(lng)) return;
+    const firstFix = !GEO.real;
+    // слишком далёкая точка (например, IP-геолокация) не должна ломать карту
+    const kmFromDemo = M.metersBetween(DEMO_USER.lat, DEMO_USER.lng, lat, lng) / 1000;
+    USER.lat = lat; USER.lng = lng;
+    GEO.real = true;
+    GEO.status = 'on';
+    GEO.accuracy = Math.round(pos.coords.accuracy || 0);
+    GEO.at = Date.now();
+    GEO.error = '';
+    if (S.settings.geo != null ? !S.settings.geo : false) return;
+    const label = ($('#map-location') || {}).textContent;
+    const place = directionName(lat, lng);
+    if ($('#map-location')) $('#map-location').textContent = place;
+    const acc = GEO.accuracy ? `±${GEO.accuracy} м` : '';
+    setGeoStatus(`Геолокация включена · ${acc}${source === 'watch' ? ' · слежение' : ''}`, 'ok');
+    map.setData({ user: { lat, lng } });
+    map.draw();
+    if (firstFix) {
+      // первый реальный фикс — показываем пользователя, а не демо-район
+      map.centerOn(lat, lng, map.zoom);
+      if (nearbyMap) nearbyMap.centerOn(lat, lng, 0.7);
+      if (walkMap && !S.walk) walkMap.center = { lat: lat - 0.0008, lng };
+      map.draw();
+      if (S.settings.basemap === 'osm') map.drawTiles();
+      try { syncMap(); } catch (e) {}
+      try { renderNearby(); } catch (e) {}
+    }
+    syncGeoRow();
+    if (!map.follow && kmFromDemo > 25) map.flyTo(lat, lng, 1.6);
+    if (wdMap) wdMap.setData({ user: { lat, lng } });
+    document.body.classList.add('has-geo');
+  }
+
+  function geoError(err) {
+    GEO.status = 'error';
+    GEO.error = err && err.code === 1 ? 'denied' : 'unavailable';
+    const msg = err && err.code === 1
+      ? 'Доступ к геолокации выключен. Включите его в настройках браузера: адресная строка → значок замка → «Местоположение» → «Разрешить». Пока показываем демо-район.'
+      : err && err.code === 3
+        ? 'GPS не отвечает — попробуйте выйти на улицу или включить его в настройках телефона.'
+        : 'Не удалось определить местоположение. Пока показываем демо-район.';
+    setGeoStatus(msg, 'err');
+    syncGeoRow();
+    if ($('#map-location')) $('#map-location').textContent = 'Демо-район · Хамовники';
+    if (err && err.code === 1 && !S.settings.geoAsked) {
+      S.settings.geoAsked = true; store.save();
+      toast('Геолокация запрещена — карта показывает демо-район', { icon: 'warn', kind: 'warn' });
+    }
+  }
+
+  function askGeo(opts) {
+    const o = Object.assign({ silent: false }, opts || {});
+    if (!('geolocation' in navigator)) {
+      setGeoStatus('Браузер не поддерживает геолокацию', 'err');
+      return;
+    }
+    // HTTPS обязателен (кроме localhost)
+    if (!window.isSecureContext) {
+      setGeoStatus('Геолокация работает только по HTTPS. Откройте приложение по защищённой ссылке.', 'err');
+      return;
+    }
+    setGeoStatus(o.silent ? 'Уточняем местоположение…' : 'Запрашиваем доступ к геолокации…');
+    navigator.geolocation.getCurrentPosition(
+      pos => applyPosition(pos, 'single'),
+      err => geoError(err),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }
+    );
+  }
+
+  function startGeoWatch() {
+    if (!('geolocation' in navigator) || !window.isSecureContext) return;
+    if (GEO.watchId != null) return;
+    if (S.settings.geo === false) return;
+    GEO.watchId = navigator.geolocation.watchPosition(
+      pos => applyPosition(pos, 'watch'),
+      err => { if (err && err.code === 1) stopGeoWatch(); geoError(err); },
+      { enableHighAccuracy: S.walk ? !S.settings.balanced : false, timeout: 20000, maximumAge: 5000 }
+    );
+    GEO.status = 'watching';
+  }
+  function stopGeoWatch() {
+    if (GEO.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(GEO.watchId);
+    GEO.watchId = null;
+    if (GEO.status === 'watching') GEO.status = GEO.real ? 'on' : 'idle';
+  }
 
   /* ---------------- состояние ---------------- */
   const defaultState = () => ({
@@ -65,7 +178,7 @@
     ],
     chats: {},
     reports: 0,
-    settings: { push: true, offline: false, balanced: true, basemap: 'osm' }
+    settings: { push: true, offline: false, balanced: true, basemap: 'osm', geo: true }
   });
   const store = {
     state: null,
@@ -125,6 +238,8 @@
     return 'дней';
   }
   function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 8); }
+  // демо-метки сообщества: показываем и в панели, но в реальной точке помечаем как демо
+  const DEMO_HAZARD_IDS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hQ1'];
   function liveHazards() {
     const now = Date.now();
     return S.hazards.filter(h => {
@@ -143,8 +258,7 @@
   function toast(msg, opts) {
     opts = opts || {};
     const onMap = currentScreen === 'map';
-    const stackSel = opts.stack || (onMap ? '#toast-global' : '#toast-global');
-    const stack = document.querySelector(stackSel);
+    const stack = document.querySelector(onMap ? '#toast-global' : (opts.stack || '#toast-global'));
     if (!stack) return;
     const el = document.createElement('div');
     el.className = 'toast ' + (opts.kind || '');
@@ -358,11 +472,17 @@
       selected: map.selectedId, user: USER
     });
     const near = live.filter(h => M.metersBetween(USER.lat, USER.lng, h.lat, h.lng) <= 600);
+    const demoNear = M.metersBetween(USER.lat, USER.lng, DEMO_USER.lat, DEMO_USER.lng) < 600;
     const dogsNear = nearbyDogs().length;
-    $('#stat-hazards').textContent = near.length;
+    // в демо-районе показываем метки сообщества, в реальной точке — только метки этого района
+    const mine = near.filter(h => !DEMO_HAZARD_IDS.includes(h.id));
+    $('#stat-hazards').textContent = demoNear ? near.length : mine.length;
+    $('#stat-hazards-label') && ($('#stat-hazards-label').textContent = demoNear ? 'опасностей в 500 м' : 'ваших меток рядом');
     $('#stat-dogs').textContent = isNearbyOn() ? dogsNear : 0;
+    const statWrap = $('#sheet-stats');
+    if (statWrap) statWrap.classList.toggle('demo-mode', demoNear);
     const banner = $('#safety-banner');
-    if (near.length) {
+    if (near.length && demoNear) {
       banner.classList.remove('calm');
       const types = [...new Set(near.map(h => D.HAZARD_TYPES[h.type].short))];
       $('#safety-title').textContent = `На маршруте ${near.length} ${near.length === 1 ? 'метка' : (near.length < 5 ? 'метки' : 'меток')}`;
@@ -370,7 +490,9 @@
     } else {
       banner.classList.add('calm');
       $('#safety-title').textContent = 'Свежих меток рядом нет';
-      $('#safety-text').textContent = 'Маршрут чист. Отмечайте опасности — помогите соседям.';
+      $('#safety-text').textContent = demoNear
+        ? 'Маршрут чист. Отмечайте опасности — помогите соседям.'
+        : 'В этой точке сообщество пока ничего не отметило. Поставьте первую метку — её увидят соседи.';
     }
     renderQueueChip();
     syncSheetMetrics();
@@ -391,6 +513,19 @@
 
   $('#btn-basemap').addEventListener('click', openBasemap);
   $('#btn-basemap-pill').addEventListener('click', openBasemap);
+  $('#set-geo-row').addEventListener('click', () => {
+    if (GEO.status === 'error' || GEO.status === 'idle') { askGeo(); startGeoWatch(); return; }
+    askGeo();
+  });
+  function syncGeoRow() {
+    const row = $('#set-geo-name');
+    if (!row) return;
+    row.textContent = GEO.real
+      ? `${geoFmt(USER.lat)}, ${geoFmt(USER.lng)} ±${GEO.accuracy || 0} м — нажмите, чтобы обновить`
+      : GEO.status === 'error'
+        ? 'выключена — нажмите, чтобы запросить снова'
+        : 'определяем…';
+  }
   $('#set-basemap-row').addEventListener('click', () => { closeModal('modal-settings'); setTimeout(openBasemap, 180); });
   $('#btn-clear-cache').addEventListener('click', async () => {
     try {
@@ -407,9 +542,20 @@
     location.replace(location.pathname + '?v=' + Date.now());
   });
   $('#btn-locate').addEventListener('click', () => {
-    map.flyTo(USER.lat, USER.lng, 2.0);
+    const btn = $('#btn-locate');
+    btn.classList.add('pulse');
+    if (!GEO.real) {
+      askGeo();
+      toast('Запрашиваем GPS — разрешите доступ в браузере', { icon: 'loc', stack: '#toast-stack', time: 2600 });
+      setTimeout(() => btn.classList.remove('pulse'), 3000);
+      return;
+    }
+    map.centerOn(USER.lat, USER.lng, 2.0);
+    map.follow = true;
+    map.draw();
     spawnLivePoint();
-    toast('Ваше местоположение · Хамовники', { icon: 'loc', stack: '#toast-stack', time: 2200 });
+    setTimeout(() => btn.classList.remove('pulse'), 900);
+    toast(GEO.accuracy ? `Вы здесь · точность ±${GEO.accuracy} м` : 'Вы здесь', { icon: 'loc', stack: '#toast-stack', time: 2200 });
   });
   $('#btn-zoom-in').addEventListener('click', () => { map.zoomAt(map.w / 2, map.h / 2, 1.45); map.draw(); });
   $('#btn-zoom-out').addEventListener('click', () => { map.zoomAt(map.w / 2, map.h / 2, 0.68); map.draw(); });
@@ -448,7 +594,9 @@
     }));
     pendingType = null;
     $('#hazard-comment').value = '';
-    $('#hazard-coords').textContent = 'Точка: текущее местоположение (анонимно)';
+    $('#hazard-coords').textContent = GEO.real
+      ? `Точка: ${geoFmt(USER.lat)}, ${geoFmt(USER.lng)} · публикуется без привязки к вам`
+      : 'Точка: центр демо-района (геолокация выключена)';
     openModal('modal-hazard');
   }
   $('#btn-add-hazard').addEventListener('click', openHazardModal);
@@ -457,8 +605,8 @@
     if (!pendingType) { toast('Выберите тип опасности', { icon: 'warn' }); return; }
     const type = D.HAZARD_TYPES[pendingType];
     const hz = {
-      id: uid('h'), type: pendingType, lat: USER.lat + (Math.random() - .5) * 0.0002,
-      lng: USER.lng + (Math.random() - .5) * 0.0002, createdAt: Date.now(), confirms: 0,
+      id: uid('h'), type: pendingType, lat: USER.lat + (Math.random() - .5) * (GEO.real ? 0.00004 : 0.0002),
+      lng: USER.lng + (Math.random() - .5) * (GEO.real ? 0.00004 : 0.0002), createdAt: Date.now(), confirms: 0,
       comment: $('#hazard-comment').value.trim()
     };
     if (isOffline()) {
@@ -516,6 +664,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   };
 
   function startWalk() {
+    if (!GEO.real && 'geolocation' in navigator && window.isSecureContext) askGeo({ silent: true });
+    startGeoWatch();
     S.walk = { id: uid('w'), startedAt: Date.now(), points: [[USER.lat, USER.lng]], distance: 0, photos: [], lastTick: Date.now() };
     store.save();
     $('#rec-badge').classList.remove('hidden');
@@ -524,7 +674,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#walk-toggle-label').textContent = 'Стоп';
     $('#walk-title').textContent = 'Прогулка идёт';
     $('#tab-walk-live').classList.remove('hidden');
-    $('#walk-accuracy').innerHTML = '<svg><use href="#i-battery"/></svg> ' + (S.settings.balanced ? 'balanced в фоне' : 'high accuracy');
+    $('#walk-accuracy').innerHTML = '<svg><use href="#i-battery"/></svg> ' + (S.settings.balanced ? 'balanced в фоне' : 'high accuracy') + (GEO.real ? ' · GPS' : ' · демо-трек');
     toast('Запись маршрута началась', { icon: 'paw', kind: 'ok', stack: '#toast-stack-walk' });
     renderWalk();
   }
@@ -559,10 +709,21 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
 
   // симуляция GPS-точек, а также реальная геолокация при наличии разрешения
   let geoWatch = null;
+  let lastGeoTick = 0;
   function tickWalk() {
     if (!S.walk) return;
     const w = S.walk;
     const last = w.points[w.points.length - 1];
+    if (GEO.real) {
+      // реальные координаты: добавляем точку только при заметном смещении
+      const d = M.metersBetween(last[0], last[1], USER.lat, USER.lng);
+      if (d > 0.8) { w.points.push([USER.lat, USER.lng]); w.distance += d / 1000; }
+      w.lastTick = Date.now();
+      if (w.points.length % 5 === 0) store.save();
+      renderWalkStats(); renderWalkMap();
+      return;
+    }
+    // геолокация недоступна — демонстрационный дрейф, чтобы механика была видна
     const t = Date.now() / 1000;
     const lat = last[0] + Math.sin(t * 0.9) * 0.00007 + 0.000035;
     const lng = last[1] + Math.cos(t * 0.62) * 0.00008 + 0.000045;
@@ -582,11 +743,13 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#walk-pace').textContent = pace ? String(Math.floor(pace)).padStart(2, '0') + ':' + String(Math.round((pace % 1) * 60)).padStart(2, '0') : '—';
     $('#walk-battery').textContent = (S.settings.balanced ? 4 : 7) + '%';
   }
+  function ptObj(p) { return p && Array.isArray(p) ? { lat: p[0], lng: p[1] } : p; }
   function renderWalkMap() {
     const pts = walk.points();
+    const lastPt = S.walk ? ptObj(S.walk.points[S.walk.points.length - 1]) : { lat: USER.lat, lng: USER.lng };
     walkMap.setData({
       hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS,
-      user: S.walk ? S.walk.points[S.walk.points.length - 1] : { lat: USER.lat, lng: USER.lng },
+      user: lastPt || { lat: USER.lat, lng: USER.lng },
       route: pts && pts.length > 1 ? { points: pts } : null, follow: true
     });
     if (S.walk) {
@@ -1158,6 +1321,7 @@ nearbyMap.layers.dogs = true;
 
   /* ---------------- настройки / офлайн ---------------- */
   function openSettings() {
+    syncGeoRow();
     $('#set-push').checked = S.settings.push;
     $('#set-offline').checked = isOffline();
     $('#set-balanced').checked = S.settings.balanced;
@@ -1207,6 +1371,7 @@ nearbyMap.layers.dogs = true;
   $('#btn-onboard-start').addEventListener('click', () => {
     S.onboarded = true; store.save(); closeModal('modal-onboard');
     toast('Добро пожаловать! Отмечайте опасности — помогайте соседям', { icon: 'paw', kind: 'ok', time: 4200 });
+    setTimeout(() => { askGeo(); startGeoWatch(); }, 250);
   });
 
   function greeting() {
@@ -1242,6 +1407,8 @@ nearbyMap.layers.dogs = true;
     updateBasemapLabel();
     if (S.settings.basemap !== 'demo') setTimeout(() => applyBasemap(true), 300);
     if (!S.onboarded) openModal('modal-onboard');
+    // геолокация: просим сразу, чтобы карта открылась «на вас», а не на демо-районе
+    if (S.settings.geo !== false) setTimeout(() => { askGeo({ silent: true }); startGeoWatch(); }, S.onboarded ? 400 : 1200);
     window.addEventListener('resize', () => { map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize(); });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { map.active = false; map.stop(); }

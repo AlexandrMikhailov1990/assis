@@ -75,8 +75,8 @@
 
     <header class="map-head">
       <div class="map-greet">
-        <span class="map-greet-line" id="map-greeting">Добрый вечер</span>
-        <strong id="map-location">Хамовники · Москва</strong>
+        <span class="map-greet-line" id="map-greeting">Доброе утро</span>
+        <strong id="map-location">Определяем местоположение…</strong>
       </div>
       <button class="avatar-btn" id="btn-settings" aria-label="Профиль и настройки">
         <span id="map-dog-avatar">🐕</span>
@@ -135,8 +135,8 @@
         <button class="btn-primary" id="btn-goto-walk"><svg><use href="#i-paw"/></svg> Начать прогулку</button>
         <button class="btn-ghost round" id="btn-walk-flag" aria-label="Безопасные маршруты"><svg><use href="#i-route"/></svg></button>
       </div>
-      <div class="sheet-sub">
-        <span><b id="stat-hazards">0</b> опасностей в 500 м</span>
+      <div class="sheet-sub" id="sheet-stats">
+        <span><b id="stat-hazards">0</b> <span id="stat-hazards-label">опасностей в 500 м</span></span>
         <span><b id="stat-dogs">0</b> собак рядом</span>
         <span><b>72 ч</b> срок жизни метки</span>
       </div>
@@ -446,6 +446,11 @@
       <label class="switch-row"><div><b>Push о метках в 50 м</b><small>во время прогулки</small></div><input type="checkbox" id="set-push" checked><i></i></label>
       <label class="switch-row"><div><b>Демо-офлайн</b><small>проверить работу без сети</small></div><input type="checkbox" id="set-offline"><i></i></label>
       <label class="switch-row"><div><b>Точность GPS в фоне</b><small>balanced — экономия заряда</small></div><input type="checkbox" id="set-balanced" checked><i></i></label>
+      <button class="switch-row" id="set-geo-row" style="width:100%;text-align:left">
+        <div><b>Моё местоположение</b><small id="set-geo-name">запрашиваем GPS…</small></div>
+        <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-crosshair"/></svg>
+      </button>
+      <p class="micro geo-status" id="geo-status"></p>
       <button class="switch-row" id="set-basemap-row" style="width:100%;text-align:left">
         <div><b>Подложка карты</b><small id="set-basemap-name">Демо-карта</small></div>
         <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-chevron"/></svg>

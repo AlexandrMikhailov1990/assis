@@ -169,6 +169,7 @@
 
     drawTiles() {
       if (!this.tiles || !this.tileCanvas || !this.tileW) return;
+      if (!this.center || !isFinite(this.center.lat) || !isFinite(this.center.lng)) return;
       const target = Math.max(3, Math.min(18, Math.round(Math.log2(Math.max(0.05, this.zoom) * 65536))));
       if (target !== this.tilesZoom) { this.tilesZoom = target; this._tileSig = ''; }
       const z = this.tileZoom();
@@ -358,10 +359,13 @@
       this.vets = vets || [];
       this.dogs = dogs || [];
       this.selectedId = selected || null;
-      if (user) this.user = user;
+      if (user && isFinite(user.lat) && isFinite(user.lng)) this.user = { lat: +user.lat, lng: +user.lng };
       this.route = route || null;
       if (typeof follow === 'boolean') this.follow = follow;
-      if (this.follow) { this.center = { lat: this.user.lat, lng: this.user.lng }; this.zoom = Math.max(this.zoom, 2.6); }
+      if (this.follow && isFinite(this.user.lat) && isFinite(this.user.lng)) {
+        this.center = { lat: +this.user.lat, lng: +this.user.lng };
+        this.zoom = Math.max(this.zoom, 2.6);
+      }
       this.draw();
     }
 
