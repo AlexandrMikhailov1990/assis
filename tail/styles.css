@@ -101,7 +101,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 /* ---------- КАРТА ---------- */
 .tile-layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .map-diag {
-  position: absolute; left: 14px; right: 72px; top: calc(var(--safe-top) + 154px); z-index: 12;
+  position: absolute; left: 14px; right: 72px; top: calc(var(--safe-top) + 198px); z-index: 12;
   background: rgba(255,255,255,.97); border-radius: 16px; padding: 12px 14px; box-shadow: var(--shadow-lg);
   font-size: 12px; font-weight: 600; color: var(--ink-2);
 }
@@ -156,7 +156,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .map-canvas.tile-fail { background: transparent; }
 /* у канваса нет ::after — предупреждение выводим отдельной плашкой, не перекрывая тайлы */
 .map-tile-warn {
-  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); z-index: 6;
+  position: absolute; left: 50%; top: 31%; transform: translate(-50%, -50%); z-index: 6;
   padding: 10px 14px; border-radius: 12px; background: rgba(21,36,29,.86); color: #fff;
   font-size: 12px; font-weight: 700; text-align: center; max-width: 78%;
   box-shadow: var(--shadow); pointer-events: none;
@@ -201,6 +201,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   display: flex; gap: 8px; overflow-x: auto; padding: 2px 14px 6px; scrollbar-width: none;
 }
 .chips-row::-webkit-scrollbar { display: none; }
+.chips-row.chips-places {
+  top: calc(var(--safe-top) + 116px); z-index: 3;
+  padding-left: 14px;
+}
+.chip-sm { padding: 7px 11px; font-size: 12px; }
 .chips-row { padding-right: 64px; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%); }
 .chip {
   flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
@@ -215,7 +220,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .chip:active { transform: scale(.96); }
 
 .basemap-pill {
-  position: absolute; left: 14px; top: calc(var(--safe-top) + 120px); z-index: 4;
+  position: absolute; left: 14px; top: calc(var(--safe-top) + 160px); z-index: 4;
   display: inline-flex; align-items: center; gap: 6px;
   padding: 7px 10px 7px 9px; border-radius: 999px;
   background: rgba(255,255,255,.94); color: var(--ink); border: 1px solid rgba(255,255,255,.8);
@@ -511,6 +516,27 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .clinic-actions .map { background: #F2EFE7; color: var(--ink-2); }
 .clinic-actions svg { width: 14px; height: 14px; }
 .verified { font-size: 9.5px; font-weight: 800; color: var(--green); background: var(--green-soft); padding: 4px 7px; border-radius: 6px; white-space: nowrap; }
+.seg-row.small { padding: 2px 14px 8px; gap: 5px; }
+.seg-row.small .seg { padding: 7px 10px; font-size: 11.5px; }
+.place-tag { font-size: 10px; font-weight: 800; padding: 4px 7px; border-radius: 7px; white-space: nowrap; background: #F2EFE7; color: var(--ink-2); }
+.place-tag.vet { background: var(--red-soft); color: var(--red); }
+.place-tag.shop { background: #F6EADF; color: #8A5A2B; }
+.place-tag.grooming { background: #EFEAF9; color: #8A6CC7; }
+.place-tag.park { background: var(--green-soft); color: var(--green); }
+.place-tag.water { background: #E4EFF7; color: #2C6E9B; }
+.clinic-actions .call.muted { background: #F2EFE7; color: var(--ink-2); }
+.data-note { padding: 10px 18px 0; font-size: 10.5px; line-height: 1.45; color: var(--muted); font-weight: 600; }
+.empty-note { padding: 16px 18px; font-size: 12px; color: var(--muted); font-weight: 600; }
+
+/* карточка места */
+.place-rows { display: flex; flex-direction: column; gap: 9px; }
+.place-row { display: flex; gap: 10px; align-items: flex-start; padding: 11px 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.place-row svg { width: 17px; height: 17px; color: var(--green); flex: 0 0 auto; margin-top: 1px; }
+.place-row b { display: block; font-size: 13px; font-weight: 800; }
+.place-row small { display: block; font-size: 10.5px; color: var(--muted); font-weight: 600; margin-top: 2px; }
+.place-note { font-size: 12px; line-height: 1.5; color: var(--ink-2); font-weight: 600; padding: 2px 2px 0; }
+.place-verified { font-size: 10.5px; font-weight: 800; color: var(--green); background: var(--green-soft); padding: 6px 9px; border-radius: 8px; }
+#modal-place .clinic-actions { margin-top: 14px; }
 .guide-panel > .btn-ghost.wide { width: calc(100% - 28px); margin: 12px 14px 0; }
 .firstaid { display: flex; flex-direction: column; gap: 8px; padding: 0 14px; }
 .fa-card { background: var(--card); border: 1px solid var(--line); border-radius: 17px; padding: 13px; box-shadow: var(--shadow); }
@@ -700,7 +726,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 @media (max-height: 780px) {
   :root { --tabbar-h: 56px; }
   .chip { padding: 8px 11px; font-size: 12.5px; }
-  .basemap-pill { top: calc(var(--safe-top) + 112px); }
+  .chips-row.chips-places { top: calc(var(--safe-top) + 110px); }
+  .basemap-pill { top: calc(var(--safe-top) + 152px); }
   .map-tools { gap: 8px; }
   .tool-btn { width: 42px; height: 42px; border-radius: 14px; }
   .tool-btn.zoom { width: 42px; height: 36px; }

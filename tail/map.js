@@ -40,8 +40,8 @@
   }
 
   const GEN = {
-    latTop: B.latTop + 0.009, latBottom: B.latBottom - 0.009,
-    lngLeft: B.lngLeft - 0.012, lngRight: B.lngRight + 0.012
+    latTop: B.latTop + 0.026, latBottom: B.latBottom - 0.026,
+    lngLeft: B.lngLeft - 0.036, lngRight: B.lngRight + 0.036
   };
 
   const CITY = (() => {
@@ -114,6 +114,7 @@
       this.zoom = 2;
       this.markers = [];
       this.layers = { hazards: true, places: true, vets: true, dogs: false };
+      this.placeFilter = 'all';
       this.user = { lat: 55.7353, lng: 37.5838 };
       this.route = null;
       this.follow = false;
@@ -424,7 +425,10 @@
         this.tilesZoom = z;
         this._tileZoomInit = true;
       } else {
-        this.zoom = Math.min((this.w - p * 2) / wM, (this.h - p * 2) / hM);
+        // демо-схема: держим в кадре ~1,6 км вокруг центра, чтобы влезли значки мест
+      const halfM = 800;
+      this.zoom = Math.min((this.w / 2) / halfM, (this.h / 2) / halfM * 1.1);
+      void wM; void hM;
       }
       this.follow = false;
       this.draw();
@@ -438,8 +442,9 @@
 
     setData({ hazards, places, vets, dogs, selected, user, route, follow }) {
       this.hazards = hazards || [];
-      this.places = places || [];
-      this.vets = vets || [];
+      /* клиники — часть общего слоя значков (тип vet) */
+      this.places = (places || []).concat(vets || []);
+      this.vets = [];
       this.dogs = dogs || [];
       this.selectedId = selected || null;
       if (user && isFinite(user.lat) && isFinite(user.lng)) this.user = { lat: +user.lat, lng: +user.lng };
@@ -453,6 +458,9 @@
     }
 
     setLayers(layers) { Object.assign(this.layers, layers); this.draw(); }
+
+    /* фильтр значков: all | vet | shop | grooming | park | water | metro */
+    setPlaceFilter(f) { this.placeFilter = f || 'all'; this.draw(); }
 
     _bindInteraction() {
       const c = this.canvas;
@@ -546,7 +554,6 @@
       if (this.opts.pins) {
         if (this.layers.hazards) this._drawHazards();
         if (this.layers.places) this._drawPlaces();
-        if (this.layers.vets) this._drawVets();
       }
       this._drawUser();
       if (this.opts.scale) this._drawScale();
@@ -587,36 +594,54 @@
 
     _drawPlaces() {
       const { ctx } = this;
-      this.places.forEach(pl => {
+      const list = this.places
+        .filter(pl => {
+          const type = pl.type || pl.kind || 'park';
+          return !this.placeFilter || this.placeFilter === 'all' || this.placeFilter === type;
+        })
+        // важные точки (клиники) рисуем первыми, остальные — по близости к центру
+        .map(pl => ({
+          pl,
+          d: Math.hypot(
+            this.project(pl.lat, pl.lng).x - this.w / 2,
+            this.project(pl.lat, pl.lng).y - this.h / 2)
+        }))
+        .sort((a, b) => {
+          const pa = (a.pl.type || a.pl.kind) === 'vet' ? 0 : 1;
+          const pb = (b.pl.type || b.pl.kind) === 'vet' ? 0 : 1;
+          return pa - pb || a.d - b.d;
+        });
+      const placed = [];
+      list.forEach(({ pl }) => {
         const p = this.project(pl.lat, pl.lng);
         if (!this._pin(p.x, p.y)) return;
-        ctx.save();
-        ctx.shadowColor = 'rgba(20,30,20,.22)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
-        roundRect(ctx, p.x - 11, p.y - 11, 22, 22, 7);
-        ctx.fillStyle = '#fff'; ctx.fill();
-        ctx.restore();
-        roundRect(ctx, p.x - 11, p.y - 11, 22, 22, 7);
-        ctx.lineWidth = 2; ctx.strokeStyle = '#1F6B4E'; ctx.stroke();
-        drawTree(ctx, p.x, p.y, 9.5, '#1F6B4E');
-        this.markers.push({ x: p.x, y: p.y, r: 15, kind: 'place', ref: pl });
+        // не ставим значки друг на друга: ближний остаётся, остальные — в списке справочника
+        if (placed.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 21)) return;
+        placed.push(p);
+        this._drawPlacePin(p.x, p.y, pl.type || pl.kind || 'park', pl.round);
+        this.markers.push({ x: p.x, y: p.y, r: 17, kind: 'place', ref: pl });
       });
     }
 
-    _drawVets() {
+    /* круглый значок с глифом; выбранный — с кольцом */
+    _drawPlacePin(x, y, type, round) {
       const { ctx } = this;
-      this.vets.forEach(v => {
-        const p = this.project(v.lat, v.lng);
-        if (!this._pin(p.x, p.y)) return;
-        ctx.save();
-        ctx.shadowColor = 'rgba(20,30,20,.2)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 11, 0, Math.PI * 2); ctx.fillStyle = '#B3261E'; ctx.fill();
-        ctx.restore();
-        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(p.x - 4.5, p.y); ctx.lineTo(p.x + 4.5, p.y); ctx.moveTo(p.x, p.y - 4.5); ctx.lineTo(p.x, p.y + 4.5); ctx.stroke();
-        this.markers.push({ x: p.x, y: p.y, r: 14, kind: 'vet', ref: v });
-      });
+      const color = PLACE_COLOR[type] || '#1F6B4E';
+      const selected = this.selectedId && this._selectedPlaceId === type + ':' + x + ':' + y;
+      ctx.save();
+      ctx.shadowColor = 'rgba(20,30,20,.24)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+      ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+      ctx.restore();
+      if (round) { // 24/7 — светлая окантовка-пульс
+        ctx.beginPath(); ctx.arc(x, y, 15.4, 0, Math.PI * 2);
+        ctx.lineWidth = 2; ctx.strokeStyle = hexA(color, .45); ctx.stroke();
+      }
+      ctx.save(); ctx.translate(x, y);
+      const glyph = PLACE_GLYPH[type] || glyphPark;
+      glyph(ctx, 1);
+      ctx.restore();
+      void selected;
     }
-
     _drawDogs() {
       const { ctx } = this;
       this.dogs.forEach(d => {
@@ -748,6 +773,40 @@
     ctx.beginPath(); ctx.ellipse(0, r * .35, r * .62, r * .5, 0, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
+
+  /* глифы значков мест: рисуются в локальных координатах вокруг (0,0), k — масштаб */
+  function glyphVet(ctx, k) {
+    ctx.lineWidth = 2.2 * k; ctx.strokeStyle = '#fff'; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-4.4 * k, 0); ctx.lineTo(4.4 * k, 0); ctx.moveTo(0, -4.4 * k); ctx.lineTo(0, 4.4 * k); ctx.stroke();
+  }
+  function glyphShop(ctx, k) {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(-5 * k, -1.2 * k); ctx.lineTo(5 * k, -1.2 * k); ctx.lineTo(4 * k, 4.4 * k); ctx.lineTo(-4 * k, 4.4 * k); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6 * k;
+    ctx.beginPath(); ctx.arc(0, -1.6 * k, 2.4 * k, Math.PI, 0); ctx.stroke();
+  }
+  function glyphGroom(ctx, k) {
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.7 * k; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4.2 * k, -4.2 * k); ctx.lineTo(2.6 * k, 1.6 * k);
+    ctx.moveTo(-4.2 * k, 4.2 * k); ctx.lineTo(2.6 * k, -1.6 * k); ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(-4.2 * k, -4.2 * k, 1.5 * k, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(-4.2 * k, 4.2 * k, 1.5 * k, 0, Math.PI * 2); ctx.fill();
+  }
+  function glyphPark(ctx, k) { drawTree(ctx, 0, 1.4 * k, 6.2 * k, '#fff'); }
+  function glyphWater(ctx, k) {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(0, -5 * k); ctx.bezierCurveTo(2.6 * k, -1.6 * k, 4 * k, 0, 4 * k, 1.8 * k);
+    ctx.arc(0, 1.8 * k, 4 * k, 0, Math.PI); ctx.bezierCurveTo(-4 * k, 0, -2.6 * k, -1.6 * k, 0, -5 * k); ctx.fill();
+  }
+  function glyphMetro(ctx, k) {
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2 * k; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(0, 0, 4.4 * k, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-1.8 * k, -2.4 * k); ctx.lineTo(-1.8 * k, 2.4 * k); ctx.lineTo(1.8 * k, -2.4 * k); ctx.lineTo(1.8 * k, 2.4 * k); ctx.stroke();
+  }
+  const PLACE_GLYPH = { vet: glyphVet, shop: glyphShop, grooming: glyphGroom, park: glyphPark, water: glyphWater, metro: glyphMetro };
+  const PLACE_COLOR = { vet: '#B3261E', shop: '#8A5A2B', grooming: '#8A6CC7', park: '#1F6B4E', water: '#2C6E9B', metro: '#B3261E' };
 
   function hexA(hex, a) {
     const n = parseInt(hex.replace('#', ''), 16);
