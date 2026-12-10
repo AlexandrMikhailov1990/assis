@@ -223,16 +223,31 @@
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
   const BASE_OPTIONS = [
-    { id: 'demo', name: 'Демо-карта', desc: 'Схема района, работает офлайн и без ключей' },
-    { id: 'yandex', name: 'Яндекс Карты', desc: 'Нужен ключ JavaScript API и карт из Кабинета разработчика' },
-    { id: 'gis', name: '2ГИС', desc: 'Тайлы 2ГИС, для коммерческого использования — договор с 2GIS' },
-    { id: 'osm', name: 'OpenStreetMap', desc: 'Открытые данные, без ключа — удобно для проверки' }
+    { id: 'demo', name: 'Демо-карта', desc: 'Схема района, работает офлайн и без ключей', tag: 'по умолчанию' },
+    { id: 'osm', name: 'OpenStreetMap', desc: 'Открытые данные, без ключа и регистрации', tag: 'бесплатно' },
+    { id: 'yandex', name: 'Яндекс Карты', desc: 'Tiles API бесплатен: ключ за 2 минуты в кабинете разработчика', tag: 'бесплатно' },
+    { id: 'cartoLight', name: 'CARTO Positron', desc: 'Светлая подложка для меток, нужен бесплатный ключ', tag: 'бесплатно' },
+    { id: 'carto', name: 'CARTO Voyager', desc: 'Цветная подложка с подписями, бесплатный ключ', tag: 'бесплатно' },
+    { id: 'gis', name: '2ГИС', desc: 'Только по договору с 2GIS — платно', tag: 'платно' }
   ];
+
+  const BASE_HELP = {
+    yandex: {
+      text: 'Бесплатный Tiles API: 30 запросов в секунду, без суточного лимита. Откройте developer.tech.yandex.ru → «Подключить API» → Tiles API → скопируйте ключ. JavaScript API (25 000 запросов в сутки) не нужен.',
+      link: 'https://yandex.ru/maps-api/products/tiles-api'
+    },
+    carto: { text: 'Ключ бесплатный: до 5 млн тайлов в месяц для некоммерческого проекта. Нужен только e-mail.', link: 'https://carto.com/basemaps/apikey/' },
+    cartoLight: { text: 'Ключ бесплатный: до 5 млн тайлов в месяц для некоммерческого проекта. Нужен только e-mail.', link: 'https://carto.com/basemaps/apikey/' },
+    gis: { text: 'Тайлы 2ГИС без договора не отдаются — если карта не нужна для бизнеса, оставьте Яндекс или OpenStreetMap.', link: '' },
+    osm: { text: 'Ключ не нужен. Публичный сервер OSM держит небольшие проекты; при росте нагрузки лучше перейти на CARTO или свой сервер тайлов.', link: '' },
+    demo: { text: 'Своя схема района: ни сети, ни ключей, ни зависимостей.', link: '' }
+  };
+  const KEY_FIELD = { yandex: true, carto: true, cartoLight: true, gis: true, osm: false, demo: false };
 
   function updateBasemapLabel() {
     const id = S.settings.basemap || 'demo';
     const o = BASE_OPTIONS.find(x => x.id === id) || BASE_OPTIONS[0];
-    const short = { yandex: 'Яндекс Карты', gis: '2ГИС', osm: 'OpenStreetMap', demo: 'Демо-карта' }[id] || o.name;
+    const short = { yandex: 'Яндекс Карты', gis: '2ГИС', osm: 'OpenStreetMap', carto: 'CARTO Voyager', cartoLight: 'CARTO Positron', demo: 'Демо-карта' }[id] || o.name;
     const pill = $('#basemap-pill-label');
     if (pill) pill.textContent = short;
     const row = $('#set-basemap-name');
@@ -245,7 +260,13 @@
     if (!box) return;
     const has = prov && prov.attribution;
     box.classList.toggle('hidden', !has);
-    if (has) box.textContent = prov.attribution;
+    if (!has) { box.textContent = ''; return; }
+    if (!has) return;
+    if (prov.logo) {
+      box.innerHTML = `<a href="${prov.logo}" target="_blank" rel="noopener" class="map-logo">${prov.attribution}</a>`;
+    } else {
+      box.textContent = prov.attribution;
+    }
   }
 
   function tileStatus() {
@@ -277,18 +298,23 @@
     const list = $('#basemap-list');
     const current = S.settings.basemap || 'demo';
     list.innerHTML = BASE_OPTIONS.map(o => {
-      const badge = o.id === 'yandex' ? 'Я' : o.id === 'gis' ? '2Г' : o.id === 'osm' ? 'OSM' : 'ДЕМО';
+      const badge = { yandex: 'Я', gis: '2Г', osm: 'OSM', carto: 'CV', cartoLight: 'CP' }[o.id] || 'ДЕМО';
       return `<button class="basemap-opt ${o.id === current ? 'sel' : ''}" data-basemap="${o.id}">
         <span class="bm-badge ${o.id}">${badge}</span>
-        <span><b>${o.name}</b><small>${o.desc}</small></span>
+        <span><b>${o.name}${o.tag ? ` <i class="bm-tag ${o.tag === 'платно' ? 'paid' : ''}">${o.tag}</i>` : ''}</b><small>${o.desc}</small></span>
         <span class="bm-check"><svg><use href="#i-check"/></svg></span>
       </button>`;
     }).join('');
+
+    const syncHelp = (id) => {
+      const h = BASE_HELP[id] || BASE_HELP.demo;
+      $('#basemap-hint').innerHTML = h.text + (h.link ? ` <a href="${h.link}" target="_blank" rel="noopener">Открыть кабинет →</a>` : '');
+      $('#basemap-key-field').classList.toggle('hidden', !KEY_FIELD[id]);
+      $('#basemap-key').placeholder = id === 'yandex' ? 'например, apikey из Tiles API' : 'например, ключ с carto.com/basemaps/apikey';
+    };
     $('#basemap-key').value = S.settings.basemapKey || '';
-    $('#basemap-key-field').classList.toggle('hidden', current === 'demo' || current === 'osm');
-    $('#basemap-hint').textContent = current === 'gis'
-      ? 'Для продакшена 2GIS подключается через MapGL: ключ выдаётся в кабинете разработчика 2GIS.'
-      : 'Ключ хранится только на устройстве (демо-режим).';
+    syncHelp(current);
+
     // индикатор реальной загрузки для выбранного провайдера
     const statusBox = document.getElementById('basemap-status');
     if (statusBox) {
@@ -302,7 +328,7 @@
       S.settings.basemap = b.dataset.basemap;
       store.save();
       list.querySelectorAll('[data-basemap]').forEach(x => x.classList.toggle('sel', x === b));
-      $('#basemap-key-field').classList.toggle('hidden', ['demo', 'osm'].includes(b.dataset.basemap));
+      syncHelp(b.dataset.basemap);
       applyBasemap(true);
       closeModal('modal-basemap');
       const o = BASE_OPTIONS.find(x => x.id === b.dataset.basemap);
