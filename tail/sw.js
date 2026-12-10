@@ -1,5 +1,5 @@
 /* Офлайн-кэш приложения «Хвост Рядом» */
-const CACHE = 'tail-nearby-v2';
+const CACHE = 'tail-nearby-v4';
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './map.js', './app.js',
   './manifest.webmanifest', './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png'
@@ -10,10 +10,14 @@ self.addEventListener('install', event => {
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();
+    // если у пользователя открыта старая (сломанная) версия — перезагрузить её автоматически
+    const clients = await self.clients.matchAll({ type: 'window' });
+    clients.forEach(c => { try { c.navigate(c.url); } catch {} });
+  })());
 });
 
 self.addEventListener('fetch', event => {
