@@ -202,7 +202,7 @@ function tailRouter() {
 
     const token = A.newToken();
     q.createSession.run(token, ownerId, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
-    res.setHeader('Set-Cookie', A.sessionCookie(token));
+    res.setHeader('Set-Cookie', A.sessionCookie(token, req));
     const created = q.ownerById.get(ownerId);
     res.status(201).json({
       owner: { id: ownerId, email },
@@ -226,7 +226,7 @@ function tailRouter() {
     q.createSession.run(token, owner.id, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
     q.touchOwner.run(owner.id);
     q.cleanSessions.run();
-    res.setHeader('Set-Cookie', A.sessionCookie(token));
+    res.setHeader('Set-Cookie', A.sessionCookie(token, req));
     res.json({
       owner: { id: owner.id, email: owner.email },
       pets: mePets(owner.id),
@@ -239,7 +239,7 @@ function tailRouter() {
   r.post('/auth/logout', h((req, res) => {
     const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
     if (token) q.dropSession.run(token);
-    res.setHeader('Set-Cookie', A.clearCookie());
+    res.setHeader('Set-Cookie', A.clearCookie(req));
     res.json({ ok: true });
   }));
 
@@ -505,7 +505,7 @@ function tailRouter() {
     const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
     if (token) q.dropSession.run(token);
     q.dropAllSessions.run(owner.id);
-    res.setHeader('Set-Cookie', A.clearCookie());
+    res.setHeader('Set-Cookie', A.clearCookie(req));
     res.json({
       ok: true,
       text: 'Аккаунт удаляется. Данные стираются через 30 дней — до этого можно передумать и войти снова.',

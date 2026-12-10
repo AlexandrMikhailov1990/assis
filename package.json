@@ -8,6 +8,7 @@
     "dev": "node --watch src/server.js",
     "game": "node scripts/serve-game.js",
     "tail": "node scripts/serve-tail.js",
+    "tail:standalone": "node tail/src/server.js",
     "icons:tail": "node scripts/gen-tail-icons.js",
     "build:pages": "node scripts/build-pages.js"
   },

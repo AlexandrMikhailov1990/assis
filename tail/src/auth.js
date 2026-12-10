@@ -49,11 +49,22 @@ function parseCookies(header) {
   return out;
 }
 
-function sessionCookie(token, { maxAgeMs = SESSION_TTL_MS } = {}) {
-  const secure = process.env.NODE_ENV === 'production' || process.env.TAIL_SECURE_COOKIE === '1';
+/*
+ * Cookie должна лежать на том же пути, что и API: /api/tail (сервер отдаёт
+ * интерфейс по /tail/) или /api (самостоятельное приложение на своём домене).
+ * Путь вычисляется из запроса, иначе после входа браузер её не пришлёт.
+ */
+function cookiePath(req) {
+  return req.baseUrl && req.baseUrl.startsWith('/api/tail') ? '/api/tail' : '/';
+}
+
+function sessionCookie(token, req, { maxAgeMs = SESSION_TTL_MS } = {}) {
+  // По умолчанию Secure — только за HTTPS. NODE_ENV=production сам по себе не
+  // признак TLS: локальный `docker run` по http иначе теряет cookie.
+  const secure = process.env.TAIL_SECURE_COOKIE === '1';
   const parts = [
     `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
-    'Path=/api/tail',
+    `Path=${cookiePath(req)}`,
     'HttpOnly',
     'SameSite=Lax',
     `Max-Age=${Math.floor(maxAgeMs / 1000)}`,
@@ -62,8 +73,8 @@ function sessionCookie(token, { maxAgeMs = SESSION_TTL_MS } = {}) {
   return parts.join('; ');
 }
 
-function clearCookie() {
-  return `${SESSION_COOKIE}=; Path=/api/tail; HttpOnly; SameSite=Lax; Max-Age=0`;
+function clearCookie(req) {
+  return `${SESSION_COOKIE}=; Path=${cookiePath(req)}; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
 /* ---------- приблизительная зона ---------- */

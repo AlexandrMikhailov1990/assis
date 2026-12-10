@@ -4,3 +4,5 @@ data/*.db-*
 .env
 _site/
 .cache/
+tail/node_modules/
+tail/data/

@@ -6,7 +6,7 @@ const { channels, CHANNEL_IDS, getChannel } = require('./channels');
 const { VARIABLES, render } = require('./template');
 const { GAS_SCRIPT } = require('../public/email-providers');
 const sender = require('./sender');
-const { tailRouter } = require('./tail/api');
+const { tailRouter } = require('../tail/src/api');
 const scheduler = require('./scheduler');
 
 const app = express();

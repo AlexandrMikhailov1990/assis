@@ -1,0 +1,30 @@
+# Проверка, что приложение «Хвост Рядом» (tail/) по-прежнему самостоятельное:
+# тесты на его собственном сервере + сборка отдельного образа.
+name: Хвост Рядом — отдельное приложение
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tail/**'
+      - '.github/workflows/tail-images.yml'
+  pull_request:
+    paths:
+      - 'tail/**'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tail
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --omit=dev
+      - run: node scripts/test-api.js
+      - name: Собрать отдельный образ
+        run: docker build -t tail-nearby:test .

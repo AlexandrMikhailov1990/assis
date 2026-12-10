@@ -1,7 +1,9 @@
 /*
  * «Хвост Рядом» — база для аккаунтов, присутствия и переписки между владельцами.
  *
- * Отдельный файл SQLite (TAIL_DB_PATH), чтобы не мешать сервису рассылок.
+ * Отдельный файл SQLite (TAIL_DB_PATH). «Хвост Рядом» — самостоятельное
+ * приложение: папка tail/ содержит свой сервер, зависимости и Dockerfile,
+ * сервис рассылок (корень репозитория) от него не зависит.
  * В боевой версии таблицы переезжают в Postgres + PostGIS, а «кто рядом»
  * считается через Redis GEO / PostGIS ST_DWithin. Здесь — минимум для MVP.
  */
@@ -9,7 +11,7 @@ const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
 
-const dbPath = path.resolve(process.env.TAIL_DB_PATH || path.join(__dirname, '..', '..', 'data', 'tail.db'));
+const dbPath = path.resolve(process.env.TAIL_DB_PATH || path.join(__dirname, '..', 'data', 'tail.db'));
 // база содержит email и переписку: каталог 0700, файл 0600 — читает только владелец процесса
 fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
 
