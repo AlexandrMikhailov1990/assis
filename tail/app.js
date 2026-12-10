@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-10.6';
+  const BUILD = '2026-12-10.7';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -375,10 +375,70 @@
     }
   };
   map.onBackground = () => { map.selectedId = null; map.draw(); };
+  /* клиники + сервисные точки в одном списке */
+  function allPlaces() {
+    return D.CLINICS.map(c => ({ type: 'vet', ...c }))
+      .concat(D.PLACES.map(p => ({ ...p, type: p.type || p.kind })));
+  }
+  const PLACE_LABEL = {
+    vet: 'Ветклиника', shop: 'Зоомагазин', grooming: 'Груминг', park: 'Прогулка',
+    water: 'Вода', metro: 'Метро'
+  };
+  const PLACE_ICON = { vet: 'i-cross', shop: 'i-bag', grooming: 'i-scissors', park: 'i-tree', water: 'i-drop', metro: 'i-pin' };
+
+  /* показать окрестности в масштабе «дворы и улицы».
+     Для тайлов zoom = 2^z/65536 (так его считает drawTiles), для демо-схемы zoom — px на метр.
+     Карточка снизу занимает треть экрана, поэтому точки опускаем в верхнюю часть. */
+  function centerOn(lat, lng, tileZoom) {
+    const z = Math.max(13, Math.min(18, tileZoom || 16));
+    if (map.tiles) {
+      map.tilesZoom = z;
+      map.zoom = Math.pow(2, z) / 65536;
+    } else {
+      map.zoom = Math.max(0.18, Math.min(2.6, 0.95 * Math.pow(2, z - 15)));
+    }
+    map.center = { lat, lng };
+    const sheet = $('#map-sheet');
+    const sh = sheet ? Math.min(sheet.getBoundingClientRect().height, map.h * 0.45) : 0;
+    const top = 200, bottom = Math.max(top + 160, map.h - sh - 12);
+    const u = map.unproject(map.w / 2, (top + bottom) / 2);
+    map.center = { lat: 2 * lat - u.lat, lng: 2 * lng - u.lng };
+    map.draw();
+  }
+
+  /* места рядом: подбираем масштаб, при котором в кадре видно больше всего значков,
+     но не мельче «улицы» (z14 для тайлов). */
+  function fitPlaces(filter) {
+    const from = (GEO.real && USER) ? USER : DEMO_USER;
+    const list = allPlaces().filter(p => !filter || filter === 'all' || p.type === filter);
+    const sheet = $('#map-sheet');
+    const sh = sheet ? Math.min(sheet.getBoundingClientRect().height, map.h * 0.45) : 0;
+    const top = 200, bottom = Math.max(top + 160, map.h - sh - 12);
+    let best = { z: 15, n: -1 };
+    for (let z = 17; z >= (map.tiles ? 14 : 13); z--) {
+      const pxPerM = map.tiles
+        ? 256 * Math.pow(2, z) / (40075016 * Math.cos(from.lat * Math.PI / 180))
+        : 0.95 * Math.pow(2, z - 15);
+      const halfW = (map.w / 2 - 34) / pxPerM, halfH = (bottom - top) / 2 / pxPerM;
+      let n = 0;
+      list.forEach(p => {
+        const dy = Math.abs(p.lat - from.lat) * 110540;
+        const dx = Math.abs(p.lng - from.lng) * 111320 * Math.cos(from.lat * Math.PI / 180);
+        if (dx <= halfW * 0.94 && dy <= halfH * 0.9) n++;
+      });
+      if (n > best.n) best = { z, n };
+      if (n >= 6) break;
+    }
+    centerOn(from.lat, from.lng, best.z);
+  }
+  function openPlaceById(id) {
+    const p = allPlaces().find(x => x.id === id);
+    if (p) openPlace(p);
+  }
+  window.TailPlaces = { allPlaces, fitPlaces, openPlaceById, centerOn };
   map.onMarker = mk => {
     if (mk.kind === 'hazard') openHazardDetail(mk.ref);
-    else if (mk.kind === 'place') toast(`🌳 <b>${mk.ref.name}</b> · ${mk.ref.open}<br>${mk.ref.note}`, { icon: 'tree', time: 4200 });
-    else if (mk.kind === 'vet') toast(`✚ <b>${mk.ref.name}</b> · ${mk.ref.phone}`, { icon: 'cross', time: 4200 });
+    else if (mk.kind === 'place') openPlace(mk.ref);
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
   const BASE_OPTIONS = [
@@ -558,6 +618,12 @@
     }
   }));
 
+  /* второй ряд чипов — фильтр значков по типу */
+  $$('#place-chips .chip').forEach(chip => chip.addEventListener('click', () => {
+    $$('#place-chips .chip').forEach(c => c.classList.toggle('active', c === chip));
+    map.setPlaceFilter(chip.dataset.pfilter);
+    fitPlaces(chip.dataset.pfilter);
+  }));
   $('#btn-basemap').addEventListener('click', openBasemap);
   $('#btn-basemap-pill').addEventListener('click', openBasemap);
   $('#set-diag-row').addEventListener('click', () => {
@@ -1344,6 +1410,7 @@ nearbyMap.layers.dogs = true;
   function renderGuide() {
     renderToxins();
     renderClinics();
+    renderPlaces();
     renderFirstAid();
   }
   function renderToxins() {
@@ -1381,28 +1448,94 @@ nearbyMap.layers.dogs = true;
   });
   $$('#guide-tabs .seg').forEach(s => s.addEventListener('click', () => {
     $$('#guide-tabs .seg').forEach(x => x.classList.toggle('active', x === s));
-    ['toxins', 'clinics', 'firstaid'].forEach(p => $('#panel-' + p).classList.toggle('hidden', p !== s.dataset.gtab));
+    ['toxins', 'clinics', 'places', 'firstaid'].forEach(p => $('#panel-' + p).classList.toggle('hidden', p !== s.dataset.gtab));
   }));
-  function renderClinics() {
-    $('#clinic-list').innerHTML = D.CLINICS.map(c => `
+  function placeCard(p, extra) {
+    const kind = p.kind || p.type || 'park';
+    const tel = (p.phone || '').replace(/[^+\d]/g, '');
+    return `
       <div class="clinic-card">
         <div class="clinic-top">
-          <div><b>${c.name}</b><p>${c.address} · ~${c.distance} м</p><p class="clinic-note">${c.note}</p></div>
-          ${c.verified ? '<span class="verified">проверено</span>' : ''}
+          <div>
+            <b>${p.name}</b>
+            <p>${p.address}${p.metro ? ' · ' + p.metro : ''}</p>
+            <p class="clinic-note">${p.note || ''}</p>
+          </div>
+          <span class="place-tag ${kind}">${p.round ? '24/7' : (p.open || '')}</span>
         </div>
         <div class="clinic-actions">
-          <a class="call" href="tel:${c.phone.replace(/\s/g, '')}"><svg><use href="#i-phone"/></svg>${c.phone}</a>
-          <button class="map" data-vet="${c.id}"><svg><use href="#i-map"/></svg>На карте</button>
+          ${tel
+            ? `<a class="call" href="tel:${tel}"><svg><use href="#i-phone"/></svg>${p.phone}</a>`
+            : `<button class="call muted" data-place-open="${p.id}"><svg><use href="#i-pin"/></svg>Подробнее</button>`}
+          <button class="map" data-place-map="${p.id}"><svg><use href="#i-map"/></svg>На карте</button>
         </div>
-      </div>`).join('');
-    $$('#clinic-list [data-vet]').forEach(b => b.addEventListener('click', () => {
-      const c = D.CLINICS.find(x => x.id === b.dataset.vet);
+      </div>`;
+  }
+  function bindPlaceCards(root) {
+    $$(root + ' [data-place-map]').forEach(b => b.addEventListener('click', () => {
+      const p = allPlaces().find(x => x.id === b.dataset.placeMap);
+      if (!p) return;
       goto('map');
-      setTimeout(() => map.flyTo(c.lat, c.lng, 5), 120);
-      toast(`${c.name} · ${c.hours}`, { icon: 'cross', stack: '#toast-stack', time: 3200 });
+      setTimeout(() => { map.setPlaceFilter('all'); map.flyTo(p.lat, p.lng, 5); }, 120);
+      toast(`${p.name} · ${p.open || ''}`, { icon: 'pin', stack: '#toast-stack', time: 3200 });
     }));
+    $$(root + ' [data-place-open]').forEach(b => b.addEventListener('click', () => {
+      const p = allPlaces().find(x => x.id === b.dataset.placeOpen);
+      if (p) openPlace(p);
+    }));
+  }
+  function renderClinics() {
+    $('#clinic-list').innerHTML = D.CLINICS.map(c => placeCard(c)).join('');
+    bindPlaceCards('#clinic-list');
     $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
   }
+  let placeTab = 'all';
+  function renderPlaces() {
+    const list = allPlaces().filter(p => p.type !== 'vet')
+      .filter(p => placeTab === 'all' || p.type === placeTab);
+    $('#place-list').innerHTML = list.length
+      ? list.map(p => placeCard(p)).join('')
+      : '<p class="empty-note">Пока нет мест в этой категории.</p>';
+    bindPlaceCards('#place-list');
+  }
+  $$('#place-tabs .seg').forEach(b => b.addEventListener('click', () => {
+    placeTab = b.dataset.ptab;
+    $$('#place-tabs .seg').forEach(x => x.classList.toggle('active', x === b));
+    renderPlaces();
+  }));
+  $('#btn-suggest-place').onclick = () => toast('Заявка отправлена. Место появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
+
+  /* карточка места поверх карты */
+  let placeRef = null;
+  function openPlace(p) {
+    placeRef = p;
+    const kind = p.kind || p.type || 'park';
+    $('#place-kind').textContent = (PLACE_LABEL[kind] || 'Место') + (p.round ? ' · круглосуточно' : '');
+    $('#place-name').textContent = p.name;
+    const tel = (p.phone || '').replace(/[^+\d]/g, '');
+    $('#place-body').innerHTML = `
+      <div class="place-rows">
+        <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || 'Москва, Хамовники'}</small></div></div>
+        <div class="place-row"><svg><use href="#i-clock"/></svg><div><b>${p.open || 'уточняется'}</b><small>часы работы</small></div></div>
+        ${p.phone ? `<div class="place-row"><svg><use href="#i-phone"/></svg><div><b>${p.phone}</b><small>телефон</small></div></div>` : ''}
+        ${p.note ? `<p class="place-note">${p.note}</p>` : ''}
+        ${p.verified ? '<p class="place-verified">Проверено сообществом</p>' : ''}
+      </div>`;
+    const call = $('#place-call');
+    call.style.display = tel ? '' : 'none';
+    call.setAttribute('href', 'tel:' + tel);
+    call.innerHTML = `<svg><use href="#i-phone"/></svg> ${p.phone || 'Позвонить'}`;
+    openModal('modal-place');
+  }
+  $('#place-onmap').addEventListener('click', () => {
+    closeModal('modal-place');
+    const p = placeRef;
+    if (!p) return;
+    goto('map');
+    map.setPlaceFilter('all');
+    setTimeout(() => map.flyTo(p.lat, p.lng, 5), 160);
+  });
+
   function renderFirstAid() {
     $('#firstaid-list').innerHTML = FIRST_AID.map((f, i) => `
       <div class="fa-card">
@@ -1495,6 +1628,7 @@ nearbyMap.layers.dogs = true;
     $('#map-greeting').textContent = greeting();
     $('#map-dog-avatar').textContent = S.pet.avatar;
     map.setData({ hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS, dogs: [], user: USER });
+    if (!S.settings.geoAsked || !GEO.real) setTimeout(() => fitPlaces('all'), 260);
     map.centerOn(USER.lat - 0.0011, USER.lng, 0.95);
     map.start();
     // контейнер мог быть ещё не измерен (шрифты/анимация/старый iOS) — доводим размер

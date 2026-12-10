@@ -36,8 +36,13 @@
   const HAZARD_ORDER = ['bait', 'glass', 'dog', 'manhole', 'construction'];
 
   const PLACE_TYPES = {
-    park: { id: 'park', label: 'Dog-friendly место', icon: '🌳', color: '#1F6B4E', bg: '#E4F3EA' },
-    vet: { id: 'vet', label: 'Ветеринарка 24/7', icon: '✚', color: '#B3261E', bg: '#FBE9E7' }
+    all: { id: 'all', label: 'Все места', icon: '📍', color: '#1F6B4E', bg: '#E4F3EA' },
+    vet: { id: 'vet', label: 'Ветклиники', icon: '✚', color: '#B3261E', bg: '#FBE9E7', plural: 'ветклиники' },
+    shop: { id: 'shop', label: 'Зоомагазины', icon: '🛍', color: '#8A5A2B', bg: '#F6EADF', plural: 'зоомагазины' },
+    grooming: { id: 'grooming', label: 'Груминг', icon: '✂', color: '#8A6CC7', bg: '#EFEAF9', plural: 'груминг' },
+    park: { id: 'park', label: 'Площадки и парки', icon: '🌳', color: '#1F6B4E', bg: '#E4F3EA', plural: 'парки' },
+    water: { id: 'water', label: 'Вода', icon: '💧', color: '#2C6E9B', bg: '#E4EFF7', plural: 'вода' },
+    metro: { id: 'metro', label: 'Метро', icon: 'Ⓜ', color: '#B3261E', bg: '#FBE9E7', plural: 'метро' }
   };
 
   /* Токсичные продукты. level: 1 — умеренно, 2 — высоко, 3 — смертельно */
@@ -141,26 +146,131 @@
   ];
 
   /* Ветеринарные клиники 24/7 (демо-база, наполняется вручную, далее краудсорсинг с модерацией) */
+  /* ============ Реальные объекты района Хамовники (Москва) ============
+     Координаты получены геокодированием адресов (Nominatim/OSM), телефоны и часы
+     работы — с сайтов клиник и сетей. Данные сообщества: перед визитом уточняйте
+     по телефону, особенно круглосуточность. */
+
   const CLINICS = [
     {
-      id: 'vet-kham', name: 'Хамовники Вет 24/7', address: 'ул. Льва Толстого, 14', phone: '+7 495 123-45-67',
-      hours: 'круглосуточно', verified: true, distance: 420, lat: 55.7348, lng: 37.5852, note: 'Терапия, хирургия, рентген, кислородная камера'
+      id: 'vet-biovet', name: 'Био-Вет Спортивная', kind: 'vet', open: 'круглосуточно', round: true,
+      address: 'ул. Доватора, 3 (цокольный этаж)', metro: 'Спортивная · 500 м',
+      phone: '+7 495 989-16-05', site: 'https://www.bio-vet.ru', verified: true,
+      note: 'Круглосуточно, стационар, рентген и УЗИ; вход со стороны 3-й Фрунзенской',
+      lat: 55.7246112, lng: 37.5706811
     },
     {
-      id: 'vet-vetcity', name: 'Ветсити на Плющихе', address: 'ул. Плющиха, 22', phone: '+7 495 098-76-54',
-      hours: 'круглосуточно', verified: true, distance: 890, lat: 55.7372, lng: 37.5798, note: 'Неотложная помощь, анализ на токсины'
+      id: 'vet-mosvet24', name: 'МосВет24', kind: 'vet', open: 'круглосуточно', round: true,
+      address: 'Большой Саввинский пер., 12с18', metro: 'Спортивная · 1 км',
+      phone: '+7 495 088-49-27', site: 'https://mosvet24.ru', verified: true,
+      note: 'Круглосуточно, вызов врача на дом, анализы, стационар',
+      lat: 55.7337876, lng: 37.5638667
     },
     {
-      id: 'vet-bely', name: 'Белый Клык · Хамовники', address: 'Комсомольский пр-т, 5', phone: '+7 495 555-21-03',
-      hours: 'круглосуточно', verified: true, distance: 1450, lat: 55.7312, lng: 37.5910, note: 'Реанимация, стационар, УЗИ'
+      id: 'vet-shilkin', name: 'Центр доктора Шилкина', kind: 'vet', open: '09:00–23:00', round: false,
+      address: 'ул. Бурденко, 11А стр. 1', metro: 'Спортивная · 900 м',
+      phone: '+7 495 162-85-48', site: 'https://eyevet.ru', verified: true,
+      note: 'Центр ветеринарной офтальмологии, стационар и УЗИ; по записи',
+      lat: 55.7384064, lng: 37.5804314
+    },
+    {
+      id: 'vet-vv', name: 'Ветклиника V&V', kind: 'vet', open: '10:00–22:00', round: false,
+      address: 'Малый Левшинский пер., 3 (цоколь)', metro: 'Парк культуры · 600 м',
+      phone: '+7 965 234-00-74', site: 'https://vetclinicaviv.ru', verified: true,
+      note: 'УЗИ и эхокардиография, дневной стационар, только по записи',
+      lat: 55.7412340, lng: 37.5898221
+    },
+    {
+      id: 'vet-kham', name: 'Ветклиника Хамовники', kind: 'vet', open: '09:00–23:00', round: false,
+      address: 'Комсомольский пр-т, 41', metro: 'Фрунзенская · 800 м',
+      phone: '+7 495 131-34-23', site: 'https://mosvethelp.ru', verified: false,
+      note: 'Терапия, хирургия, стоматология, груминг и стационар',
+      lat: 55.7210279, lng: 37.5748372
+    },
+    {
+      id: 'vet-bk-presnya', name: 'Белый Клык · Пресня', kind: 'vet', open: '09:00–21:00', round: false,
+      address: 'ул. Красная Пресня, 6/2', metro: 'Краснопресненская · 2 км',
+      phone: '+7 967 255-32-90', site: 'https://bkvet.ru', verified: true,
+      note: 'Сеть «Белый Клык»; круглосуточный госпиталь — в Крылатском, ул. Крылатская, 5',
+      lat: 55.7607000, lng: 37.5569000
     }
   ];
 
+  /* Магазины, груминг, площадки и прочее, что нужно на прогулке.
+     type: shop | grooming | park | water | metro */
   const PLACES = [
-    { id: 'park-trubeck', type: 'park', name: 'Парк Трубецких', address: 'Усачёвский пер.', lat: 55.7358, lng: 37.5802, open: '06:00–23:00', note: 'Свободный выгул до 11:00, есть фонтан' },
-    { id: 'park-dog', type: 'park', name: 'Площадка для собак', address: 'Фрунзенская наб., 12', lat: 55.7318, lng: 37.5888, open: 'круглосуточно', note: 'Забор 1,5 м, тренажёры, освещение' },
-    { id: 'park-dev', type: 'park', name: 'Новодевичьи пруды', address: 'Б. Пироговская, 8', lat: 55.7285, lng: 37.5850, open: 'круглосуточно', note: 'Вода и утки, поводок обязателен' },
-    { id: 'park-skver', type: 'park', name: 'Сквер у метро', address: 'Фрунзенская', lat: 55.7386, lng: 37.5890, open: 'круглосуточно', note: 'Урны, питьевой фонтан' }
+    {
+      id: 'shop-4lapy', type: 'shop', name: 'Четыре Лапы', kind: 'shop',
+      address: 'Комсомольский пр-т, 32 к2 (ЖК «Камелот»)', metro: 'Фрунзенская · 5 мин',
+      open: '10:00–22:00', phone: '+7 800 770-00-22', site: 'https://4lapy.ru/shops/r567/',
+      note: 'Корма, амуниция, вет. аптека, птицы и грызуны', lat: 55.7250752, lng: 37.5765993
+    },
+    {
+      id: 'shop-bethoven', type: 'shop', name: 'Бетховен', kind: 'shop',
+      address: 'Комсомольский пр-т, 29', metro: 'Фрунзенская · 3 мин',
+      open: '10:00–22:00', phone: '+7 495 120-22-11', site: 'https://www.bethowen.ru',
+      note: 'Зоомагазин сети, вет. аптека; вход с животными', lat: 55.7250254, lng: 37.5801659
+    },
+    {
+      id: 'shop-4lapy-smol', type: 'shop', name: 'Четыре Лапы · Смоленский Пассаж', kind: 'shop',
+      address: 'Смоленская пл., 3', metro: 'Смоленская · 200 м',
+      open: '10:00–22:00', phone: '+7 800 770-00-22', site: 'https://4lapy.ru',
+      note: 'Большой ассортимент, доставка в день заказа', lat: 55.7472000, lng: 37.5813000
+    },
+    {
+      id: 'shop-bethoven-plyush', type: 'shop', name: 'Бетховен · Плющиха', kind: 'shop',
+      address: 'ул. Плющиха, 22', metro: 'Смоленская · 1,2 км',
+      open: '10:00–22:00', phone: '+7 495 120-22-11', site: 'https://www.bethowen.ru',
+      note: 'Корма и ветпрепараты, самовывоз за 30 минут', lat: 55.7430422, lng: 37.5777398
+    },
+    {
+      id: 'groom-businka', type: 'grooming', name: 'Businka Хамовники', kind: 'grooming',
+      address: 'ул. Усачёва, 15А (вход с улицы)', metro: 'Спортивная · 400 м',
+      open: '10:00–22:00', phone: '+7 900 151-53-33', site: 'https://businka.pet/hamovniki',
+      note: 'Груминг собак и кошек, онлайн-запись, видеокамера в салоне', lat: 55.7257394, lng: 37.5700900
+    },
+    {
+      id: 'groom-figaro', type: 'grooming', name: 'Figaro Petmart & SPA', kind: 'grooming',
+      address: 'Фрунзенская наб., 26 (1 этаж)', metro: 'Фрунзенская · 600 м',
+      open: '11:00–22:00', phone: '+7 929 977-45-07', site: 'https://figaro-petmart.com',
+      note: 'Стрижка, тримминг, ультразвуковая чистка зубов, бутик', lat: 55.7244950, lng: 37.5883453
+    },
+    {
+      id: 'groom-gnom', type: 'grooming', name: 'Пушистый гном', kind: 'grooming',
+      address: '2-я Фрунзенская ул., 10 к2 (цоколь)', metro: 'Фрунзенская · 300 м',
+      open: '10:00–21:00', phone: '+7 965 177-90-99', site: '',
+      note: 'Груминг, тримминг, подготовка к выставке; по записи', lat: 55.7239128, lng: 37.5823813
+    },
+    {
+      id: 'groom-sobakin', type: 'grooming', name: 'Sobakin', kind: 'grooming',
+      address: 'ул. Усачёва, 62 (цоколь, вход со двора)', metro: 'Спортивная · 1,1 км',
+      open: '10:00–20:00', phone: '', site: '',
+      note: 'Груминг и товары для собак', lat: 55.7249899, lng: 37.5631147
+    },
+    {
+      id: 'park-trubeck', type: 'park', name: 'Усадьба Трубецких', kind: 'park',
+      address: 'Усачёвский пер., вл. 1', metro: 'Фрунзенская · 10 мин',
+      open: '06:00–23:00', phone: '', site: '',
+      note: 'Свободный выгул до 11:00, пруды, фонтан, много тени', lat: 55.7287379, lng: 37.5769502
+    },
+    {
+      id: 'park-dog-frunz', type: 'park', name: 'Площадка для выгула', kind: 'park',
+      address: 'Фрунзенская наб., у дома 12', metro: 'Фрунзенская · 700 м',
+      open: 'круглосуточно', phone: '', site: '',
+      note: 'Огороженная площадка: забор, снаряды, освещение', lat: 55.7254000, lng: 37.5852000
+    },
+    {
+      id: 'water-frunz', type: 'water', name: 'Питьевой фонтан', kind: 'water',
+      address: 'Фрунзенская наб., у сцены', metro: 'Фрунзенская · 500 м',
+      open: 'летом', phone: '', site: '',
+      note: 'Вода для собаки и урны рядом', lat: 55.7253500, lng: 37.5833000
+    },
+    {
+      id: 'metro-frunz', type: 'metro', name: 'м. Фрунзенская', kind: 'metro',
+      address: 'выход к Комсомольскому пр-ту', metro: '', open: '05:30–01:00',
+      phone: '', site: '', note: 'Ориентир для встреч и такси с собакой',
+      lat: 55.7260000, lng: 37.5872000
+    }
   ];
 
   const NEARBY_DOGS = [

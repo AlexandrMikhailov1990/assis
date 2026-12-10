@@ -57,6 +57,10 @@
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 19h16"/></symbol>
     <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 3 5 14h4l-3 6h12l-3-6h4L12 3Z"/><path d="M12 20v2"/></symbol>
     <symbol id="i-cross" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M4 8h16l-1.6 12H5.6L4 8Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></symbol>
+    <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><path d="M8 8l12 10M8 16 20 6"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3c3.5 4 6 7 6 10a6 6 0 0 1-12 0c0-3 2.5-6 6-10Z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4"/><path d="M12 7.6V12l3 2"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.9 6.2.8-4.6 4.4 1.2 6.4L12 17.4 6.4 20.5l1.2-6.4L3 9.7l6.2-.8L12 3Z"/></symbol>
   </defs>
 </svg>
@@ -86,9 +90,16 @@
 
     <div class="chips-row" id="layer-chips">
       <button class="chip active" data-layer="hazards"><span><svg><use href="#i-warn"/></svg></span> Опасности</button>
-      <button class="chip active" data-layer="places"><span><svg><use href="#i-tree"/></svg></span> Dog-friendly</button>
-      <button class="chip active" data-layer="vets"><span><svg><use href="#i-cross"/></svg></span> Вет 24/7</button>
+      <button class="chip active" data-layer="places"><span><svg><use href="#i-pin"/></svg></span> Места рядом</button>
       <button class="chip" data-layer="dogs"><span><svg><use href="#i-paw"/></svg></span> Рядом гуляют</button>
+    </div>
+    <div class="chips-row chips-places" id="place-chips">
+      <button class="chip chip-sm active" data-pfilter="all">Все места</button>
+      <button class="chip chip-sm" data-pfilter="vet"><span><svg><use href="#i-cross"/></svg></span> Ветклиники</button>
+      <button class="chip chip-sm" data-pfilter="shop"><span><svg><use href="#i-bag"/></svg></span> Зоомагазины</button>
+      <button class="chip chip-sm" data-pfilter="grooming"><span><svg><use href="#i-scissors"/></svg></span> Груминг</button>
+      <button class="chip chip-sm" data-pfilter="park"><span><svg><use href="#i-tree"/></svg></span> Площадки</button>
+      <button class="chip chip-sm" data-pfilter="water"><span><svg><use href="#i-drop"/></svg></span> Вода</button>
     </div>
 
     <button class="basemap-pill" id="btn-basemap-pill">
@@ -128,6 +139,9 @@
       <span><i style="background:#5B4B8A"></i>собака</span>
       <span><i style="background:#1F6B4E"></i>люк</span>
       <span><i style="background:#8A5A2B"></i>стройка</span>
+      <span><b style="color:#B3261E">✚</b>вет</span>
+      <span><b style="color:#8A5A2B">▾</b>магазин</span>
+      <span><b style="color:#8A6CC7">✂</b>груминг</span>
     </div>
 
     <div class="sheet map-sheet" id="map-sheet">
@@ -295,7 +309,8 @@
 
     <div class="seg-row tabs" id="guide-tabs">
       <button class="seg active" data-gtab="toxins">Токсины</button>
-      <button class="seg" data-gtab="clinics">Клиники 24/7</button>
+      <button class="seg" data-gtab="clinics">Клиники</button>
+      <button class="seg" data-gtab="places">Магазины</button>
       <button class="seg" data-gtab="firstaid">Первая помощь</button>
     </div>
 
@@ -309,11 +324,23 @@
 
     <div class="guide-panel hidden" id="panel-clinics">
       <div class="emergency-call">
-        <div><b>Экстренная линия</b><p>Круглосуточная консультация ветеринара</p></div>
-        <a class="btn-danger" href="tel:+74951234567"><svg><use href="#i-phone"/></svg> Позвонить</a>
+        <div><b>Био-Вет 24/7</b><p>Круглосуточная клиника в 500 м · Доватора, 3</p></div>
+        <a class="btn-danger" href="tel:+74959891605"><svg><use href="#i-phone"/></svg> Позвонить</a>
       </div>
       <div class="clinic-list" id="clinic-list"></div>
       <button class="btn-ghost wide" id="btn-suggest-clinic"><svg><use href="#i-plus"/></svg> Предложить клинику (модерация)</button>
+    </div>
+
+    <div class="guide-panel hidden" id="panel-places">
+      <div class="seg-row small" id="place-tabs">
+        <button class="seg active" data-ptab="all">Все</button>
+        <button class="seg" data-ptab="shop">Магазины</button>
+        <button class="seg" data-ptab="grooming">Груминг</button>
+        <button class="seg" data-ptab="park">Площадки</button>
+      </div>
+      <div class="clinic-list" id="place-list"></div>
+      <button class="btn-ghost wide" id="btn-suggest-place"><svg><use href="#i-plus"/></svg> Добавить место (модерация)</button>
+      <p class="data-note">Адреса и телефоны — из открытых источников (OSM, сайты клиник и сетей). Перед визитом уточните по телефону.</p>
     </div>
 
     <div class="guide-panel hidden" id="panel-firstaid">
@@ -513,6 +540,20 @@
     <button class="btn-primary wide" id="wd-save-route"><svg><use href="#i-route"/></svg> Сохранить как безопасный маршрут</button>
   </div>
 </div>
+<div class="modal" id="modal-place" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow" id="place-kind">Место</span><h2 id="place-name">—</h2></div>
+      <button class="icon-btn" data-close="modal-place" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div id="place-body"></div>
+    <div class="clinic-actions">
+      <a class="call" id="place-call" href="tel:"><svg><use href="#i-phone"/></svg> Позвонить</a>
+      <button class="map" id="place-onmap"><svg><use href="#i-map"/></svg> На карте</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="modal-toxin" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
