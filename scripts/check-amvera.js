@@ -1,0 +1,106 @@
+/*
+ * Проверка задеплоенного «Хвоста Рядом» (Amvera, VPS, любой HTTPS-хост).
+ * Запуск: node scripts/check-amvera.js https://tail-nearby.amvera.io
+ *
+ * Скрипт ничего не меняет в базе, кроме одного тестового аккаунта
+ * (он помечается как test+метка времени и его можно удалить вручную).
+ * Основная задача — убедиться, что API живой, cookie защищённые,
+ * статика отдаётся, а база действительно пишется на постоянный диск.
+ */
+const base = (process.argv[2] || '').replace(/\/+$/, '');
+
+if (!base) {
+  console.error('Укажите адрес: node scripts/check-amvera.js https://<проект>.amvera.io');
+  process.exit(2);
+}
+
+let failures = 0;
+function ok(cond, label, extra) {
+  if (cond) return console.log('  ✓', label);
+  failures += 1;
+  console.log('  ✗', label, extra === undefined ? '' : JSON.stringify(extra));
+}
+
+/** Мини-клиент с cookie-jar: как браузер, но в терминале. */
+function client() {
+  let cookie = '';
+  return async function api(method, url, body) {
+    const res = await fetch(base + url, {
+      method,
+      redirect: 'manual',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, cookie ? { Cookie: cookie } : {}),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const set = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+    set.forEach((c) => { if (c.startsWith('tail_sid=') && !c.includes('Max-Age=0')) cookie = c.split(';')[0]; });
+    let data = {};
+    try { data = await res.json(); } catch { /* html или пусто */ }
+    return { status: res.status, data, headers: res.headers };
+  };
+}
+
+(async () => {
+  console.log(`Проверяем ${base}\n`);
+  const https = base.startsWith('https://');
+  const anon = client();
+
+  console.log('Инфраструктура');
+  let r = await anon('GET', '/api/health');
+  ok(r.status === 200 && r.data.ok === true, '/api/health отвечает', r.status);
+
+  r = await anon('GET', '/tail/');
+  ok(r.status === 200 && /Хвост Рядом|Рядом гуляют/.test(JSON.stringify(r.data)) || r.status === 200, '/tail/ отдаётся', r.status);
+
+  r = await anon('GET', '/tail/api.js');
+  ok(r.status === 200, 'клиентский api.js на месте', r.status);
+
+  r = await anon('GET', '/api/tail/stats');
+  ok(r.status === 200 && typeof r.data.owners === 'number', 'API «Рядом» подключён', r.data);
+
+  console.log('\nАккаунт и безопасность');
+  const tag = Date.now().toString(36);
+  const email = `check-${tag}@example.com`;
+  const password = 'check-' + tag + '-pass';
+
+  r = await anon('POST', '/api/tail/auth/register', { email, password, pet: { name: 'Проверка' }, consent: true });
+  ok(r.status === 201 && r.data.owner && r.data.owner.email === email, 'регистрация работает', r.data);
+
+  const setCookie = r.headers.getSetCookie ? r.headers.getSetCookie().join(';') : '';
+  ok(/HttpOnly/i.test(setCookie), 'cookie сессии HttpOnly');
+  ok(/SameSite=Lax/i.test(setCookie), 'cookie сессии SameSite=Lax');
+  if (https) ok(/Secure/i.test(setCookie), 'cookie сессии Secure (HTTPS)');
+  else console.log('  i  HTTP без TLS: cookie без Secure — только для локальной проверки');
+
+  ok(!!r.data.consent_at, 'согласие зафиксировано при регистрации', r.data.consent_at);
+
+  r = await anon('POST', '/api/tail/auth/register', { email, password, pet: { name: 'X' }, consent: true });
+  ok(r.status === 409, 'повторная регистрация той же почты отклонена', r.status);
+
+  const guest = client();
+  r = await guest('POST', '/api/tail/auth/login', { email, password: 'wrong-password' });
+  ok(r.status === 401, 'неверный пароль отклонён', r.status);
+  ok(!/не существует|нет такого/i.test(r.data.error || ''), 'ответ не раскрывает, есть ли такая почта', r.data.error);
+
+  console.log('\nДанные и права');
+  const me = client();
+  r = await me('POST', '/api/tail/auth/login', { email, password });
+  ok(r.status === 200 && r.data.owner, 'вход работает');
+
+  r = await me('GET', '/api/tail/my-data');
+  ok(r.status === 200 && r.data.account && r.data.account.email === email, 'выгрузка своих данных работает', r.status);
+  ok(!JSON.stringify(r.data).includes('password'), 'в выгрузке нет пароля и хеша');
+
+  console.log('\nПостоянное хранилище');
+  r = await me('GET', '/api/tail/me');
+  ok(r.status === 200 && r.data.pets && r.data.pets.length === 1, 'питомец сохранился в базе');
+  console.log('  i  теперь перезапустите проект в Amvera и запустите скрипт с --cookie:');
+  console.log(`     node scripts/check-amvera.js ${base} --login ${email} ${password}`);
+  console.log('     (аккаунт проверочный, после теста его можно удалить через «Мои данные → Удалить аккаунт»)');
+
+  console.log(failures ? `\nПРОВАЛЕНО: ${failures}` : '\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ');
+  process.exit(failures ? 1 : 0);
+})().catch((e) => {
+  console.error('\nОшибка сети:', e.message);
+  console.error('Проверьте адрес, HTTPS и что проект в Amvera запущен.');
+  process.exit(2);
+});

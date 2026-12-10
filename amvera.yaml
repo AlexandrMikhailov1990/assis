@@ -1,0 +1,13 @@
+# «Хвост Рядом» на Amvera Cloud (РФ, данные в Москве)
+# Постоянное хранилище монтируется в /data — там обе базы SQLite.
+meta:
+  environment: docker
+  toolchain:
+    name: docker
+    version: latest
+build:
+  dockerfile: Dockerfile
+  skip: false
+run:
+  persistenceMount: /data
+  containerPort: 3000

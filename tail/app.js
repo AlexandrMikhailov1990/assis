@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-11.4';
+  const BUILD = '2026-12-11.5';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -1249,6 +1249,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     unread: 0,
     lastNearbyAt: 0,
     token: null,          // метка сессии: меняется при входе/выходе
+    deleteRequestedAt: null, // запрос на удаление аккаунта (30 дней на отмену)
     pollTimer: null,
     chatTimer: null,
   };
@@ -1400,6 +1401,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!authed) {
       $$('#acc-tabs .seg').forEach(b => b.classList.toggle('active', b.dataset.atab === accTab));
       $('#acc-register-only').classList.toggle('hidden', accTab !== 'register');
+      $('#acc-consent-row').classList.toggle('hidden', accTab !== 'register');
       $('#acc-submit-label').textContent = accTab === 'register' ? 'Создать аккаунт' : 'Войти';
       $('#acc-password').setAttribute('autocomplete', accTab === 'register' ? 'new-password' : 'current-password');
       $('#acc-mode-note').innerHTML = API.isDemo
@@ -1467,16 +1469,23 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const password = $('#acc-password').value;
     if (!email) { toast('Введите email', { icon: 'warn', kind: 'warn' }); $('#acc-email').focus(); return; }
     if (password.length < 8) { toast('Пароль короче 8 символов', { icon: 'warn', kind: 'warn' }); $('#acc-password').focus(); return; }
+    if (accTab === 'register' && !$('#acc-consent').checked) {
+      toast('Нужно согласие на обработку персональных данных', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 4200 });
+      $('#acc-consent-row').classList.add('nudge');
+      setTimeout(() => $('#acc-consent-row').classList.remove('nudge'), 1600);
+      return;
+    }
     const btn = $('#btn-acc-submit');
     accBusy = true;
     btn.disabled = true;
     const req = accTab === 'register'
-      ? API.register(email, password, { name: $('#acc-pet-name').value.trim() || S.pet.name, breed: $('#acc-pet-breed').value.trim() || S.pet.breed, gender: S.pet.gender, avatar: accAvatar })
+      ? API.register(email, password, { name: $('#acc-pet-name').value.trim() || S.pet.name, breed: $('#acc-pet-breed').value.trim() || S.pet.breed, gender: S.pet.gender, avatar: accAvatar }, $('#acc-consent').checked)
       : API.login(email, password);
     req.then(res => {
       relay.owner = res.owner;
       relay.pets = res.pets || [];
       relay.lastNearbyAt = 0;
+      relay.deleteRequestedAt = res.delete_requested_at || null;
       relay.token = 's' + Date.now();
       accPetId = relay.pets[0] ? relay.pets[0].id : null;
       $('#acc-password').value = '';
@@ -1486,7 +1495,13 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       renderAccount();
       fetchThreads();
       startRelayPolling();
-      toast(accTab === 'register' ? `Аккаунт создан · ${relay.owner.email}` : `С возвращением, ${relay.owner.email}`, { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby', time: 4200 });
+      if (res.consent_at == null) {
+        // аккаунт создан до появления согласия: предлагаем дать его явно
+        relay.needsConsent = true;
+        setTimeout(() => { openDataScreen(); toast('Подтвердите согласие на обработку данных', { icon: 'shield', kind: 'warn', stack: '#toast-stack-nearby', time: 4600 }); }, 500);
+      } else {
+        toast(accTab === 'register' ? `Аккаунт создан · ${relay.owner.email}` : `С возвращением, ${relay.owner.email}`, { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby', time: 4200 });
+      }
       if (isNearbyOn()) syncPresenceOnServer(S.nearbyDuration);
     }).catch(err => {
       toast(err.message || 'Не получилось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
@@ -1527,6 +1542,167 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     });
     $('#acc-threads').addEventListener('click', () => { closeModal('modal-account'); openThreads(); });
     $('#set-account-row').addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
+  })();
+
+  /* ================= данные и приватность (152-ФЗ) ================= */
+  /** Тексты документов. Версия должна совпадать с CONSENT_VERSION на сервере. */
+  const DOCS = {
+    privacy: {
+      title: 'Политика обработки ПДн',
+      html: `
+        <p class="doc-meta">Редакция от 10.12.2026</p>
+        <h3>1. Кто оператор</h3>
+        <p>Оператор — владелец приложения «Хвост Рядом» (${location.host}). Контакт для запросов по персональным данным: <a href="mailto:privacy@tail-nearby.ru">privacy@tail-nearby.ru</a>.</p>
+        <h3>2. Какие данные обрабатываются</h3>
+        <ul>
+          <li>email и пароль (хранится только как scrypt-хеш);</li>
+          <li>витрина питомца: кличка, порода, пол, аватар, публичная заметка;</li>
+          <li>приблизительная зона ~200 м (центр ячейки сетки, без точного адреса) и срок статуса «открыт к компании»;</li>
+          <li>переписка между владельцами: текст сообщений, стикеры, время;</li>
+          <li>жалобы и блокировки.</li>
+        </ul>
+        <p>Точные координаты, адреса, телефоны и данные о здоровье человека не собираются. Заметки о страхах и агрессии питомца доступны только владельцу.</p>
+        <h3>3. Зачем</h3>
+        <ul>
+          <li>регистрация и вход в аккаунт — исполнение договора (п. 5 ч. 1 ст. 6 152-ФЗ);</li>
+          <li>показ соседей рядом и переписка — исполнение договора;</li>
+          <li>модерация и безопасность — законный интерес и обязанность оператора (ст. 18.1, 21 152-ФЗ).</li>
+        </ul>
+        <h3>4. Сроки хранения</h3>
+        <ul>
+          <li>сообщения — 90 дней, затем удаляются автоматически;</li>
+          <li>статус «рядом» — до 60 минут, затем удаляется;</li>
+          <li>аккаунт и питомцы — пока вы не удалите аккаунт;</li>
+          <li>после запроса удаления данные стираются через 30 дней (это время на отмену);</li>
+          <li>жалобы — до 1 года для разбора инцидентов.</li>
+        </ul>
+        <h3>5. Кому передаются</h3>
+        <p>Никому. Данные не продаются, не передаются рекламным сетям и не выгружаются за пределы РФ. Серверы — в России (ч. 5 ст. 18 152-ФЗ). Трансграничной передачи нет.</p>
+        <h3>6. Ваши права</h3>
+        <ul>
+          <li>получить копию своих данных — кнопка «Скачать мои данные» (ст. 14, 20 152-ФЗ);</li>
+          <li>исправить данные — профиль питомца в аккаунте;</li>
+          <li>удалить аккаунт и все данные — «Удалить аккаунт» (ст. 21);</li>
+          <li>отозвать согласие — удалением аккаунта; обработка по договору прекращается вместе с аккаунтом.</li>
+        </ul>
+        <p>Ответ на обращение — в течение 10 рабочих дней (ст. 20 152-ФЗ).</p>
+        <h3>7. Как защищены данные</h3>
+        <ul>
+          <li>пароли — scrypt с солью, сравнение без утечки по времени;</li>
+          <li>сессия — HttpOnly-cookie, SameSite=Lax, только по HTTPS;</li>
+          <li>все запросы к базе — параметризованные;</li>
+          <li>лимиты попыток входа и регистрации;</li>
+          <li>файл базы доступен только процессу приложения (права 0600).</li>
+        </ul>
+        <h3>8. Утечки</h3>
+        <p>При инциденте оператор уведомляет Роскомнадзор в течение 24 часов о факте и 72 часов — о результатах расследования (ч. 3.1 ст. 21 152-ФЗ) и сообщает пользователям.</p>`
+    },
+    consent: {
+      title: 'Согласие на обработку ПДн',
+      html: `
+        <p class="doc-meta">Редакция от 10.12.2026 · версия ${(API.CONSENT_VERSION || '2026-12-10')}</p>
+        <p>Отмечая галочку при регистрации, я свободно, своей волей и в своём интересе даю согласие на обработку моих персональных данных оператору приложения «Хвост Рядом» (${location.host}).</p>
+        <h3>Состав данных</h3>
+        <p>Email, пароль (в виде хеша), кличка и витрина питомца, приблизительная зона ~200 м, текст сообщений, жалобы и блокировки.</p>
+        <h3>Цели</h3>
+        <p>Создание аккаунта, вход, показ владельцев рядом, переписка между владельцами, модерация и защита от злоупотреблений.</p>
+        <h3>Действия</h3>
+        <p>Сбор, запись, систематизация, накопление, хранение, уточнение, извлечение, использование, удаление. Обработка автоматизированная, базы — на территории РФ.</p>
+        <h3>Срок и отзыв</h3>
+        <p>Согласие действует до удаления аккаунта. Отозвать можно в любой момент: «Мои данные и приватность» → «Удалить аккаунт и данные». После отзыва обработка прекращается, данные стираются через 30 дней.</p>
+        <p>Дата и версия согласия сохраняются в аккаунте и видны при выгрузке данных.</p>`
+    },
+  };
+
+  function openDoc(kind) {
+    const doc = DOCS[kind];
+    if (!doc) return;
+    $('#doc-title').textContent = doc.title;
+    $('#doc-body').innerHTML = doc.html;
+    openModal('modal-doc');
+  }
+
+  function renderDataState() {
+    const until = relay.deleteRequestedAt;
+    $('#data-delete-state').textContent = until ? 'Удаление запланировано' : 'Удаление аккаунта';
+    $('#data-delete-box').classList.toggle('hidden', !!until);
+    $('#btn-delete-account').classList.toggle('hidden', !!until);
+    $('#btn-cancel-delete').classList.toggle('hidden', !until);
+    $('#acc-data-sub').textContent = until ? 'аккаунт удаляется — можно отменить' : 'выгрузка и удаление аккаунта';
+    const missing = $('#data-consent-missing');
+    if (missing) {
+      missing.classList.toggle('hidden', !relay.needsConsent);
+      $('#btn-give-consent').classList.toggle('hidden', !relay.needsConsent);
+    }
+    if (until) {
+      $('#data-note').textContent = `Запрос на удаление от ${dayLabel(new Date(until).getTime())}. Данные стираются через 30 дней; вход до этой даты отменяет удаление.`;
+    } else {
+      $('#data-note').textContent = 'Точные координаты не хранятся: только приблизительная зона ~200 м. Пароль хранится как scrypt-хеш и в выгрузку не попадает.';
+    }
+  }
+
+  function openDataScreen() {
+    if (!relay.owner) { openAccount(); return; }
+    closeAllModals();
+    $('#data-password').value = '';
+    renderDataState();
+    openModal('modal-data');
+  }
+
+  function exportData() {
+    API.myData().then(data => {
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tail-my-data-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast('Выгрузка готова: файл JSON сохранён', { icon: 'download', kind: 'ok', stack: '#toast-stack-nearby' });
+    }).catch(err => toast(err.message || 'Не удалось выгрузить данные', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }
+
+  function deleteAccount() {
+    const password = $('#data-password').value;
+    if (!password) { toast('Введите пароль для подтверждения', { icon: 'warn', kind: 'warn' }); $('#data-password').focus(); return; }
+    if (!window.confirm('Удалить аккаунт вместе с питомцами и перепиской? Данные стираются через 30 дней, до этого можно передумать и войти снова.')) return;
+    API.deleteAccount(password).then(res => {
+      $('#data-password').value = '';
+      relay.owner = null; relay.pets = []; relay.threads = []; relay.nearby = []; relay.unread = 0;
+      relay.deleteRequestedAt = null; relay.token = 's' + Date.now();
+      stopRelayPolling();
+      closeAllModals();
+      renderNearby(); updateAccountHint();
+      toast(res.text || 'Аккаунт удаляется', { icon: 'trash', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+    }).catch(err => toast(err.message || 'Не удалось удалить аккаунт', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }
+
+  function cancelDelete() {
+    API.cancelDelete().then(res => {
+      relay.deleteRequestedAt = null;
+      renderDataState();
+      toast(res.text || 'Удаление отменено', { icon: 'check', kind: 'ok', stack: '#toast-stack-nearby' });
+    }).catch(err => toast(err.message || 'Не удалось отменить', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }
+
+  (function bindData() {
+    $('#btn-give-consent').addEventListener('click', () => {
+      API.consent(API.CONSENT_VERSION).then(() => {
+        relay.needsConsent = false;
+        $('#acc-consent').checked = true;
+        renderDataState();
+        toast('Согласие зафиксировано', { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby' });
+      }).catch(err => toast(err.message || 'Не удалось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+    });
+    $('#acc-data').addEventListener('click', openDataScreen);
+    $('#btn-export-data').addEventListener('click', exportData);
+    $('#btn-delete-account').addEventListener('click', deleteAccount);
+    $('#btn-cancel-delete').addEventListener('click', cancelDelete);
+    $('#btn-doc-privacy').addEventListener('click', () => openDoc('privacy'));
+    $('#btn-doc-consent').addEventListener('click', () => openDoc('consent'));
+    $$('[data-doc]').forEach(b => b.addEventListener('click', () => openDoc(b.dataset.doc)));
   })();
 
   /* ================= переписки ================= */

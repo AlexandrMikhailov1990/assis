@@ -9,10 +9,13 @@ RUN npm ci --omit=dev && npm cache clean --force
 # --- Итоговый образ ---
 FROM node:22-bookworm-slim
 WORKDIR /app
+# NODE_ENV=production включает Secure-cookie: за HTTPS-прокси Amvera это правильно,
+# но для локального docker run по http её нужно отключить — см. docs/DEPLOY.md.
 ENV NODE_ENV=production \
     PORT=3000 \
     DB_PATH=/data/mailer.db \
-    TAIL_DB_PATH=/data/tail.db
+    TAIL_DB_PATH=/data/tail.db \
+    TAIL_SECURE_COOKIE=1
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
@@ -20,10 +23,13 @@ COPY src ./src
 COPY public ./public
 COPY tail ./tail
 
-VOLUME ["/data"]
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+
+# каталог данных создаёт сам сервис; в Amvera сюда монтируется постоянное хранилище
+RUN mkdir -p /data && chown -R node:node /data
+USER node
 
 CMD ["node", "src/server.js"]

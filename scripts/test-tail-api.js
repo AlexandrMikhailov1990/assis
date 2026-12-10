@@ -186,6 +186,38 @@ async function main() {
     r = await a('GET', `/threads/${threadId}`);
     ok(r.status === 403, 'после блокировки переписка закрыта');
 
+    console.log('\nПрава субъекта ПДн (152-ФЗ)');
+    r = await a('GET', '/me');
+    ok(r.data.consent_at === null, 'при регистрации без галочки согласие не записано', r.data.consent_at);
+    r = await a('POST', '/auth/consent', { version: 'test-1' });
+    ok(r.status === 200 && r.data.ok, 'согласие можно дать позже');
+    r = await a('GET', '/me');
+    ok(!!r.data.consent_at, '/me отдаёт дату согласия');
+    r = await a('GET', '/my-data');
+    ok(r.status === 200 && r.data.account.email === 'anya@example.com', 'выгрузка своих данных: аккаунт', r.status);
+    ok(Array.isArray(r.data.pets) && r.data.pets.some((p) => p.name === 'Бублик'), 'в выгрузке есть свои питомцы');
+    ok(!JSON.stringify(r.data).includes('password_hash'), 'хеш пароля в выгрузку не попадает');
+    ok(Array.isArray(r.data.threads) && r.data.threads.length >= 1, 'в выгрузке есть переписка', r.data.threads && r.data.threads.length);
+    r = await b('GET', '/my-data'); // жалобу отправлял Борис
+    ok(Array.isArray(r.data.reports) && r.data.reports.length >= 1, 'в выгрузке есть свои жалобы', r.data.reports);
+    r = await guest('GET', '/my-data');
+    ok(r.status === 401, 'выгрузка без входа не отдаётся');
+
+    r = await a('POST', '/account/delete', { password: 'wrong' });
+    ok(r.status === 403, 'удаление без верного пароля отклонено');
+    r = await a('POST', '/account/delete', { password: 'korgi2026' });
+    ok(r.status === 200 && r.data.delete_after_days === 30, 'запрос удаления принят, 30 дней на отмену');
+    r = await a('GET', '/me');
+    ok(r.data.owner === null, 'после запроса удаления сессия закрыта');
+    r = await a('POST', '/auth/login', { email: 'anya@example.com', password: 'korgi2026' });
+    ok(r.status === 200, 'до истечения 30 дней можно войти и передумать');
+    r = await a('GET', '/me');
+    ok(!!r.data.delete_requested_at, '/me сообщает о запланированном удалении', r.data.delete_requested_at);
+    r = await a('POST', '/account/cancel-delete');
+    ok(r.status === 200, 'удаление отменено');
+    r = await a('GET', '/me');
+    ok(r.data.delete_requested_at === null, 'после отмены данных не удаляем');
+
     console.log('\nВыход');
     r = await a('POST', '/auth/logout');
     ok(r.status === 200, 'выход');
