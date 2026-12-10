@@ -20,6 +20,8 @@ services:
         value: "1"         # демо-данные в пустой базе, чтобы было что посмотреть
       - key: DB_PATH
         value: ./data/mailer.db
+      - key: TAIL_DB_PATH
+        value: ./data/tail.db
     # На бесплатном тарифе диск временный: данные сбрасываются при перезапуске.
     # Для постоянного хранения смените plan на starter, раскомментируйте блок ниже
     # и поменяйте DB_PATH на /var/data/mailer.db

@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-11.2';
+  const BUILD = '2026-12-11.3';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -311,7 +311,7 @@
 
   /* ---------------- тосты ---------------- */
   function toastIcon(kind) {
-    const name = { layers: 'i-layers', ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-eyeoff', plus: 'i-plus' }[kind] || 'i-paw';
+    const name = { layers: 'i-layers', ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-lock', plus: 'i-plus' }[kind] || 'i-paw';
     return `<svg><use href="#${name}"/></svg>`;
   }
   function toast(msg, opts) {
@@ -1232,18 +1232,73 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     e.target.value = '';
   });
 
-  /* ---------------- рядом гуляют ---------------- */
+  /* ---------------- рядом гуляют ----------------
+     Статус присутствия и переписка живут на сервере (TailApi):
+     «кто рядом» — соседи по зоне ~200 м, чат — сообщения между владельцами.
+     Если API недоступен (статический Pages), TailApi уходит в демо-режим. */
+  const API = window.TailApi;
   const nearbyMap = new M.MapView($('#nearby-map'), { interactive: false, pins: false, scale: 'bottom-right' });
-nearbyMap.layers.dogs = true;
+  nearbyMap.layers.dogs = true;
+
+  const relay = {
+    ready: false,
+    owner: null,          // { id, email }
+    pets: [],             // мои питомцы с сервера
+    nearby: [],           // кто гуляет рядом
+    threads: [],          // список диалогов
+    unread: 0,
+    lastNearbyAt: 0,
+    token: null,          // метка сессии: меняется при входе/выходе
+    pollTimer: null,
+    chatTimer: null,
+  };
+
+  function petIdOnServer() {
+    if (!relay.pets.length) return null;
+    const local = S.pet;
+    if (!local) return relay.pets[0].id;
+    const byName = relay.pets.find(p => p.name === local.name);
+    if (byName) return byName.id;
+    const idx = Math.max(0, S.pets.findIndex(p => p.id === local.id));
+    return relay.pets[Math.min(idx, relay.pets.length - 1)].id;
+  }
+  function serverPet(id) { return relay.pets.find(p => p.id === id) || null; }
+
   function isNearbyOn() { return S.nearbyUntil > Date.now(); }
-  function dogPos(d) {
-    return { lat: USER.lat + Math.cos(d.id.charCodeAt(0) * 1.7) * 0.0011, lng: USER.lng + Math.sin(d.id.charCodeAt(0) * 1.7) * 0.0016 };
+  /** «Открыт к компании» дублируется на сервер: без аккаунта — только локально. */
+  function syncPresenceOnServer(minutes) {
+    const pid = petIdOnServer();
+    if (!relay.owner || !pid) return Promise.resolve(false);
+    if (!minutes) {
+      return API.closeNearby(pid).then(() => { const pet = serverPet(pid); if (pet) pet.presence = null; }).catch(() => false);
+    }
+    return API.openNearby(pid, USER.lat, USER.lng, minutes)
+      .then(res => {
+        // держим локальную копию питомцев в актуальном виде (статус в профиле)
+        const pet = serverPet(pid);
+        if (pet) pet.presence = res.presence;
+        renderAccount();
+        return fetchNearby(true);
+      })
+      .catch(err => { toast(err.message || 'Не удалось включить статус', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); return false; });
+  }
+
+  /** Соседи: у сервера — живые владельцы, в демо — соседи из демо-набора. */
+  /** Соседи с сервера. Демо-соседи при живом API показываются отдельно (без чата). */
+  function neighbourRows() {
+    return (relay.nearby || []).filter(n => n && n.zone);
   }
   function nearbyDogs() {
     if (!isNearbyOn()) return [];
-    return D.NEARBY_DOGS.map(d => Object.assign({}, d, dogPos(d), { zone: true }))
-      .concat([{ id: 'me', name: S.pet.name, breed: S.pet.breed, avatar: S.pet.avatar, color: '#1F6B4E', minutes: S.nearbyDuration, lat: USER.lat, lng: USER.lng, distance: 0, zone: true, me: true }]);
+    const me = { id: 'me', name: S.pet.name, breed: S.pet.breed, avatar: S.pet.avatar, color: '#1F6B4E', minutes: S.nearbyDuration, lat: USER.lat, lng: USER.lng, distance: 0, zone: true, me: true };
+    const rows = neighbourRows().map(n => ({
+      id: 'srv-' + n.pet_id, petId: n.pet_id, name: n.name, breed: n.breed || 'Собака', avatar: n.avatar,
+      color: '#3C8DFF', minutes: 30, lat: n.zone.lat, lng: n.zone.lng, distance: n.distance || 0,
+      zone: true, server: true, demoPeer: !!n.demo_peer, note: n.note || 'гуляет рядом',
+    }));
+    return rows.concat([me]);
   }
+
   function toggleNearby(min) {
     if (!min) { S.nearbyUntil = 0; }
     else {
@@ -1251,32 +1306,53 @@ nearbyMap.layers.dogs = true;
       S.nearbyUntil = Date.now() + min * 60e3;
     }
     store.save();
+    syncPresenceOnServer(min);
     renderNearby(); syncMap();
     if (min) toast(`Открыт к компании на ${min} минут · видна только зона 200 м`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-nearby' });
     else toast('Статус скрыт', { icon: 'eyeoff', stack: '#toast-stack-nearby' });
   }
+
+  function fetchNearby(force) {
+    if (!relay.owner) return Promise.resolve();
+    if (!force && relay.lastNearbyAt && Date.now() - relay.lastNearbyAt < 4000) return Promise.resolve();
+    relay.lastNearbyAt = Date.now();
+    return API.nearby(USER.lat, USER.lng)
+      .then(res => { relay.nearby = res.nearby || []; renderNearby(); syncMap(); })
+      .catch(() => {});
+  }
+
   function renderNearby() {
     const on = isNearbyOn();
     const st = $('#nearby-status');
     st.classList.toggle('on', on);
     $('#nearby-title').textContent = on ? 'Открыт к компании' : 'Статус выключен';
-    $('#nearby-text').textContent = on
-      ? 'Соседи видят приблизительную зону и аватар. Точный адрес скрыт.'
-      : 'Включите «Открыт к компании», чтобы увидеть собак поблизости. Точный адрес не виден никому.';
+    $('#nearby-text').textContent = !relay.owner
+      ? 'Войдите в аккаунт, чтобы соседи видели вас и можно было написать друг другу.'
+      : on
+        ? 'Соседи видят приблизительную зону и аватар. Точный адрес скрыт.'
+        : 'Включите «Открыт к компании», чтобы увидеть собак поблизости. Точный адрес не виден никому.';
     $('#nearby-timer').classList.toggle('hidden', !on);
     $('#nearby-durations').querySelectorAll('.seg').forEach(s => s.classList.toggle('active', Number(s.dataset.min) === (on ? S.nearbyDuration : 0)));
+    renderThreadBadge();
     const list = $('#nearby-list');
     if (!on) {
       list.innerHTML = '<p class="empty-note">Включите статус, чтобы увидеть, кто гуляет рядом.<br>Радиус 500 м · без точных адресов</p>';
     } else {
-      list.innerHTML = D.NEARBY_DOGS.map(d => `
-        <div class="dog-row">
-          <span class="dog-avatar" style="background:${d.color}22">${d.avatar}</span>
-          <div class="dog-main"><b>${d.name}</b><small>${d.breed} · ${d.note}</small></div>
-          <div class="dog-zone"><b>~${d.distance} м</b><small>зона 200 м</small></div>
-          <button class="chat-btn" data-chat="${d.id}" aria-label="Написать"><svg><use href="#i-send"/></svg></button>
-        </div>`).join('');
-      list.querySelectorAll('[data-chat]').forEach(b => b.addEventListener('click', () => openChat(D.NEARBY_DOGS.find(d => d.id === b.dataset.chat))));
+      const dogs = neighbourRows();
+      if (!dogs.length) {
+        list.innerHTML = `<p class="empty-note">Пока рядом никого из приложения.<br>${relay.owner ? 'Как только сосед откроется к компании — он появится здесь.' : 'Соседи появляются, когда оба в приложении и рядом.'}</p>`;
+      } else {
+        list.innerHTML = dogs.map(n => `
+          <div class="dog-row">
+            <span class="dog-avatar" style="background:#3C8DFF22">${n.avatar || '🐕'}</span>
+            <div class="dog-main"><b>${n.name}</b><small>${n.breed || 'Собака'} · ${n.note || 'гуляет рядом'}</small></div>
+            <div class="dog-zone"><b>${n.distance > 0 ? '~' + n.distance + ' м' : 'та же зона'}</b><small>±200 м</small></div>
+            ${n.demo_peer && !API.isDemo
+              ? '<span class="demo-pill" title="Сосед из демо-набора">демо</span>'
+              : `<button class="chat-btn" data-chat-pet="${n.pet_id}" aria-label="Написать"><svg><use href="#i-send"/></svg></button>`}
+          </div>`).join('');
+        list.querySelectorAll('[data-chat-pet]').forEach(b => b.addEventListener('click', () => startChatWith(b.dataset.chatPet)));
+      }
     }
     nearbyMap.resize();
     nearbyMap.setData({
@@ -1287,58 +1363,404 @@ nearbyMap.layers.dogs = true;
     nearbyMap.centerOn(USER.lat, USER.lng, 0.7);
     updateNearbyTimer();
   }
+
   function updateNearbyTimer() {
-    if (!isNearbyOn()) { if (S.nearbyUntil) { S.nearbyUntil = 0; store.save(); } return; }
+    if (!isNearbyOn()) { if (S.nearbyUntil) { S.nearbyUntil = 0; store.save(); syncPresenceOnServer(0); } return; }
     const left = S.nearbyUntil - Date.now();
     $('#nearby-timer').textContent = String(Math.floor(left / 60000)).padStart(2, '0') + ':' + String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
-    if (left <= 0) { S.nearbyUntil = 0; store.save(); renderNearby(); syncMap(); }
+    if (left <= 0) { S.nearbyUntil = 0; store.save(); syncPresenceOnServer(0); renderNearby(); syncMap(); }
   }
   setInterval(updateNearbyTimer, 1000);
-  $$('#nearby-durations .seg').forEach(s => s.addEventListener('click', () => toggleNearby(Number(s.dataset.min))));
+  $$('#nearby-durations .seg').forEach(s => s.addEventListener('click', () => {
+    if (!relay.owner) { openAccount(); return; }
+    toggleNearby(Number(s.dataset.min));
+  }));
 
-  /* чат */
-  let chatDog = null;
-  function openChat(dog) {
-    if (!dog) return;
-    chatDog = dog;
-    $('#chat-avatar').textContent = dog.avatar;
-    $('#chat-avatar').style.background = (dog.color || '#1F6B4E') + '22';
-    $('#chat-name').textContent = dog.name;
-    $('#chat-sub').textContent = `${dog.breed} · ~${dog.distance} м · зона 200 м`;
-    $('#sticker-row').innerHTML = D.STICKERS.map(s => `<button class="sticker-btn" data-sticker="${s}">${s}</button>`).join('');
-    $('#sticker-row').querySelectorAll('[data-sticker]').forEach(b => b.addEventListener('click', () => sendMsg(dog.id, b.dataset.sticker, true)));
-    S.chats[dog.id] = S.chats[dog.id] || [
-      { from: 'them', text: `Привет! Мы с ${dog.name} как раз на площадке 🐾`, ts: Date.now() - 120000 },
-      { from: 'me', text: 'Отлично, подойдём через 5 минут', ts: Date.now() - 60000 }
-    ];
-    renderChat(dog);
+  /* ================= аккаунт ================= */
+  let accTab = 'register';
+  let accAvatar = (API.AVATARS && API.AVATARS[0]) || '🐕';
+  let accPetId = null;   // питомец, от имени которого открыт «рядом»
+  let accBusy = false;
+
+  function currentAccPetId() {
+    if (accPetId && serverPet(accPetId)) return accPetId;
+    const local = S.pet;
+    const byName = local && relay.pets.find(p => p.name === local.name);
+    if (byName) return byName.id;
+    const idx = Math.max(0, S.pets.findIndex(p => local && p.id === local.id));
+    return relay.pets.length ? relay.pets[Math.min(idx, relay.pets.length - 1)].id : null;
+  }
+
+  function renderAccount() {
+    const authed = !!relay.owner;
+    $('#acc-auth').classList.toggle('hidden', authed);
+    $('#acc-profile').classList.toggle('hidden', !authed);
+    $('#acc-title').textContent = authed ? 'Аккаунт' : 'Вход и регистрация';
+
+    if (!authed) {
+      $$('#acc-tabs .seg').forEach(b => b.classList.toggle('active', b.dataset.atab === accTab));
+      $('#acc-register-only').classList.toggle('hidden', accTab !== 'register');
+      $('#acc-submit-label').textContent = accTab === 'register' ? 'Создать аккаунт' : 'Войти';
+      $('#acc-password').setAttribute('autocomplete', accTab === 'register' ? 'new-password' : 'current-password');
+      $('#acc-mode-note').innerHTML = API.isDemo
+        ? '<span class="demo-pill">Демо-режим</span> сервер недоступен — аккаунт и переписка живут только в этом браузере'
+        : 'Пароль уходит по HTTPS, на сервере хранится только scrypt-хеш.';
+      return;
+    }
+
+    $('#acc-email-label').textContent = relay.owner.email;
+    $('#acc-mode').textContent = API.isDemo ? 'демо-режим · данные в браузере' : 'аккаунт на сервере · сообщения доступны с других устройств';
+    accPetId = currentAccPetId();
+    const active = serverPet(accPetId);
+    const ava = $('#acc-avatar');
+    if (ava) ava.textContent = active ? active.avatar : '🐕';
+    const sel = $('#acc-pet-select');
+    sel.innerHTML = relay.pets.map(p => `<option value="${p.id}" ${active && p.id === active.id ? 'selected' : ''}>${p.avatar} ${p.name}${p.breed ? ' · ' + p.breed : ''}</option>`).join('');
+    sel.onchange = () => { accPetId = Number(sel.value); renderAccount(); };
+    const open = !!(active && active.presence && new Date(active.presence.until) > new Date());
+    $('#acc-nearby-sub').textContent = open
+      ? `открыт до ${timeLabel(new Date(active.presence.until).getTime())} · зона 200 м`
+      : 'статус выключен';
+    $('#acc-threads-sub').textContent = relay.threads.length
+      ? `${relay.threads.length} ${walksWord(relay.threads.length)}${relay.unread ? ' · ' + relay.unread + ' новых' : ''}`
+      : 'диалогов пока нет';
+  }
+
+  function openAccount() {
+    renderAccount();
+    openModal('modal-account');
+  }
+
+  function refreshAccountMe() {
+    return API.me().then(res => {
+      relay.ready = true;
+      relay.owner = res.owner || null;
+      relay.pets = res.pets || [];
+      relay.token = 's' + Date.now();
+      renderAccount();
+      renderNearby();
+      updateAccountHint();
+      if (relay.owner) {
+        fetchNearby();
+        fetchThreads();
+        startRelayPolling();
+        // локальный таймер статуса мог пережить перезагрузку — продлеваем его на сервере
+        if (isNearbyOn()) {
+          const pet = serverPet(currentAccPetId());
+          const until = pet && pet.presence && new Date(pet.presence.until).getTime();
+          if (!until || until < Date.now() + 60e3) setTimeout(() => syncPresenceOnServer(S.nearbyDuration), 400);
+        }
+      }
+      return res;
+    }).catch(() => { relay.ready = true; return { owner: null, pets: [] }; });
+  }
+
+  function updateAccountHint() {
+    const el = $('#set-account-name');
+    if (!el) return;
+    el.textContent = relay.owner ? relay.owner.email : 'войти, чтобы общаться с соседями';
+  }
+
+  function submitAccount() {
+    if (accBusy) return;
+    const email = $('#acc-email').value.trim();
+    const password = $('#acc-password').value;
+    if (!email) { toast('Введите email', { icon: 'warn', kind: 'warn' }); $('#acc-email').focus(); return; }
+    if (password.length < 8) { toast('Пароль короче 8 символов', { icon: 'warn', kind: 'warn' }); $('#acc-password').focus(); return; }
+    const btn = $('#btn-acc-submit');
+    accBusy = true;
+    btn.disabled = true;
+    const req = accTab === 'register'
+      ? API.register(email, password, { name: $('#acc-pet-name').value.trim() || S.pet.name, breed: $('#acc-pet-breed').value.trim() || S.pet.breed, gender: S.pet.gender, avatar: accAvatar })
+      : API.login(email, password);
+    req.then(res => {
+      relay.owner = res.owner;
+      relay.pets = res.pets || [];
+      relay.lastNearbyAt = 0;
+      relay.token = 's' + Date.now();
+      accPetId = relay.pets[0] ? relay.pets[0].id : null;
+      $('#acc-password').value = '';
+      closeModal('modal-account');
+      renderNearby();
+      updateAccountHint();
+      renderAccount();
+      fetchThreads();
+      startRelayPolling();
+      toast(accTab === 'register' ? `Аккаунт создан · ${relay.owner.email}` : `С возвращением, ${relay.owner.email}`, { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby', time: 4200 });
+      if (isNearbyOn()) syncPresenceOnServer(S.nearbyDuration);
+    }).catch(err => {
+      toast(err.message || 'Не получилось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 4600 });
+    }).finally(() => { accBusy = false; btn.disabled = false; renderAccount(); });
+  }
+
+  function logoutAccount() {
+    API.logout().catch(() => {}).finally(() => {
+      relay.owner = null; relay.pets = []; relay.threads = []; relay.nearby = []; relay.unread = 0; accPetId = null;
+      relay.token = 's' + Date.now();
+      stopRelayPolling();
+      renderAccount(); renderNearby(); updateAccountHint();
+      toast('Вы вышли из аккаунта. Локальные прогулки остались на устройстве', { icon: 'lock', stack: '#toast-stack-nearby', time: 4200 });
+    });
+  }
+
+  (function bindAccount() {
+    $$('#acc-tabs .seg').forEach(b => b.addEventListener('click', () => {
+      accTab = b.dataset.atab; renderAccount();
+    }));
+    const picker = $('#acc-avatars');
+    if (picker) {
+      picker.innerHTML = API.AVATARS.map(a => `<button class="avatar-opt ${a === accAvatar ? 'sel' : ''}" data-avatar="${a}">${a}</button>`).join('');
+      picker.querySelectorAll('[data-avatar]').forEach(b => b.addEventListener('click', () => {
+        accAvatar = b.dataset.avatar;
+        picker.querySelectorAll('.avatar-opt').forEach(x => x.classList.toggle('sel', x === b));
+      }));
+    }
+    $('#btn-acc-submit').addEventListener('click', submitAccount);
+    $('#acc-password').addEventListener('keydown', e => { if (e.key === 'Enter') submitAccount(); });
+    $('#btn-acc-logout').addEventListener('click', logoutAccount);
+    $('#acc-open-nearby').addEventListener('click', () => {
+      closeModal('modal-account');
+      goto('nearby');
+      setTimeout(() => toggleNearby(isNearbyOn() ? 0 : 30), 260);
+    });
+    $('#acc-threads').addEventListener('click', () => { closeModal('modal-account'); openThreads(); });
+    $('#set-account-row').addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
+  })();
+
+  /* ================= переписки ================= */
+  let chatThread = null;      // { id, peer, my_pet }
+  let chatLastId = 0;
+  let chatBusy = false;
+
+  const READ_KEY = 'tail-read-v1';
+  function readMarks() { try { return JSON.parse(localStorage.getItem(READ_KEY)) || {}; } catch { return {}; } }
+  function markRead(threadId, lastId) {
+    if (!lastId) return;
+    const m = readMarks();
+    if ((m[threadId] || 0) >= lastId) return;
+    m[threadId] = lastId;
+    try { localStorage.setItem(READ_KEY, JSON.stringify(m)); } catch {}
+  }
+  /** Непрочитанные = последнее сообщение не от меня и новее прочитанной метки. */
+  function computeUnread() {
+    const m = readMarks();
+    relay.unread = relay.threads.filter(t => t.last && t.last.from_pet !== t.my_pet.id && (t.last.id || 0) > (m[t.id] || 0)).length;
+    renderThreadBadge();
+  }
+  function threadUnread(t) {
+    const m = readMarks();
+    return !!(t.last && t.last.from_pet !== t.my_pet.id && (t.last.id || 0) > (m[t.id] || 0));
+  }
+
+  function renderThreadBadge() {
+    const badge = $('#thread-badge');
+    if (!badge) return;
+    badge.classList.toggle('hidden', !relay.unread);
+    badge.textContent = relay.unread > 9 ? '9+' : String(relay.unread);
+  }
+
+  function fetchThreads() {
+    if (!relay.owner) { relay.threads = []; renderThreadBadge(); return Promise.resolve(); }
+    const token = relay.token;
+    return API.threads().then(res => {
+      if (token !== relay.token) return res; // ответ от прошлой сессии — игнорируем
+      relay.threads = res.threads || [];
+      computeUnread();
+      renderAccThreadsSub();
+      if ($('#modal-threads').classList.contains('on')) renderThreadList();
+      return res;
+    }).catch(() => {});
+  }
+
+  function renderAccThreadsSub() {
+    const el = $('#acc-threads-sub');
+    if (!el || !relay.owner) return;
+    el.textContent = relay.threads.length ? `${relay.threads.length} ${walksWord(relay.threads.length)}` : 'диалогов пока нет';
+  }
+
+  function openThreads() {
+    if (!relay.owner) { openAccount(); return; }
+    renderThreadList();
+    openModal('modal-threads');
+  }
+
+  function renderThreadList() {
+    const box = $('#thread-list');
+    if (!relay.threads.length) {
+      box.innerHTML = '<p class="chat-empty">Пока нет переписок.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.</p>';
+      return;
+    }
+    box.innerHTML = relay.threads.map(t => {
+      const last = t.last;
+      const when = last ? (dayLabel(new Date(last.created_at).getTime()) + ', ' + timeLabel(new Date(last.created_at).getTime())) : '';
+      return `<button class="thread-row" data-thread="${t.id}">
+        <span class="t-ava">${t.peer.avatar || '🐕'}</span>
+        <span class="t-main"><b>${t.peer.name}</b><small>${last ? (last.from_pet === t.my_pet.id ? 'Вы: ' : '') + last.text : 'новый диалог'}</small></span>
+        <span class="t-time">${when}</span>
+        ${threadUnread(t) ? '<span class="t-unread" aria-label="новое сообщение"></span>' : ''}
+      </button>`;
+    }).join('');
+    box.querySelectorAll('[data-thread]').forEach(b => b.addEventListener('click', () => {
+      const t = relay.threads.find(x => x.id === Number(b.dataset.thread));
+      if (t && t.last) markRead(t.id, t.last.id);
+      openThread(Number(b.dataset.thread));
+    }));
+  }
+
+  /** Начать диалог с соседом: создаёт (или переиспользует) переписку и открывает чат. */
+  function startChatWith(peerPetId) {
+    if (!relay.owner) { openAccount(); return; }
+    if (!accPetId) { toast('Сначала выберите питомца в аккаунте', { icon: 'warn', kind: 'warn' }); openAccount(); return; }
+    API.startThread(accPetId, peerPetId)
+      .then(res => { openThread(res.thread.id); fetchThreads(); })
+      .catch(err => toast(err.message || 'Не удалось начать переписку', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }
+
+  /** Клик по метке соседа: если рядом один питомец сервера — открываем диалог с ним. */
+  function openChat(ref) {
+    if (ref && ref.petId) { startChatWith(ref.petId); return; }
+    const server = relay.nearby[0];
+    if (server) { startChatWith(server.pet_id); return; }
+    openThreads();
+  }
+
+  function openThread(threadId) {
+    closeAllModals();
+    chatThread = { id: threadId, peer: null, my_pet: null };
+    chatLastId = 0;
+    $('#chat-log').innerHTML = '<p class="chat-empty">Загружаем переписку…</p>';
+    $('#chat-sub').textContent = 'рядом';
+    $('#chat-note').textContent = API.isDemo ? 'Демо-режим: переписка хранится только в этом браузере.' : 'Сообщения хранятся на сервере 90 дней. Жалоба — в меню чата.';
+    $('#sticker-row').innerHTML = API.STICKERS.map(s => `<button class="sticker-btn" data-sticker="${s}">${s}</button>`).join('');
+    $('#sticker-row').querySelectorAll('[data-sticker]').forEach(b => b.addEventListener('click', () => sendChat(b.dataset.sticker, true)));
     openModal('modal-chat');
+    loadThread(true);
+    startChatPolling();
   }
-  function renderChat(dog) {
-    const log = $('#chat-log');
-    log.innerHTML = (S.chats[dog.id] || []).map(m => `
-      <div class="msg ${m.from === 'me' ? 'me' : 'them'} ${m.sticker ? 'sticker' : ''}">${m.text}${m.sticker ? '' : `<span class="msg-time">${timeLabel(m.ts)}</span>`}</div>`).join('');
-    log.scrollTop = log.scrollHeight;
+
+  function paintChatHeader() {
+    const peer = chatThread && chatThread.peer;
+    if (!peer) return;
+    $('#chat-avatar').textContent = peer.avatar || '🐕';
+    $('#chat-avatar').style.background = '#3C8DFF22';
+    $('#chat-name').textContent = peer.name;
+    $('#chat-sub').textContent = [peer.breed, peer.note].filter(Boolean).join(' · ') || 'гуляет рядом';
   }
-  function sendMsg(dogId, text, sticker) {
-    if (!text.trim()) return;
-    S.chats[dogId] = S.chats[dogId] || [];
-    S.chats[dogId].push({ from: 'me', text: text.trim(), ts: Date.now(), sticker: !!sticker });
-    store.save();
-    if (chatDog) renderChat(chatDog);
-    setTimeout(() => {
-      const replies = ['Отлично! Мы у входа на площадку 🐾', 'Давайте через 10 минут у пруда', 'Ок, берём мяч!', 'Супер, до встречи 👋'];
-      S.chats[dogId].push({ from: 'them', text: replies[Math.floor(Math.random() * replies.length)], ts: Date.now() });
-      store.save();
-      if (chatDog && chatDog.id === dogId) renderChat(chatDog);
-    }, 1400 + Math.random() * 1200);
+
+  function loadThread(initial) {
+    if (!chatThread) return Promise.resolve();
+    const id = chatThread.id;
+    const token = relay.token;
+    return API.thread(id, initial ? 0 : chatLastId).then(res => {
+      if (token !== relay.token) return;
+      chatThread.peer = res.thread.peer;
+      chatThread.my_pet = res.thread.my_pet;
+      paintChatHeader();
+      const log = $('#chat-log');
+      if (initial) { log.innerHTML = ''; chatLastId = 0; }
+      const msgs = res.messages || [];
+      if (!msgs.length && initial) log.innerHTML = '<p class="chat-empty">Начните переписку: «Привет! Мы у площадки 🐾»</p>';
+      if (msgs.length) {
+        const ph = log.querySelector('.chat-empty');
+        if (ph) ph.remove();
+      }
+      msgs.forEach(m => {
+        chatLastId = Math.max(chatLastId, m.id);
+        const el = document.createElement('div');
+        el.className = 'msg ' + (m.from_me ? 'me' : 'them') + (m.sticker ? ' sticker' : '');
+        const t = new Date(m.created_at);
+        el.innerHTML = m.sticker ? m.text : `${escapeHTML(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
+        log.appendChild(el);
+      });
+      if (msgs.length) log.scrollTop = log.scrollHeight;
+      if (chatLastId) { markRead(id, chatLastId); computeUnread(); }
+    }).catch(err => {
+      if (initial) $('#chat-log').innerHTML = `<p class="chat-empty">${escapeHTML(err.message || 'Переписка недоступна')}</p>`;
+    });
   }
+
+  function sendChat(text, sticker) {
+    if (!chatThread || chatBusy) return;
+    const value = String(text || '').trim();
+    if (!value) return;
+    chatBusy = true;
+    API.send(chatThread.id, value, sticker)
+      .then(() => loadThread(false))
+      .catch(err => toast(err.message || 'Не отправлено', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }))
+      .finally(() => { chatBusy = false; });
+  }
+
+  function startChatPolling() {
+    stopChatPolling();
+    relay.chatTimer = setInterval(() => {
+      if (!$('#modal-chat').classList.contains('on')) { stopChatPolling(); return; }
+      loadThread(false);
+    }, 3000);
+  }
+  function stopChatPolling() {
+    if (relay.chatTimer) clearInterval(relay.chatTimer);
+    relay.chatTimer = null;
+  }
+
+  /** Фоновое обновление: соседи и список диалогов (пока открыт экран «Рядом»). */
+  function startRelayPolling() {
+    if (relay.pollTimer) return;
+    relay.pollTimer = setInterval(() => {
+      if (!relay.owner) return;
+      if (currentScreen === 'nearby') fetchNearby();
+      fetchThreads();
+    }, 12000);
+  }
+  function stopRelayPolling() {
+    if (relay.pollTimer) clearInterval(relay.pollTimer);
+    relay.pollTimer = null;
+  }
+
   $('#chat-form').addEventListener('submit', e => {
     e.preventDefault();
-    const val = $('#chat-text').value;
-    $('#chat-text').value = '';
-    if (chatDog) sendMsg(chatDog.id, val);
+    const input = $('#chat-text');
+    const val = input.value;
+    input.value = '';
+    sendChat(val, false);
   });
+  $('#btn-threads').addEventListener('click', openThreads);
+  $('#btn-chat-menu').addEventListener('click', () => {
+    if (!chatThread) return;
+    const mine = chatThread.my_pet;
+    if (mine) $('#chat-my-side-name').textContent = `${mine.avatar || '🐕'} ${mine.name}`;
+    openModal('modal-chat-menu');
+  });
+  $$('#modal-chat-menu [data-report]').forEach(b => b.addEventListener('click', () => {
+    const reason = b.dataset.report;
+    if (!chatThread) return;
+    API.report(chatThread.id, reason)
+      .then(res => { closeModal('modal-chat-menu'); toast(res.text || 'Жалоба отправлена', { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby' }); })
+      .catch(err => toast(err.message || 'Не удалось отправить жалобу', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }));
+  $('#chat-my-side').addEventListener('click', () => {
+    closeModal('modal-chat-menu');
+    openAccount();
+  });
+  $('#chat-block').addEventListener('click', () => {
+    if (!chatThread || !chatThread.peer) return;
+    const peerId = chatThread.peer.id;
+    if (!window.confirm(`Заблокировать ${chatThread.peer.name}? Переписка закроется и перестанет открываться.`)) return;
+    API.block(peerId)
+      .then(() => {
+        closeModal('modal-chat-menu');
+        closeModal('modal-chat');
+        chatThread = null;
+        stopChatPolling();
+        fetchThreads();
+        toast('Питомец заблокирован, переписка скрыта', { icon: 'lock', kind: 'ok', stack: '#toast-stack-nearby' });
+      })
+      .catch(err => toast(err.message || 'Не удалось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  });
+  window.addEventListener('tail:chat', () => { if ($('#modal-chat').classList.contains('on')) loadThread(false); });
+
+  function escapeHTML(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
 
   /* ---------------- здоровье ---------------- */
   function petSwitchHTML() {
@@ -1951,6 +2373,13 @@ nearbyMap.layers.dogs = true;
     if (!localStorage.getItem('tail-welcome')) {
       localStorage.setItem('tail-welcome', '1');
     }
+    // аккаунт и переписка: сначала спрашиваем сервер, кто мы
+    if (API) {
+      API.init()
+        .then(() => refreshAccountMe())
+        .catch(() => {})
+        .finally(() => { window.TailApp.ready = true; });
+    }
     // QR / deep link: #map, #walk ...
     const hash = location.hash.replace('#', '');
     if (hash && ['map', 'walk', 'nearby', 'health', 'guide'].includes(hash)) goto(hash);
@@ -1975,5 +2404,8 @@ nearbyMap.layers.dogs = true;
       } catch (e) {}
     });
   }
-  window.TailApp = { S, map, walkMap, nearbyMap, syncMap, goto, toast };
+  window.TailApp = {
+    S, map, walkMap, nearbyMap, syncMap, goto, toast, relay, API,
+    openAccount, openThreads, openThread, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
+  };
 })();

@@ -1,10 +1,10 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v19';
+const CACHE = 'tail-nearby-v20';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
-  './', './index.html', './styles.css', './data.js', './map.js', './app.js',
+  './', './index.html', './styles.css', './data.js', './map.js', './api.js', './app.js',
   './manifest.webmanifest', './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png'
 ];
 
@@ -37,6 +37,9 @@ self.addEventListener('fetch', event => {
     return;
   }
   if (url.origin !== location.origin) return;
+  // API (аккаунт, присутствие, переписка) — никогда не кэшируем и не перехватываем:
+  // ответы персональные, а Set-Cookie через синтетический ответ теряется.
+  if (url.pathname.startsWith('/api/')) return;
   const isCode = /\.(js|css|html|webmanifest)$/.test(url.pathname) || url.pathname.endsWith('/') || req.mode === 'navigate';
   if (isCode) {
     // сеть → кэш только как офлайн-фолбэк (не обновляем, чтобы не залипнуть на старой версии)

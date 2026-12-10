@@ -6,6 +6,7 @@ const { channels, CHANNEL_IDS, getChannel } = require('./channels');
 const { VARIABLES, render } = require('./template');
 const { GAS_SCRIPT } = require('../public/email-providers');
 const sender = require('./sender');
+const { tailRouter } = require('./tail/api');
 const scheduler = require('./scheduler');
 
 const app = express();
@@ -14,6 +15,11 @@ app.use(express.json({ limit: '5mb' }));
 
 // Проверка работоспособности для хостинга (без авторизации)
 app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+// ---------- «Хвост Рядом»: аккаунты, присутствие, чат ----------
+// Своя сессионная авторизация (cookie) и своя база, поэтому роутер
+// подключается ДО базовой авторизации админки.
+app.use('/api/tail', tailRouter());
 
 // ---------- Базовая авторизация (опционально) ----------
 if (process.env.ADMIN_PASSWORD) {
@@ -27,6 +33,7 @@ if (process.env.ADMIN_PASSWORD) {
 
 // Автономная игра доступна отдельно от сервиса рассылок: /game/
 app.use('/game', express.static(path.join(__dirname, '..', 'game')));
+app.use('/tail', express.static(path.join(__dirname, '..', 'tail'), { setHeaders: (res) => res.setHeader('Service-Worker-Allowed', '/tail') }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // Обёртка для async-обработчиков

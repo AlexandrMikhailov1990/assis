@@ -46,6 +46,7 @@
     <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
     <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5 3h4l2 5-3 2a12 12 0 0 0 6 6l2-3 5 2v4c0 1-1 2-2 2C10 21 3 14 3 5c0-1 1-2 2-2Z"/></symbol>
     <symbol id="i-warn" viewBox="0 0 24 24"><path d="m12 3 9 17H3L12 3Z"/><path d="M12 9v5M12 17h.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
     <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3 21 21"/><path d="M10 5.2A9 9 0 0 1 21 12a16 16 0 0 1-3.2 4M6.6 6.7A16 16 0 0 0 3 12c2 3.6 5.2 6 9 6a9 9 0 0 0 4.2-1"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4"/><path d="M5 12v8h14v-8"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
@@ -231,7 +232,10 @@
   <section class="screen screen-nearby" id="screen-nearby" data-screen="nearby">
     <header class="page-head">
       <div><span class="eyebrow">Социализация</span><h1>Рядом гуляют</h1></div>
-      <span class="privacy-chip" title="Точное местоположение не показывается другим"><svg><use href="#i-eyeoff"/></svg> только зона 200 м</span>
+      <div class="nearby-head-right">
+        <button class="icon-btn" id="btn-threads" aria-label="Переписки"><svg><use href="#i-send"/></svg><i class="thread-badge hidden" id="thread-badge"></i></button>
+        <span class="privacy-chip" title="Точное местоположение не показывается другим"><svg><use href="#i-eyeoff"/></svg> только зона 200 м</span>
+      </div>
     </header>
 
     <div class="nearby-status" id="nearby-status">
@@ -489,7 +493,10 @@
   <div class="modal-card chat-card">
     <div class="modal-head chat-head">
       <div class="chat-who"><span class="dog-avatar" id="chat-avatar">🐕</span><div><h2 id="chat-name">Бублик</h2><p class="muted" id="chat-sub">Корги · 180 м</p></div></div>
-      <button class="icon-btn" data-close="modal-chat" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+      <div class="chat-head-actions">
+        <button class="icon-btn" id="btn-chat-menu" aria-label="Меню чата"><svg><use href="#i-settings"/></svg></button>
+        <button class="icon-btn" data-close="modal-chat" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+      </div>
     </div>
     <div class="chat-log" id="chat-log"></div>
     <div class="sticker-row" id="sticker-row"></div>
@@ -497,7 +504,87 @@
       <input id="chat-text" placeholder="Привет! Встретимся у площадки?" maxlength="200" autocomplete="off">
       <button class="chat-send" type="submit" aria-label="Отправить"><svg><use href="#i-send"/></svg></button>
     </form>
-    <p class="micro">Переписка внутри приложения. Жалоба — в меню чата, 3 тапа.</p>
+    <p class="micro" id="chat-note">Переписка внутри приложения. Жалоба — в меню чата, 3 тапа.</p>
+  </div>
+</div>
+
+<div class="modal" id="modal-account" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Рядом и переписка</span><h2 id="acc-title">Аккаунт</h2></div>
+      <button class="icon-btn" data-close="modal-account" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+
+    <!-- вход / регистрация -->
+    <div id="acc-auth">
+      <div class="seg-row" id="acc-tabs">
+        <button class="seg active" data-atab="register">Регистрация</button>
+        <button class="seg" data-atab="login">Вход</button>
+      </div>
+      <div class="field"><label for="acc-email">Email</label><input id="acc-email" type="email" inputmode="email" autocomplete="email" maxlength="160" placeholder="anya@example.com"></div>
+      <div class="field"><label for="acc-password">Пароль <span class="muted">— от 8 символов</span></label><input id="acc-password" type="password" autocomplete="current-password" maxlength="72" placeholder="Введите пароль"></div>
+      <div id="acc-register-only">
+        <div class="avatar-picker" id="acc-avatars"></div>
+        <div class="field-row">
+          <div class="field"><label for="acc-pet-name">Кличка собаки</label><input id="acc-pet-name" maxlength="24" placeholder="Бублик"></div>
+          <div class="field"><label for="acc-pet-breed">Порода</label><input id="acc-pet-breed" maxlength="30" placeholder="Корги"></div>
+        </div>
+      </div>
+      <button class="btn-primary wide" id="btn-acc-submit"><svg><use href="#i-check"/></svg> <span id="acc-submit-label">Создать аккаунт</span></button>
+      <p class="micro" id="acc-mode-note"></p>
+      <ul class="acc-privacy">
+        <li>Пароль хранится только как scrypt-хеш, вход — по HttpOnly-cookie.</li>
+        <li>В «кто рядом» уходит приблизительная зона ~200 м, точный адрес не сохраняется.</li>
+        <li>Особенности собаки (страхи, агрессия) видны только вам.</li>
+      </ul>
+    </div>
+
+    <!-- профиль вошедшего -->
+    <div id="acc-profile" class="hidden">
+      <div class="acc-who"><span id="acc-avatar">🐕</span><div><b id="acc-email-label"></b><small id="acc-mode"></small></div></div>
+      <div class="field"><label for="acc-pet-select">Питомец для «рядом»</label>
+        <select id="acc-pet-select"></select>
+      </div>
+      <div class="switch-list">
+        <button class="switch-row" id="acc-open-nearby" style="width:100%;text-align:left">
+          <div><b>Открыт к компании</b><small id="acc-nearby-sub">видна только зона 200 м</small></div>
+          <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-paw"/></svg>
+        </button>
+        <button class="switch-row" id="acc-threads" style="width:100%;text-align:left">
+          <div><b>Мои переписки</b><small id="acc-threads-sub">диалоги с соседями</small></div>
+          <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-send"/></svg>
+        </button>
+      </div>
+      <button class="btn-ghost wide" id="btn-acc-logout"><svg><use href="#i-close"/></svg> Выйти из аккаунта</button>
+      <p class="micro">Сообщения хранятся на сервере 90 дней. Пожаловаться можно из меню чата в 3 тапа.</p>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modal-threads" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Рядом</span><h2>Переписки</h2></div>
+      <button class="icon-btn" data-close="modal-threads" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="thread-list" id="thread-list"></div>
+  </div>
+</div>
+
+<div class="modal" id="modal-chat-menu" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Чат</span><h2>Меню</h2></div>
+      <button class="icon-btn" data-close="modal-chat-menu" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="chat-menu-list">
+      <button class="switch-row" id="chat-my-side" style="width:100%;text-align:left"><div><b>Вы пишете как <span id="chat-my-side-name">🐕 Бублик</span></b><small>сменить питомца или аккаунт</small></div><svg style="color:var(--muted);flex:0 0 auto"><use href="#i-paw"/></svg></button>
+      <button class="switch-row" data-report="spam" style="width:100%;text-align:left"><div><b>Спам или реклама</b><small>пожаловаться модератору</small></div><svg style="color:var(--muted);flex:0 0 auto"><use href="#i-warn"/></svg></button>
+      <button class="switch-row" data-report="rude" style="width:100%;text-align:left"><div><b>Грубость и оскорбления</b><small>пожаловаться модератору</small></div><svg style="color:var(--muted);flex:0 0 auto"><use href="#i-warn"/></svg></button>
+      <button class="switch-row" data-report="adult" style="width:100%;text-align:left"><div><b>Неприемлемый контент</b><small>пожаловаться модератору</small></div><svg style="color:var(--muted);flex:0 0 auto"><use href="#i-warn"/></svg></button>
+      <button class="switch-row danger" id="chat-block" style="width:100%;text-align:left"><div><b>Заблокировать</b><small>переписка закроется в обе стороны</small></div><svg style="color:var(--red);flex:0 0 auto"><use href="#i-trash"/></svg></button>
+    </div>
+    <p class="micro">Жалоба уходит модератору вместе с ID переписки. Тексты сообщений не публикуются.</p>
   </div>
 </div>
 
@@ -539,6 +626,10 @@
       </button>
     </div>
     <div class="settings-note"><svg><use href="#i-eyeoff"/></svg><p>Точное местоположение никогда не отображается другим пользователям. Данные меток анонимны. Хранение — на серверах в РФ (152-ФЗ).</p></div>
+    <button class="switch-row" id="set-account-row" style="width:100%;text-align:left">
+      <div><b>Аккаунт и переписка</b><small id="set-account-name">войти, чтобы общаться с соседями</small></div>
+      <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-lock"/></svg>
+    </button>
     <button class="btn-ghost wide" id="btn-enable-push"><svg><use href="#i-bell"/></svg> Разрешить уведомления</button>
     <button class="btn-ghost wide" id="btn-clear-cache"><svg><use href="#i-share"/></svg> Сбросить кэш и обновить</button>
     <button class="btn-ghost wide danger-text" id="btn-reset"><svg><use href="#i-trash"/></svg> Сбросить демо-данные</button>
@@ -627,6 +718,7 @@
 <div class="toast-stack toast-global" id="toast-global"></div>
 
 <script src="data.js"></script>
+<script src="api.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>
 </body>

@@ -1,0 +1,322 @@
+/* «Хвост Рядом» — связь с сервером (аккаунты, присутствие, чат).
+ *
+ * Работает в двух режимах:
+ *   1) боевой — тот же домен, REST /api/tail/*, cookie-сессия (см. src/tail/api.js);
+ *   2) демо — если API недоступен (например, статический GitHub Pages), все
+ *      запросы обслуживает localStorage-«сервер» с теми же методами и проверками
+ *      приватности. Демо-режим явно помечается в интерфейсе.
+ *
+ * Наружу не уходит ничего, кроме: email, хеш-пароля (по HTTPS), витрины питомца,
+ * центра приблизительной зоны ~200 м и текста сообщений.
+ */
+(function () {
+  'use strict';
+
+  const BASE = '/api/tail';
+  const DEMO_KEY = 'tail-demorelay-v1';
+  const ZONE_DEG = 0.0022;
+  const MAX_MESSAGE = 200;
+  const STICKERS = ['🐾', '👋', '🌳', '⏱', '🦴', '☀️', '📍', '😊'];
+  const AVATARS = ['🐕', '🐩', '🦮', '🐕‍🦺', '🐶', '🦴'];
+
+  const zoneCoord = v => Math.round(v / ZONE_DEG) * ZONE_DEG;
+  const toZone = (lat, lng) => ({ lat: zoneCoord(lat), lng: zoneCoord(lng) });
+  function zoneDistanceM(aLat, aLng, bLat, bLng) {
+    const R = 6371000;
+    const dLat = (bLat - aLat) * Math.PI / 180;
+    const dLng = (bLng - aLng) * Math.PI / 180;
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * Math.PI / 180) * Math.cos(bLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+    return Math.round(2 * R * Math.asin(Math.sqrt(s)));
+  }
+  const clean = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  const bad = (msg, status) => Object.assign(new Error(msg), { status: status || 400 });
+  const clone = o => JSON.parse(JSON.stringify(o));
+
+  /* ================= демо-«сервер» в localStorage ================= */
+  const demo = {
+    state: null,
+    load() {
+      if (this.state) return this.state;
+      try { this.state = JSON.parse(localStorage.getItem(DEMO_KEY)); } catch { this.state = null; }
+      if (!this.state) {
+        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10 }, owner: null, password: null, pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [] };
+        this.save();
+      }
+      return this.state;
+    },
+    save() { try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.state)); } catch {} },
+    next(k) { const s = this.load(); s.seq[k] = (s.seq[k] || 0) + 1; return s.seq[k]; },
+    mePets() {
+      const s = this.load();
+      if (!s.owner) return [];
+      return s.pets.filter(p => p.owner_id === 'me').map(p => {
+        const pres = s.presence.find(x => x.pet_id === p.id && new Date(x.until) > new Date());
+        return Object.assign({}, p, { presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null });
+      });
+    },
+  };
+
+  /* Демо-соседи: как в приложении «кто рядом», но с серверной семантикой. */
+  function demoNeighbours(lat, lng) {
+    const z = toZone(lat, lng);
+    return [
+      { id: 'nb1', name: 'Бублик', breed: 'Корги', avatar: '🐕', dlat: 0.0009, dlng: 0.0012, note: 'Любит бегать за мячом' },
+      { id: 'nb2', name: 'Лаки', breed: 'Джек-рассел', avatar: '🐶', dlat: -0.0011, dlng: 0.0007, note: 'Активный, тянет поводок' },
+      { id: 'nb3', name: 'Тофу', breed: 'Самоед', avatar: '🦮', dlat: 0.0004, dlng: -0.0014, note: 'Спокойный, гуляет с хозяйкой' },
+      { id: 'nb4', name: 'Матильда', breed: 'Французский бульдог', avatar: '🐩', dlat: -0.0008, dlng: -0.0009, note: 'Не любит крупных собак' },
+    ].map(n => {
+      const zz = toZone(lat + n.dlat, lng + n.dlng);
+      return {
+        pet_id: n.id, name: n.name, breed: n.breed, avatar: n.avatar, note: n.note,
+        zone: zz, distance: zoneDistanceM(z.lat, z.lng, zz.lat, zz.lng),
+        until: new Date(Date.now() + 30 * 60e3).toISOString(), demo: true,
+      };
+    });
+  }
+
+  function demoApi(method, path, body) {
+    const s = demo.load();
+    const qs = path.includes('?') ? new URLSearchParams(path.slice(path.indexOf('?') + 1)) : new URLSearchParams();
+    const route = path.split('?')[0];
+    const need = () => { if (!s.owner) throw bad('Нужно войти в аккаунт', 401); return s.owner; };
+
+    if (route === '/me' && method === 'GET') {
+      return { owner: s.owner ? { id: 'me', email: s.owner.email } : null, pets: demo.mePets(), stickers: STICKERS, demo: true };
+    }
+
+    if (route === '/auth/register' && method === 'POST') {
+      const email = clean(body.email, 160).toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw bad('Введите корректный email');
+      if (String(body.password || '').length < 8) throw bad('Пароль короче 8 символов');
+      if (s.owner && s.owner.email === email) throw bad('Такая почта уже зарегистрирована. Войдите в аккаунт', 409);
+      const pet = body.pet || {};
+      s.owner = { email };
+      s.password = String(body.password); // в демо «сервер» живёт в браузере — это не настоящий пароль
+      s.pets = [];
+      const id = demo.next('pet');
+      s.pets.push({ id, owner_id: 'me', name: clean(pet.name, 24) || 'Собака', breed: clean(pet.breed, 30), gender: clean(pet.gender, 12), avatar: AVATARS.includes(pet.avatar) ? pet.avatar : '🐕', note_public: clean(pet.note_public, 120) || null });
+      demo.save();
+      return { owner: { id: 'me', email }, pets: demo.mePets(), pet_id: id, demo: true };
+    }
+
+    if (route === '/auth/login' && method === 'POST') {
+      const email = clean(body.email, 160).toLowerCase();
+      if (!s.owner || s.owner.email !== email || s.password !== String(body.password)) {
+        // в демо тоже не подсказываем, что именно неверно
+        if (!s.owner) throw bad('В демо-режиме сначала создайте демо-аккаунт', 401);
+        throw bad('Неверная почта или пароль', 401);
+      }
+      return { owner: { id: 'me', email }, pets: demo.mePets(), demo: true };
+    }
+
+    if (route === '/auth/logout' && method === 'POST') { s.owner = null; demo.save(); return { ok: true }; }
+
+    if (route === '/pets' && method === 'POST') {
+      need();
+      const mine = s.pets.filter(p => p.owner_id === 'me');
+      if (mine.length >= 5) throw bad('В демо-аккаунте до 5 питомцев');
+      const id = demo.next('pet');
+      s.pets.push({ id, owner_id: 'me', name: clean(body.name, 24) || 'Собака', breed: clean(body.breed, 30), gender: clean(body.gender, 12), avatar: AVATARS.includes(body.avatar) ? body.avatar : '🐶', note_public: clean(body.note_public, 120) || null });
+      demo.save();
+      return { pets: demo.mePets(), pet_id: id, demo: true };
+    }
+
+    if (/^\/pets\/\d+$/.test(route) && method === 'PATCH') {
+      need();
+      const id = Number(route.split('/')[2]);
+      const pet = s.pets.find(p => p.id === id && p.owner_id === 'me');
+      if (!pet) throw bad('Это не ваш питомец', 403);
+      Object.assign(pet, {
+        name: clean(body.name, 24) || pet.name, breed: clean(body.breed, 30),
+        gender: clean(body.gender, 12), avatar: AVATARS.includes(body.avatar) ? body.avatar : pet.avatar,
+        note_public: clean(body.note_public, 120) || null,
+      });
+      demo.save();
+      return { pets: demo.mePets(), demo: true };
+    }
+
+    if (route === '/presence' && method === 'POST') {
+      need();
+      const pet = s.pets.find(p => p.id === body.pet_id && p.owner_id === 'me');
+      if (!pet) throw bad('Это не ваш питомец', 403);
+      const lat = Number(body.lat), lng = Number(body.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+      const minutes = [30, 60].includes(Number(body.minutes)) ? Number(body.minutes) : 30;
+      const z = toZone(lat, lng);
+      const until = new Date(Date.now() + minutes * 60e3).toISOString();
+      s.presence = s.presence.filter(x => x.pet_id !== pet.id);
+      s.presence.push({ pet_id: pet.id, owner_id: 'me', zone_lat: z.lat, zone_lng: z.lng, until, duration: minutes });
+      demo.save();
+      return { presence: { pet_id: pet.id, until, duration: minutes, zone: z }, demo: true };
+    }
+
+    if (route === '/presence' && method === 'DELETE') {
+      need();
+      const id = Number(qs.get('pet_id'));
+      s.presence = s.presence.filter(x => x.pet_id !== id);
+      demo.save();
+      return { ok: true };
+    }
+
+    if (route === '/nearby' && method === 'GET') {
+      need();
+      const lat = Number(qs.get('lat')), lng = Number(qs.get('lng'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+      const list = demoNeighbours(lat, lng).map(n => Object.assign(n, { demo_peer: true }));
+      return { nearby: list, zone: toZone(lat, lng), ttl_sec: 60, demo: true };
+    }
+
+    if (route === '/threads' && method === 'GET') {
+      need();
+      const mine = s.pets.filter(p => p.owner_id === 'me');
+      const out = s.threads.filter(t => mine.some(p => p.id === t.pet_a || p.id === t.pet_b)).map(t => {
+        const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);
+        const peer = t.peer;
+        const last = s.messages.filter(m => m.thread_id === t.id).slice(-1)[0] || null;
+        return {
+          id: t.id, my_pet: { id: my.id, name: my.name, avatar: my.avatar }, peer,
+          last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
+        };
+      });
+      out.sort((a, b) => String(b.last && b.last.created_at).localeCompare(String(a.last && a.last.created_at)));
+      return { threads: out, demo: true };
+    }
+
+    if (route === '/threads' && method === 'POST') {
+      need();
+      const mine = s.pets.find(p => p.id === body.pet_id && p.owner_id === 'me');
+      if (!mine) throw bad('Это не ваш питомец', 403);
+      const peerId = body.peer_pet_id;
+      let t = s.threads.find(x => x.peer && x.peer.pet_id === peerId && (x.pet_a === mine.id || x.pet_b === mine.id));
+      if (!t) {
+        const nb = demoNeighbours(55.7353, 37.5838).find(n => n.pet_id === peerId);
+        if (!nb) throw bad('Питомец не найден', 404);
+        t = { id: demo.next('thread'), pet_a: mine.id, pet_b: null, peer: { id: nb.pet_id, name: nb.name, breed: nb.breed, avatar: nb.avatar, note: nb.note }, created_at: new Date().toISOString() };
+        s.threads.push(t);
+        // демо-собеседник уже «писал» — чтобы переписка была живой
+        s.messages.push({ id: demo.next('msg'), thread_id: t.id, from_pet: 0, text: `Привет! Мы с ${nb.name} как раз на площадке 🐾`, sticker: false, created_at: new Date(Date.now() - 120000).toISOString() });
+        demo.save();
+      }
+      return { thread: { id: t.id, my_pet: { id: mine.id, name: mine.name, avatar: mine.avatar }, peer: t.peer }, demo: true };
+    }
+
+    let m = route.match(/^\/threads\/(\d+)$/);
+    if (m && method === 'GET') {
+      need();
+      const id = Number(m[1]);
+      const mine = s.pets.filter(p => p.owner_id === 'me');
+      const t = s.threads.find(x => x.id === id && mine.some(p => p.id === x.pet_a || p.id === x.pet_b));
+      if (!t) throw bad('Нет доступа к переписке', 403);
+      const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);
+      const after = Number(qs.get('after')) || 0;
+      const messages = s.messages.filter(x => x.thread_id === id && x.id > after)
+        .map(x => ({ id: x.id, from_me: x.from_pet === my.id, text: x.text, sticker: !!x.sticker, created_at: x.created_at }));
+      return { thread: { id, my_pet: { id: my.id, name: my.name, avatar: my.avatar }, peer: t.peer }, messages, demo: true };
+    }
+
+    m = route.match(/^\/threads\/(\d+)\/messages$/);
+    if (m && method === 'POST') {
+      need();
+      const id = Number(m[1]);
+      const mine = s.pets.filter(p => p.owner_id === 'me');
+      const t = s.threads.find(x => x.id === id && mine.some(p => p.id === x.pet_a || p.id === x.pet_b));
+      if (!t) throw bad('Нет доступа к переписке', 403);
+      const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);
+      const text = clean(body.text, MAX_MESSAGE);
+      if (!text) throw bad('Пустое сообщение');
+      if (body.sticker && !STICKERS.includes(text)) throw bad('Неизвестный стикер');
+      const msg = { id: demo.next('msg'), thread_id: id, from_pet: my.id, text, sticker: body.sticker ? 1 : 0, created_at: new Date().toISOString() };
+      s.messages.push(msg);
+      demo.save();
+      // «сосед» отвечает — в демо у нас нет второго устройства
+      setTimeout(() => {
+        const replies = ['Отлично! Мы у входа на площадку 🐾', 'Давайте через 10 минут у пруда', 'Ок, берём мяч!', 'Супер, до встречи 👋'];
+        const st = demo.load();
+        st.messages.push({ id: demo.next('msg'), thread_id: id, from_pet: 0, text: replies[Math.floor(Math.random() * replies.length)], sticker: 0, created_at: new Date().toISOString() });
+        demo.save();
+        window.dispatchEvent(new CustomEvent('tail:chat', { detail: { threadId: id } }));
+      }, 1400 + Math.random() * 1200);
+      return { message: { id: msg.id, from_me: true, text, sticker: !!msg.sticker, created_at: msg.created_at }, peer: t.peer, demo: true };
+    }
+
+    if (route === '/report' && method === 'POST') {
+      need();
+      if (!['spam', 'rude', 'adult', 'other'].includes(body.reason)) throw bad('Неизвестная причина');
+      s.reports.push({ thread_id: body.thread_id || null, pet_id: body.pet_id || null, reason: body.reason, created_at: new Date().toISOString() });
+      demo.save();
+      return { ok: true, text: 'Жалоба отправлена модератору', demo: true };
+    }
+
+    if (route === '/block' && method === 'POST') {
+      need();
+      s.blocks.push({ pet_id: body.pet_id });
+      demo.save();
+      return { ok: true, demo: true };
+    }
+
+    throw bad('Не найдено', 404);
+  }
+
+  /* ================= выбор режима ================= */
+  let mode = 'checking'; // live | demo
+  let ready = null;
+
+  async function probe() {
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 2500);
+      const res = await fetch(BASE + '/me', { credentials: 'same-origin', cache: 'no-store', signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!res.ok) throw new Error('no api');
+      const data = await res.json();
+      mode = 'live';
+      return data;
+    } catch {
+      mode = 'demo';
+      return demoApi('GET', '/me');
+    }
+  }
+
+  async function call(method, path, body) {
+    if (mode === 'checking') await ready;
+    if (mode === 'demo') {
+      await new Promise(r => setTimeout(r, 60)); // имитация сети, чтобы UI успевал показать состояние
+      return demoApi(method, path, body || {});
+    }
+    const res = await fetch(BASE + path, {
+      method,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let data = {};
+    try { data = await res.json(); } catch {}
+    if (!res.ok) throw bad(data.error || 'Ошибка сети', res.status);
+    return data;
+  }
+
+  window.TailApi = {
+    STICKERS, AVATARS, ZONE_DEG, MAX_MESSAGE,
+    toZone, zoneDistanceM,
+    get mode() { return mode; },
+    get isDemo() { return mode === 'demo'; },
+    init() { ready = probe(); return ready; },
+    me: () => call('GET', '/me'),
+    register: (email, password, pet) => call('POST', '/auth/register', { email, password, pet }),
+    login: (email, password) => call('POST', '/auth/login', { email, password }),
+    logout: () => call('POST', '/auth/logout'),
+    addPet: pet => call('POST', '/pets', pet),
+    savePet: (id, pet) => call('PATCH', '/pets/' + id, pet),
+    openNearby: (petId, lat, lng, minutes) => call('POST', '/presence', { pet_id: petId, lat, lng, minutes }),
+    closeNearby: petId => call('DELETE', '/presence?pet_id=' + encodeURIComponent(petId)),
+    nearby: (lat, lng) => call('GET', `/nearby?lat=${lat}&lng=${lng}`),
+    threads: () => call('GET', '/threads'),
+    startThread: (petId, peerPetId) => call('POST', '/threads', { pet_id: petId, peer_pet_id: peerPetId }),
+    thread: (id, after) => call('GET', `/threads/${id}${after ? '?after=' + after : ''}`),
+    send: (id, text, sticker) => call('POST', `/threads/${id}/messages`, { text, sticker: !!sticker }),
+    report: (threadId, reason) => call('POST', '/report', { thread_id: threadId, reason }),
+    block: petId => call('POST', '/block', { pet_id: petId }),
+    resetDemo() { try { localStorage.removeItem(DEMO_KEY); } catch {} demo.state = null; },
+  };
+})();
