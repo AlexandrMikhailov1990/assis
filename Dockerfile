@@ -23,13 +23,17 @@ COPY src ./src
 COPY public ./public
 COPY tail ./tail
 
-EXPOSE 3000
-
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
-# каталог данных создаёт сам сервис; в Amvera сюда монтируется постоянное хранилище
+# /data монтируется хостингом после сборки, поэтому права выставляем
+# в entrypoint (см. docker-entrypoint.sh), а не здесь.
 RUN mkdir -p /data && chown -R node:node /data
-USER node
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-CMD ["node", "src/server.js"]
+EXPOSE 3000
+
+# Контейнер стартует от root только чтобы забрать права на примонтированный
+# /data и тут же сбросить их на пользователя node (setpriv).
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
