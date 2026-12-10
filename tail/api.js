@@ -84,7 +84,11 @@
       if (!s.owner) return [];
       return this.myPets().map(p => {
         const pres = s.presence.find(x => x.pet_id === p.id && new Date(x.until) > new Date());
-        return Object.assign({}, p, { presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null });
+        return Object.assign({}, p, {
+          age: p.age || '', weight: p.weight || '', note: p.note || '',
+          health: p.health || { reminders: [], vaccines: [] },
+          presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null,
+        });
       });
     },
   };
@@ -105,6 +109,38 @@
         until: new Date(Date.now() + 30 * 60e3).toISOString(), demo: true,
       };
     });
+  }
+
+  /** Поля питомца в демо-«базе»: витрина + приватный профиль и здоровье. */
+  function demoHealth(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    return {
+      reminders: (Array.isArray(src.reminders) ? src.reminders : []).slice(0, 50).map(r => ({
+        id: clean(r && r.id, 40), type: ['ticks', 'vaccine', 'meds'].includes(r && r.type) ? r.type : 'meds',
+        title: clean(r && r.title, 60) || 'Напоминание',
+        interval: Math.max(0, num(r && r.interval)), last: num(r && r.last), next: num(r && r.next),
+      })),
+      vaccines: (Array.isArray(src.vaccines) ? src.vaccines : []).slice(0, 50).map(v => ({
+        name: clean(v && v.name, 60), date: num(v && v.date), valid: !!(v && v.valid),
+      })).filter(v => v.name),
+    };
+  }
+
+  function petRecord(id, body, base) {
+    const b = base || {};
+    return {
+      id, owner_id: 'me',
+      name: clean(body.name, 24) || b.name || 'Собака',
+      breed: body.breed === undefined ? (b.breed || '') : clean(body.breed, 30),
+      gender: body.gender === undefined ? (b.gender || 'Мальчик') : clean(body.gender, 12),
+      avatar: AVATARS.includes(body.avatar) ? body.avatar : (b.avatar || '🐕'),
+      age: body.age === undefined ? (b.age || '') : clean(body.age, 10),
+      weight: body.weight === undefined ? (b.weight || '') : clean(body.weight, 10),
+      note_public: clean(body.note_public, 120) || (b.note_public || null),
+      note: body.note === undefined ? (b.note || '') : clean(body.note, 220),
+      health: body.health === undefined ? (b.health || { reminders: [], vaccines: [] }) : demoHealth(body.health),
+    };
   }
 
   function demoApi(method, path, body) {
@@ -184,11 +220,7 @@
         consent_ver: body.consent ? (clean(body.consent_version, 40) || CONSENT_VERSION) : null,
         delete_requested_at: null,
         password: String(body.password), // демо: «сервер» живёт в браузере, это не настоящий пароль
-        pets: [{
-          id, owner_id: 'me', name: clean(pet.name, 24) || 'Собака', breed: clean(pet.breed, 30),
-          gender: clean(pet.gender, 12), avatar: AVATARS.includes(pet.avatar) ? pet.avatar : '🐕',
-          note_public: clean(pet.note_public, 120) || null,
-        }],
+        pets: [petRecord(id, pet, { gender: 'Мальчик', avatar: '🐕' })],
       };
       s.accounts.push(account);
       s.ownerId = account.id;
@@ -245,7 +277,7 @@
       const mine = demo.myPets();
       if (mine.length >= 5) throw bad('В демо-аккаунте до 5 питомцев');
       const id = demo.next('pet');
-      demo.myPets().push({ id, owner_id: 'me', name: clean(body.name, 24) || 'Собака', breed: clean(body.breed, 30), gender: clean(body.gender, 12), avatar: AVATARS.includes(body.avatar) ? body.avatar : '🐶', note_public: clean(body.note_public, 120) || null });
+      demo.myPets().push(petRecord(id, body, { gender: 'Мальчик', avatar: '🐶' }));
       demo.save();
       return { pets: demo.mePets(), pet_id: id, demo: true };
     }
@@ -255,13 +287,31 @@
       const id = Number(route.split('/')[2]);
       const pet = demo.myPets().find(p => p.id === id && p.owner_id === 'me');
       if (!pet) throw bad('Это не ваш питомец', 403);
-      Object.assign(pet, {
-        name: clean(body.name, 24) || pet.name, breed: clean(body.breed, 30),
-        gender: clean(body.gender, 12), avatar: AVATARS.includes(body.avatar) ? body.avatar : pet.avatar,
-        note_public: clean(body.note_public, 120) || null,
+      const patch = petRecord(id, body, {
+        name: pet.name, breed: pet.breed, gender: pet.gender, avatar: pet.avatar,
+        age: pet.age, weight: pet.weight, note: pet.note, health: pet.health,
       });
+      // не переданные поля не затираем
+      ['name', 'breed', 'gender', 'avatar', 'age', 'weight', 'note', 'health'].forEach(k => {
+        if (body[k] === undefined) patch[k] = pet[k];
+      });
+      Object.assign(pet, patch);
       demo.save();
       return { pets: demo.mePets(), demo: true };
+    }
+
+    if (/^\/pets\/\d+$/.test(route) && method === 'DELETE') {
+      need();
+      const id = Number(route.split('/')[2]);
+      const mine = demo.myPets();
+      if (!mine.some(p => p.id === id && p.owner_id === 'me')) throw bad('Это не ваш питомец', 403);
+      if (mine.length < 2) throw bad('Нельзя удалить единственного питомца');
+      const acc = accNow();
+      if (acc) acc.pets = mine.filter(p => p.id !== id);
+      s.threads = s.threads.filter(t => t.pet_a !== id && t.pet_b !== id);
+      s.presence = s.presence.filter(x => x.pet_id !== id);
+      demo.save();
+      return { ok: true, pets: demo.mePets(), demo: true };
     }
 
     if (route === '/presence' && method === 'POST') {
@@ -438,6 +488,7 @@
     logout: () => call('POST', '/auth/logout'),
     addPet: pet => call('POST', '/pets', pet),
     savePet: (id, pet) => call('PATCH', '/pets/' + id, pet),
+    deletePet: id => call('DELETE', '/pets/' + id),
     openNearby: (petId, lat, lng, minutes) => call('POST', '/presence', { pet_id: petId, lat, lng, minutes }),
     closeNearby: petId => call('DELETE', '/presence?pet_id=' + encodeURIComponent(petId)),
     nearby: (lat, lng) => call('GET', `/nearby?lat=${lat}&lng=${lng}`),

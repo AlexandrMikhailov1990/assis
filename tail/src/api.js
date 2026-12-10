@@ -9,7 +9,8 @@
  *   POST /auth/logout    — выход
  *   GET  /me             — аккаунт + питомцы
  *   POST /pets           — добавить питомца
- *   PATCH /pets/:id      — правка профиля питомца
+ *   PATCH /pets/:id      — правка профиля питомца (в т.ч. возраст, вес, особенности, здоровье)
+ *   DELETE /pets/:id     — удалить питомца
  *   POST /presence       — «открыт к компании» на N минут (в зоне ~200 м)
  *   DELETE /presence     — скрыть статус
  *   GET  /nearby         — кто гуляет в соседних зонах (аватар, порода, минуты)
@@ -51,8 +52,13 @@ const q = {
 
   petsOf: db.prepare('SELECT * FROM pets WHERE owner_id = ? ORDER BY id'),
   petById: db.prepare('SELECT * FROM pets WHERE id = ?'),
-  createPet: db.prepare('INSERT INTO pets (owner_id, name, breed, gender, avatar, color, note_public) VALUES (?, ?, ?, ?, ?, ?, ?)'),
-  updatePet: db.prepare('UPDATE pets SET name = ?, breed = ?, gender = ?, avatar = ?, note_public = ? WHERE id = ?'),
+  createPet: db.prepare(`INSERT INTO pets
+    (owner_id, name, breed, gender, avatar, color, note_public, age, weight, note_private, health_json)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  updatePet: db.prepare(`UPDATE pets SET
+    name = ?, breed = ?, gender = ?, avatar = ?, note_public = ?,
+    age = ?, weight = ?, note_private = ?, health_json = ?
+    WHERE id = ?`),
 
   upsertPresence: db.prepare(`
     INSERT INTO presence (pet_id, owner_id, zone_lat, zone_lng, until, duration)
@@ -122,13 +128,56 @@ function publicPet(pet) {
   };
 }
 
-function mePets(ownerId) {
-  return q.petsOf.all(ownerId).map((p) => {
-    const pres = q.presenceOf.get(p.id);
-    return Object.assign(publicPet(p), {
-      presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null,
-    });
+/**
+ * Здоровье питомца (напоминания и прививки) хранится одним JSON-полем:
+ * набор полей простой и меняется вместе с интерфейсом, отдельные таблицы
+ * под MVP избыточны. Значения причёсываем: числа — числа, строки — обрезаны,
+ * массивов не больше 50, чтобы запрос нельзя было раздуть.
+ */
+const HEALTH_MAX = 50;
+function cleanHealth(raw) {
+  let src = raw;
+  if (typeof src === 'string') {
+    try { src = JSON.parse(src); } catch { src = null; }
+  }
+  if (!src || typeof src !== 'object') return { reminders: [], vaccines: [] };
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const text = (v, n) => A.cleanText(v, n);
+  const reminders = (Array.isArray(src.reminders) ? src.reminders : []).slice(0, HEALTH_MAX).map((r) => ({
+    id: text(r && r.id, 40),
+    type: ['ticks', 'vaccine', 'meds'].includes(r && r.type) ? r.type : 'meds',
+    title: text(r && r.title, 60) || 'Напоминание',
+    interval: Math.max(0, Math.min(3650, num(r && r.interval))),
+    last: num(r && r.last),
+    next: num(r && r.next),
+  }));
+  const vaccines = (Array.isArray(src.vaccines) ? src.vaccines : []).slice(0, HEALTH_MAX).map((v) => ({
+    name: text(v && v.name, 60),
+    date: num(v && v.date),
+    valid: !!(v && v.valid),
+  })).filter((v) => v.name);
+  return { reminders, vaccines };
+}
+
+function healthOf(pet) {
+  if (!pet || !pet.health_json) return { reminders: [], vaccines: [] };
+  return cleanHealth(pet.health_json);
+}
+
+/** Питомец для владельца: витрина + приватный профиль и здоровье. */
+function myPet(pet) {
+  const pres = q.presenceOf.get(pet.id);
+  return Object.assign(publicPet(pet), {
+    age: pet.age || '',
+    weight: pet.weight || '',
+    note: pet.note_private || '',      // «особенности»: только владельцу
+    health: healthOf(pet),
+    presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null,
   });
+}
+
+function mePets(ownerId) {
+  return q.petsOf.all(ownerId).map(myPet);
 }
 
 /** Текущий владелец по cookie (или null). */
@@ -208,6 +257,8 @@ function tailRouter() {
     const petId = Number(q.createPet.run(
       ownerId, name, A.cleanText(pet.breed, 30), A.cleanText(pet.gender, 12), avatar, null,
       A.cleanText(pet.note_public, 120) || null,
+      A.cleanText(pet.age, 10) || null, A.cleanText(pet.weight, 10) || null,
+      A.cleanText(pet.note, 220) || null, JSON.stringify(cleanHealth(pet.health)),
     ).lastInsertRowid);
 
     const token = A.newToken();
@@ -300,6 +351,8 @@ function tailRouter() {
     const id = Number(q.createPet.run(
       owner.id, name, A.cleanText(body.breed, 30), A.cleanText(body.gender, 12), avatar, null,
       A.cleanText(body.note_public, 120) || null,
+      A.cleanText(body.age, 10) || null, A.cleanText(body.weight, 10) || null,
+      A.cleanText(body.note, 220) || null, JSON.stringify(cleanHealth(body.health)),
     ).lastInsertRowid);
     res.status(201).json({ pets: mePets(owner.id), pet_id: id });
   }));
@@ -311,13 +364,29 @@ function tailRouter() {
     const body = req.body || {};
     const name = A.cleanText(body.name, 24) || pet.name;
     const avatar = A.AVATARS.includes(body.avatar) ? body.avatar : pet.avatar;
+    // не переданное поле оставляем как было: интерфейс может править только часть профиля
     q.updatePet.run(
       name,
-      A.cleanText(body.breed, 30), A.cleanText(body.gender, 12), avatar,
-      A.cleanText(body.note_public, 120) || null,
+      body.breed === undefined ? pet.breed : A.cleanText(body.breed, 30),
+      body.gender === undefined ? pet.gender : A.cleanText(body.gender, 12),
+      avatar,
+      body.note_public === undefined ? pet.note_public : (A.cleanText(body.note_public, 120) || null),
+      body.age === undefined ? pet.age : (A.cleanText(body.age, 10) || null),
+      body.weight === undefined ? pet.weight : (A.cleanText(body.weight, 10) || null),
+      body.note === undefined ? pet.note_private : (A.cleanText(body.note, 220) || null),
+      body.health === undefined ? pet.health_json : JSON.stringify(cleanHealth(body.health)),
       pet.id,
     );
     res.json({ pets: mePets(owner.id) });
+  }));
+
+  /* Удалить питомца: прогулки и переписка уходят каскадом (FK ON DELETE CASCADE). */
+  r.delete('/pets/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const pet = myPetOr403(owner, req.params.id);
+    if (q.petsOf.all(owner.id).length < 2) throw bad('Нельзя удалить единственного питомца');
+    db.prepare('DELETE FROM pets WHERE id = ?').run(pet.id);
+    res.json({ ok: true, pets: mePets(owner.id) });
   }));
 
   /* Открыт к компании: принимаем точные координаты, храним только зону. */

@@ -139,6 +139,39 @@ function client(base) {
     r = await b('PATCH', `/pets/${lucky}`, { name: 'Чужой' });
     ok(r.status === 403, 'чужого питомца править нельзя');
 
+    // Профиль питомца уезжает на сервер целиком: возраст, вес и приватные
+    // особенности должны быть на месте после входа с другого устройства.
+    r = await a('PATCH', `/pets/${anyaPet}`, {
+      name: 'Бублик', breed: 'Корги', gender: 'Мальчик', avatar: '🐕',
+      age: '2 года', weight: '12', note: 'Боится салютов',
+      health: {
+        reminders: [{ id: 'rm1', type: 'ticks', title: 'Обработка от клещей', interval: 30, last: 1, next: 2 }],
+        vaccines: [{ name: 'Бешенство', date: 1000, valid: true }],
+      },
+    });
+    ok(r.status === 200, 'профиль питомца сохранён', r.data);
+    const petFull = (r.data.pets || []).find((p) => p.id === anyaPet) || {};
+    ok(petFull.age === '2 года' && petFull.weight === '12', 'на сервере есть возраст и вес', petFull);
+    ok(petFull.note === 'Боится салютов', 'приватная заметка хранится на сервере', petFull.note);
+    ok(petFull.health.reminders.length === 1 && petFull.health.vaccines.length === 1, 'здоровье (напоминания и прививки) сохранено', petFull.health);
+
+    console.log('\nВторое устройство');
+    const device2 = client(baseMain);
+    r = await device2('GET', '/me');
+    ok(r.status === 200 && r.data.owner === null, 'новое устройство — гость (cookie не общая)', r.data);
+    r = await device2('POST', '/auth/login', { nick: 'anya', password: 'korgi2026' });
+    ok(r.status === 200 && r.data.pets.length === 2, 'вход с другого устройства видит тех же питомцев', r.data.pets && r.data.pets.map((p) => p.name));
+    const mirror = (r.data.pets || []).find((p) => p.id === anyaPet) || {};
+    ok(mirror.name === 'Бублик' && mirror.breed === 'Корги' && mirror.age === '2 года' && mirror.weight === '12',
+      'кличка, порода, возраст и вес подтянулись на другом устройстве', mirror);
+    ok(mirror.note === 'Боится салютов' && mirror.health.reminders.length === 1,
+      'приватные особенности и здоровье тоже подтянулись', mirror.health);
+    r = await device2('PATCH', `/pets/${anyaPet}`, { name: 'Бублик', weight: '13' });
+    ok(r.status === 200, 'правка со второго устройства сохраняется', r.data);
+    r = await a('GET', '/me');
+    const backOnFirst = (r.data.pets || []).find((p) => p.id === anyaPet) || {};
+    ok(backOnFirst.weight === '13' && backOnFirst.age === '2 года', 'изменение видно на первом устройстве, остальные поля целы', backOnFirst);
+
     console.log('\nПрисутствие и «кто рядом»');
     // Аня и Борис — в соседних зонах центра Москвы
     r = await a('POST', '/presence', { pet_id: anyaPet, lat: 55.73531, lng: 37.58389, minutes: 30 });

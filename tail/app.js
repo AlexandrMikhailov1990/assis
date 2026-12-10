@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-11.5';
+  const BUILD = '2026-12-11.6';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -192,6 +192,9 @@
       try {
         const raw = localStorage.getItem(KEY);
         this.state = raw ? Object.assign(defaultState(), JSON.parse(raw)) : defaultState();
+        // первый запуск на этом устройстве: прогулки «из коробки» — демо-примеры,
+        // их нельзя приклеивать к аккаунту при входе
+        if (!raw) this.state.demoSeed = true;
       } catch { this.state = defaultState(); }
       return this.state;
     },
@@ -1258,6 +1261,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!relay.pets.length) return null;
     const local = S.pet;
     if (!local) return relay.pets[0].id;
+    if (local.serverId && relay.pets.some(p => p.id === local.serverId)) return local.serverId;
     const byName = relay.pets.find(p => p.name === local.name);
     if (byName) return byName.id;
     const idx = Math.max(0, S.pets.findIndex(p => p.id === local.id));
@@ -1386,6 +1390,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   function currentAccPetId() {
     if (accPetId && serverPet(accPetId)) return accPetId;
     const local = S.pet;
+    if (local && local.serverId && serverPet(local.serverId)) return local.serverId;
     const byName = local && relay.pets.find(p => p.name === local.name);
     if (byName) return byName.id;
     const idx = Math.max(0, S.pets.findIndex(p => local && p.id === local.id));
@@ -1443,6 +1448,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       relay.pets = res.pets || [];
       relay.token = 's' + Date.now();
       renderAccount();
+      // вошли (в т.ч. по сохранённой cookie) — питомцы с сервера заменяют демо-набор
+      adoptServerPets({});
       renderNearby();
       updateAccountHint();
       if (relay.owner) {
@@ -1460,10 +1467,128 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }).catch(() => { relay.ready = true; return { owner: null, pets: [] }; });
   }
 
+  /* ================= питомцы: сервер — источник правды =================
+     Раньше профиль питомца жил в localStorage, и на сервер уходили только
+     кличка/порода/пол/аватар. Из-за этого после регистрации в приложении
+     оставался демо-Бублик, а на втором устройстве не было ни возраста,
+     ни веса, ни особенностей, ни здоровья.
+
+     Теперь так:
+       • при входе питомцы берутся с сервера и заменяют локальный демо-набор
+         (демо-заготовки — те, что пришли из defaultState, не трогаем только
+         тогда, когда аккаунт новый и питомцев на сервере ещё нет);
+       • любое изменение профиля/здоровья сразу уходит на сервер,
+         поэтому данные одинаковы на всех устройствах владельца.
+
+     Что ЖИВЁТ НА СЕРВЕРЕ (одинаково на всех устройствах): аккаунт (ник),
+     питомцы (кличка, порода, пол, возраст, вес, аватар), приватные
+     особенности, напоминания и прививки, статус «открыт к компании»,
+     переписка и жалобы.
+     Что остаётся на устройстве: прогулки/маршруты (GPS-трек пишется
+     локально), метки опасностей, настройки карты и геолокации. */
+
+  let syncingPets = false;
+
+  /** Питомец сервера → питомец локального состояния (без прогулок). */
+  function localFromServer(srv) {
+    const health = srv.health || { reminders: [], vaccines: [] };
+    return {
+      id: 'srv-' + srv.id,
+      serverId: srv.id,
+      name: srv.name,
+      breed: srv.breed || '—',
+      age: srv.age || '—',
+      weight: srv.weight || '—',
+      gender: srv.gender || 'Мальчик',
+      avatar: srv.avatar || '🐕',
+      note: srv.note || '',
+      walks: [],
+      reminders: (health.reminders || []).map(r => ({
+        id: r.id || uid('rm'), type: r.type || 'meds', title: r.title || 'Напоминание',
+        interval: Number(r.interval) || 0, last: Number(r.last) || 0, next: Number(r.next) || 0,
+      })),
+      vaccines: (health.vaccines || []).map(v => ({ name: v.name, date: Number(v.date) || 0, valid: !!v.valid })),
+    };
+  }
+
+  /** Питомец локального состояния → тело запроса на сервер. */
+  function serverPayload(pet) {
+    return {
+      name: pet.name,
+      breed: pet.breed === '—' ? '' : pet.breed,
+      gender: pet.gender,
+      avatar: pet.avatar,
+      age: pet.age === '—' ? '' : pet.age,
+      weight: pet.weight === '—' ? '' : pet.weight,
+      note: pet.note || '',
+      health: {
+        reminders: (pet.reminders || []).map(r => ({
+          id: r.id, type: r.type, title: r.title, interval: r.interval, last: r.last, next: r.next,
+        })),
+        vaccines: (pet.vaccines || []).map(v => ({ name: v.name, date: v.date, valid: !!v.valid })),
+      },
+    };
+  }
+
+  /**
+   * Приводит локальный список питомцев к серверному (после входа и при
+   * открытии приложения). Прогулки и локальные id сохраняются: они привязаны
+   * к устройству, терять их при входе нельзя.
+   */
+  function adoptServerPets(opts) {
+    const o = opts || {};
+    if (!relay.owner) return false;
+    if (!relay.pets.length) return false;
+    // при регистрации прошлые локальные прогулки не наши; демо-примеры
+    // с чистого устройства тоже не переносим на аккаунт
+    const keepWalks = !o.fresh && !S.demoSeed;
+    const prev = Array.isArray(S.pets) ? S.pets.slice() : [];
+    const nextPets = relay.pets.map((srv, i) => {
+      // сопоставляем по serverId, затем по кличке, затем по позиции —
+      // чтобы не потерять прогулки, записанные до появления аккаунта
+      const match = prev.find(p => p.serverId === srv.id)
+        || prev.find(p => p.name === srv.name)
+        || (keepWalks ? prev[i] : null);
+      const local = localFromServer(srv);
+      if (keepWalks && match) local.walks = match.walks || [];
+      return local;
+    });
+    // питомцы, которых нет на сервере, остаются локальными только без аккаунта
+    S.pets = nextPets;
+    if (S.demoSeed) { delete S.demoSeed; store.save(); }
+    const activeServerId = (serverPet(currentAccPetId()) || relay.pets[0]).id;
+    const activeLocal = S.pets.find(p => p.serverId === activeServerId) || S.pets[0];
+    S.petId = activeLocal.id;
+    store.save();
+    if (typeof renderPetSwitch === 'function') {
+      renderPetSwitch();
+      renderHealth();
+      renderWalk();
+      renderNearby();
+      if ($('#map-dog-avatar')) $('#map-dog-avatar').textContent = S.pet.avatar;
+    }
+    return true;
+  }
+
+  /** Отправить питомца на сервер (ошибки не ломают интерфейс — только тост). */
+  function pushPetToServer(pet) {
+    if (!relay.owner || !pet || !pet.serverId) return Promise.resolve(null);
+    if (syncingPets) return Promise.resolve(null);
+    syncingPets = true;
+    return API.savePet(pet.serverId, serverPayload(pet))
+      .then(res => { relay.pets = res.pets || relay.pets; return res; })
+      .catch(err => {
+        toast(err.message || 'Не удалось сохранить профиль на сервере', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health', time: 4200 });
+        return null;
+      })
+      .finally(() => { syncingPets = false; renderAccount(); });
+  }
+
   function updateAccountHint() {
     const el = $('#set-account-name');
-    if (!el) return;
-    el.textContent = relay.owner ? '@' + relay.owner.nick : 'войти, чтобы общаться с соседями';
+    if (el) el.textContent = relay.owner ? '@' + relay.owner.nick : 'войти, чтобы общаться с соседями';
+    const out = $('#btn-settings-logout');
+    if (out) out.classList.toggle('hidden', !relay.owner);
   }
 
   function submitAccount() {
@@ -1487,7 +1612,13 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     accBusy = true;
     btn.disabled = true;
     const req = accTab === 'register'
-      ? API.register(nick, password, { name: $('#acc-pet-name').value.trim() || S.pet.name, breed: $('#acc-pet-breed').value.trim() || S.pet.breed, gender: S.pet.gender, avatar: accAvatar }, $('#acc-consent').checked)
+      ? API.register(nick, password, {
+        // не подставляем демо-«Бублика»: если кличку не ввели, спросим позже в профиле
+        name: $('#acc-pet-name').value.trim() || 'Собака',
+        breed: $('#acc-pet-breed').value.trim(),
+        gender: S.pet.gender, avatar: accAvatar,
+        age: S.pet.age, weight: S.pet.weight,
+      }, $('#acc-consent').checked)
       : API.login(nick, password);
     req.then(res => {
       relay.owner = Object.assign({}, res.owner, { consentAt: res.consent_at || null });
@@ -1505,6 +1636,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       renderAccount();
       fetchThreads();
       startRelayPolling();
+      // питомцы с сервера становятся питомцами приложения: демо-Бублик
+      // (или собака с прошлого входа) больше не висит в профиле
+      adoptServerPets({ fresh: accTab === 'register' });
       if (res.recovery_code) {
         // код восстановления показывается ОДИН раз: второй раз сервер его не отдаст
         showRecoveryCode(res.recovery_code, accTab === 'register' ? 'Аккаунт создан' : 'Пароль изменён');
@@ -1582,13 +1716,50 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }).finally(() => { accBusy = false; btn.disabled = false; });
   }
 
-  function logoutAccount() {
+  /**
+   * Выход. Аккаунт на сервере никуда не девается — закрывается только сессия.
+   * Приватные данные, приехавшие с сервера (профиль питомца, напоминания,
+   * прививки, переписка), с устройства убираем: за телефоном может сесть другой
+   * человек. Прогулки остаются — это записи устройства, они никуда не уходят.
+   */
+  function logoutAccount(opts) {
+    const o = Object.assign({ confirm: true }, opts || {});
+    if (o.confirm && relay.owner
+      && !window.confirm('Выйти из аккаунта @' + relay.owner.nick + '?\n\nПитомцы, напоминания и переписка исчезнут с этого устройства — войти можно снова тем же ником. Прогулки останутся.')) return;
     API.logout().catch(() => {}).finally(() => {
+      const walks = (S.pets.find(p => p.id === S.petId) || S.pets[0] || {}).walks || [];
       relay.owner = null; relay.pets = []; relay.threads = []; relay.nearby = []; relay.unread = 0; accPetId = null;
       relay.token = 's' + Date.now();
       stopRelayPolling();
-      renderAccount(); renderNearby(); updateAccountHint();
-      toast('Вы вышли из аккаунта. Локальные прогулки остались на устройстве', { icon: 'lock', stack: '#toast-stack-nearby', time: 4200 });
+      chatThread = null;
+      // чистим только то, что пришло с сервера; остальное — локальные данные
+      const localOnly = S.pets.filter(p => !p.serverId);
+      if (localOnly.length) {
+        S.pets = localOnly;
+        if (!S.pets.some(p => p.id === S.petId)) S.petId = S.pets[0].id;
+      } else {
+        // демо-«Бублика» после выхода не показываем: это не данные пользователя
+        const fresh = {
+          id: 'pet-local', name: 'Мой питомец', breed: '—', age: '—', weight: '—',
+          gender: 'Мальчик', avatar: '🐕', note: '',
+          walks, reminders: [], vaccines: [],
+        };
+        S.pets = [fresh];
+        S.petId = fresh.id;
+      }
+      store.save();
+      // форма входа не должна хранить чужие значения с прошлой сессии
+      accTab = 'login';
+      ['#acc-nick', '#acc-password', '#acc-pet-name', '#acc-pet-breed'].forEach(sel => { const el = $(sel); if (el) el.value = ''; });
+      if ($('#acc-consent')) $('#acc-consent').checked = false;
+      if ($('#acc-password')) $('#acc-password').value = '';
+      $('#acc-recover-panel').classList.add('hidden');
+      $('#acc-main-panel').classList.remove('hidden');
+      renderPetSwitch(); renderHealth(); renderWalk(); renderNearby();
+      renderAccount(); updateAccountHint();
+      const open = ['modal-account', 'modal-threads', 'modal-chat', 'modal-data'];
+      open.forEach(id => closeModal(id));
+      toast('Вы вышли из аккаунта. Прогулки остались на устройстве', { icon: 'lock', stack: '#toast-stack-nearby', time: 4200 });
     });
   }
 
@@ -1637,7 +1808,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       $('#acc-main-panel').classList.remove('hidden');
     });
     $('#acc-password').addEventListener('keydown', e => { if (e.key === 'Enter') submitAccount(); });
-    $('#btn-acc-logout').addEventListener('click', logoutAccount);
+    $('#btn-acc-logout').addEventListener('click', () => logoutAccount());
     $('#acc-open-nearby').addEventListener('click', () => {
       closeModal('modal-account');
       goto('nearby');
@@ -1645,6 +1816,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     });
     $('#acc-threads').addEventListener('click', () => { closeModal('modal-account'); openThreads(); });
     $('#set-account-row').addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
+    const setOut = $('#btn-settings-logout');
+    if (setOut) setOut.addEventListener('click', () => { closeModal('modal-settings'); logoutAccount(); });
   })();
 
   /* ================= данные и приватность (152-ФЗ) ================= */
@@ -2127,6 +2300,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!r.interval) { S.reminders = S.reminders.filter(x => x.id !== id); toast('Курс завершён', { icon: 'pill', kind: 'ok' }); }
     else { r.next = Date.now() + r.interval * DAY; toast(`Отмечено. Следующее — через ${r.interval} дн.`, { icon: 'ok', kind: 'ok' }); }
     store.save(); renderHealth();
+    pushPetToServer(S.pet); // напоминания тоже едут за аккаунтом
   }
   let remType = 'ticks';
   $$('#reminder-types .seg').forEach(s => s.addEventListener('click', () => {
@@ -2148,6 +2322,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const start = $('#r-start').value ? new Date($('#r-start').value + 'T10:00:00').getTime() : Date.now() + 30 * DAY;
     S.reminders.push({ id: uid('rm'), type: remType, title, interval, last: Date.now(), next: start });
     store.save(); closeModal('modal-reminder'); renderHealth();
+    pushPetToServer(S.pet);
     toast('Напоминание добавлено', { icon: 'bell', kind: 'ok', stack: '#toast-stack-health' });
   });
 
@@ -2179,7 +2354,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     });
     store.save(); closeModal('modal-profile'); renderHealth(); renderWalk(); renderNearby();
     $('#map-dog-avatar').textContent = S.pet.avatar;
-    toast('Профиль обновлён', { icon: 'ok', kind: 'ok', stack: '#toast-stack-health' });
+    // профиль общий для всех устройств: сразу отправляем на сервер
+    pushPetToServer(S.pet);
+    toast(relay.owner ? 'Профиль обновлён на всех устройствах' : 'Профиль обновлён', { icon: 'ok', kind: 'ok', stack: '#toast-stack-health' });
   });
 
   /* ---- добавить ещё одного питомца ---- */
@@ -2204,21 +2381,39 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   function createPet() {
     const name = $('#np-name').value.trim();
     if (!name) { toast('Введите кличку питомца', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health' }); $('#np-name').focus(); return; }
-    const pet = {
+    const draft = {
       id: uid('pet'), avatar: newAvatar, name,
       breed: $('#np-breed').value.trim() || '—',
       age: $('#np-age').value.trim() || '—',
       weight: $('#np-weight').value.trim() || '—',
       gender: $('#np-gender').value,
       note: $('#np-note').value.trim(),
-      walks: [], reminders: [], vaccines: []
     };
-    S.pets.push(pet);
-    if (!S.walk) S.petId = pet.id;
-    store.save(); closeModal('modal-pet-new');
-    renderPetSwitch(); renderHealth(); renderWalk();
-    $('#map-dog-avatar').textContent = S.pet.avatar;
-    toast(`${pet.name} добавлен${pet.gender === 'Девочка' ? 'а' : ''} · прогулки теперь ведутся отдельно`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-health', time: 4200 });
+    /** Добавляем питомца локально и сразу сохраняем на сервере (если вошли). */
+    const finish = (serverId) => {
+      const pet = Object.assign({}, draft, {
+        id: serverId ? 'srv-' + serverId : draft.id,
+        serverId: serverId || undefined,
+        walks: [], reminders: [], vaccines: [],
+      });
+      S.pets.push(pet);
+      if (!S.walk) S.petId = pet.id;
+      store.save(); closeModal('modal-pet-new');
+      renderPetSwitch(); renderHealth(); renderWalk(); renderNearby();
+      $('#map-dog-avatar').textContent = S.pet.avatar;
+      toast(`${pet.name} добавлен${pet.gender === 'Девочка' ? 'а' : ''} · прогулки теперь ведутся отдельно`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-health', time: 4200 });
+    };
+    if (!relay.owner) { finish(null); return; }
+    const btn = $('#btn-add-pet');
+    if (btn) btn.disabled = true;
+    API.addPet(serverPayload(draft))
+      .then(res => {
+        relay.pets = res.pets || relay.pets;
+        renderAccount();
+        finish(res.pet_id);
+      })
+      .catch(err => toast(err.message || 'Не удалось добавить питомца', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health', time: 4800 }))
+      .finally(() => { if (btn) btn.disabled = false; });
   }
   $('#btn-add-pet').addEventListener('click', createPet);
 
@@ -2249,6 +2444,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const pet = S.pet;
     if (S.walk && S.walk.petId === pet.id) { toast('Сначала завершите прогулку', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health' }); return; }
     if (!window.confirm(`Удалить ${pet.name} и все прогулки этого питомца?`)) return;
+    if (pet.serverId && relay.owner) {
+      API.deletePet(pet.serverId)
+        .then(res => { relay.pets = res.pets || relay.pets; })
+        .catch(err => toast(err.message || 'Не удалось удалить питомца на сервере', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health' }));
+    }
     S.pets = S.pets.filter(p => p.id !== pet.id);
     S.petId = S.pets[0].id;
     store.save(); closeModal('modal-profile');
