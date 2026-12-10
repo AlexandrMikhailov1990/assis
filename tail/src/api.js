@@ -2,8 +2,10 @@
  * REST API «Хвост Рядом»: /api/tail/*
  *
  * Что умеет:
- *   POST /auth/register  — учётка (email + пароль), сразу создаёт первого питомца
- *   POST /auth/login     — вход, HttpOnly-cookie сессии
+ *   POST /auth/register  — учётка (ник + пароль), сразу создаёт первого питомца;
+ *                          возвращает код восстановления (показывается один раз)
+ *   POST /auth/login     — вход по нику, HttpOnly-cookie сессии
+ *   POST /auth/recover   — восстановление по коду: новый пароль и новый код
  *   POST /auth/logout    — выход
  *   GET  /me             — аккаунт + питомцы
  *   POST /pets           — добавить питомца
@@ -19,8 +21,10 @@
  *   POST /block          — заблокировать питомца
  *
  * Приватность: точные координаты на сервер не приходят; хранится только
- * ячейка сетки ~240 м и срок действия статуса. Уникальный email при регистрации
- * не подтверждается наружу (ответ не различает «занят» и «неверный пароль»).
+ * ячейка сетки ~240 м и срок действия статуса. Почту и телефон не запрашиваем:
+ * логин — придуманный ник, восстановление — по одноразовому коду, который
+ * хранится только как хеш. Ответ на вход не различает «нет такого ника» и
+ * «неверный пароль».
  */
 const express = require('express');
 const crypto = require('crypto');
@@ -33,15 +37,16 @@ const NEARBY_ZONES = 1; // показываем соседей в предела
 
 /* ---------- подготовленные запросы ---------- */
 const q = {
-  ownerByEmail: db.prepare('SELECT * FROM owners WHERE email = ?'),
+  ownerByNick: db.prepare('SELECT * FROM owners WHERE nick = ? COLLATE NOCASE'),
   ownerById: db.prepare('SELECT * FROM owners WHERE id = ?'),
-  createOwner: db.prepare('INSERT INTO owners (email, password_hash, consent_at) VALUES (?, ?, CASE WHEN ? = 1 THEN strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\') END)'),
+  createOwner: db.prepare('INSERT INTO owners (nick, password_hash, recovery_hash, consent_at) VALUES (?, ?, ?, CASE WHEN ? = 1 THEN strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\') END)'),
   touchOwner: db.prepare("UPDATE owners SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
 
   createSession: db.prepare('INSERT INTO sessions (token, owner_id, expires_at) VALUES (?, ?, ?)'),
   session: db.prepare('SELECT * FROM sessions WHERE token = ?'),
   dropSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
   dropAllSessions: db.prepare('DELETE FROM sessions WHERE owner_id = ?'),
+  setPassword: db.prepare('UPDATE owners SET password_hash = ?, recovery_hash = ? WHERE id = ?'),
   cleanSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
 
   petsOf: db.prepare('SELECT * FROM pets WHERE owner_id = ? ORDER BY id'),
@@ -182,18 +187,23 @@ function tailRouter() {
   const purgeTimer = setInterval(purge, 6 * 3600e3);
   if (purgeTimer.unref) purgeTimer.unref();
 
-  /* Регистрация: email + пароль + первый питомец. */
+  /* Регистрация: ник + пароль + первый питомец. Возвращает код восстановления. */
   r.post('/auth/register', h((req, res) => {
     if (!A.rateLimit('reg:' + ip(req), 10, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const nick = String(req.body.nick || '').trim().toLowerCase();
     const password = String(req.body.password || '');
     const pet = req.body.pet || {};
-    if (!A.isValidEmail(email)) throw bad('Введите корректный email');
+    if (!A.isValidNick(nick)) {
+      throw bad('Ник: 3–20 символов, латиница, цифры, точка, дефис или подчёркивание');
+    }
     if (password.length < 8) throw bad('Пароль короче 8 символов');
     const name = A.cleanText(pet.name, 24) || 'Собака';
-    if (q.ownerByEmail.get(email)) throw bad('Такая почта уже зарегистрирована. Войдите в аккаунт', 409);
+    if (q.ownerByNick.get(nick)) throw bad('Этот ник уже занят, придумайте другой', 409);
 
-    const ownerId = Number(q.createOwner.run(email, A.hashPassword(password), req.body.consent ? 1 : 0).lastInsertRowid);
+    const recoveryCode = A.newRecoveryCode();
+    const ownerId = Number(q.createOwner.run(
+      nick, A.hashPassword(password), A.hashRecoveryCode(recoveryCode), req.body.consent ? 1 : 0,
+    ).lastInsertRowid);
     const avatar = A.AVATARS.includes(pet.avatar) ? pet.avatar : A.AVATARS[0];
     const petId = Number(q.createPet.run(
       ownerId, name, A.cleanText(pet.breed, 30), A.cleanText(pet.gender, 12), avatar, null,
@@ -205,22 +215,25 @@ function tailRouter() {
     res.setHeader('Set-Cookie', A.sessionCookie(token, req));
     const created = q.ownerById.get(ownerId);
     res.status(201).json({
-      owner: { id: ownerId, email },
+      owner: { id: ownerId, nick },
       pets: mePets(ownerId),
       pet_id: petId,
+      // Показывается один раз: второго шанса получить код у сервера нет,
+      // в базе лежит только хеш.
+      recovery_code: recoveryCode,
       consent_at: created.consent_at || null,
       delete_requested_at: null,
     });
   }));
 
-  /* Вход. */
+  /* Вход по нику. */
   r.post('/auth/login', h((req, res) => {
-    const email = String(req.body.email || '').trim().toLowerCase();
+    const nick = String(req.body.nick || '').trim().toLowerCase();
     if (!A.rateLimit('login:' + ip(req), 20, 15 * 60e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
-    const owner = q.ownerByEmail.get(email);
-    // намеренно одинаковый ответ: не подсказываем, существует ли почта
+    const owner = q.ownerByNick.get(nick);
+    // намеренно одинаковый ответ: не подсказываем, существует ли такой ник
     if (!owner || !A.verifyPassword(req.body.password, owner.password_hash)) {
-      throw bad('Неверная почта или пароль', 401);
+      throw bad('Неверный ник или пароль', 401);
     }
     const token = A.newToken();
     q.createSession.run(token, owner.id, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
@@ -228,11 +241,30 @@ function tailRouter() {
     q.cleanSessions.run();
     res.setHeader('Set-Cookie', A.sessionCookie(token, req));
     res.json({
-      owner: { id: owner.id, email: owner.email },
+      owner: { id: owner.id, nick: owner.nick },
       pets: mePets(owner.id),
       consent_at: owner.consent_at || null,
       delete_requested_at: owner.delete_requested_at || null,
     });
+  }));
+
+  /* Восстановление по коду: выдаём новый пароль и новый код. */
+  r.post('/auth/recover', h((req, res) => {
+    if (!A.rateLimit('recover:' + ip(req), 10, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
+    const nick = String(req.body.nick || '').trim().toLowerCase();
+    const code = String(req.body.recovery_code || '');
+    const password = String(req.body.password || '');
+    if (password.length < 8) throw bad('Пароль короче 8 символов');
+    const owner = q.ownerByNick.get(nick);
+    // тот же ответ, что и при неудаче входа: не подсказываем, есть ли ник
+    if (!owner || !owner.recovery_hash
+        || !A.safeEqual(A.hashRecoveryCode(code), owner.recovery_hash)) {
+      throw bad('Ник или код восстановления не подошли', 401);
+    }
+    const nextCode = A.newRecoveryCode();
+    q.setPassword.run(A.hashPassword(password), A.hashRecoveryCode(nextCode), owner.id);
+    q.dropAllSessions.run(owner.id); // старые сессии больше не действуют
+    res.json({ owner: { id: owner.id, nick: owner.nick }, recovery_code: nextCode });
   }));
 
   /* Выход. */
@@ -248,7 +280,7 @@ function tailRouter() {
     const owner = currentOwner(req);
     if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS, consent_at: null });
     res.json({
-      owner: { id: owner.id, email: owner.email },
+      owner: { id: owner.id, nick: owner.nick },
       pets: mePets(owner.id),
       stickers: A.STICKERS,
       consent_at: owner.consent_at || null,
@@ -461,7 +493,7 @@ function tailRouter() {
   /* Мои данные: право на доступ и переносимость (ст. 14, 20 152-ФЗ). */
   r.get('/my-data', h((req, res) => {
     const owner = requireOwner(req);
-    const email = owner.email;
+    const nick = owner.nick;
     const pets = mePets(owner.id);
     // переписка выгружается целиком: блокировка ограничивает общение, но не право на доступ к своим данным
     const threads = q.myThreads.all(owner.id, owner.id).map((t) => {
@@ -482,7 +514,7 @@ function tailRouter() {
     res.json({
       exported_at: new Date().toISOString(),
       account: {
-        email,
+        nick,
         created_at: owner.created_at,
         consent_at: owner.consent_at || null,
         consent_version: owner.consent_ver || null,

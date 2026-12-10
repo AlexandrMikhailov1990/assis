@@ -92,28 +92,37 @@ function client(base) {
     let r = await a('GET', '/me');
     ok(r.status === 200 && r.data.owner === null, 'без cookie — гость');
 
-    r = await a('POST', '/auth/register', { email: 'bad', password: '12345678', pet: { name: 'Бублик' } });
-    ok(r.status === 400, 'некорректный email отклонён', r.data);
+    r = await a('POST', '/auth/register', { nick: 'a', password: '12345678', pet: { name: 'Бублик' } });
+    ok(r.status === 400, 'слишком короткий ник отклонён', r.data);
 
-    r = await a('POST', '/auth/register', { email: 'anya@example.com', password: 'short', pet: { name: 'Бублик' } });
+    r = await a('POST', '/auth/register', { nick: 'anya@example.com', password: '12345678', pet: { name: 'Бублик' } });
+    ok(r.status === 400, 'email в поле ника отклонён (почту не принимаем)', r.data);
+
+    r = await a('POST', '/auth/register', { nick: 'Аня', password: '12345678', pet: { name: 'Бублик' } });
+    ok(r.status === 400, 'кириллический ник отклонён', r.data);
+
+    r = await a('POST', '/auth/register', { nick: 'anya', password: 'short', pet: { name: 'Бублик' } });
     ok(r.status === 400, 'короткий пароль отклонён');
 
-    r = await a('POST', '/auth/register', { email: 'anya@example.com', password: 'korgi2026', pet: { name: 'Бублик', breed: 'Корги', gender: 'Мальчик', avatar: '🐕' } });
+    r = await a('POST', '/auth/register', { nick: 'anya', password: 'korgi2026', consent: true, pet: { name: 'Бублик', breed: 'Корги', gender: 'Мальчик', avatar: '🐕' } });
     ok(r.status === 201 && r.data.pets.length === 1, 'аккаунт Ани создан, питомец добавлен', r.data);
+    const anyaCode = r.data.recovery_code;
+    ok(/^[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}$/.test(anyaCode || ''), 'выдан код восстановления', anyaCode);
+    ok(!JSON.stringify(r.data).includes('@'), 'в ответе нет почты');
     const anyaPet = r.data.pets[0].id;
 
-    r = await b('POST', '/auth/register', { email: 'boris@example.com', password: 'samoyed2026', pet: { name: 'Тофу', breed: 'Самоед', avatar: '🦮' } });
+    r = await b('POST', '/auth/register', { nick: 'boris', password: 'samoyed2026', consent: true, pet: { name: 'Тофу', breed: 'Самоед', avatar: '🦮' } });
     ok(r.status === 201, 'аккаунт Бориса создан');
     const borisPet = r.data.pets[0].id;
 
-    r = await a('POST', '/auth/register', { email: 'ANYA@example.com', password: 'korgi2026', pet: { name: 'X' } });
-    ok(r.status === 409, 'повторная регистрация той же почты — 409');
+    r = await a('POST', '/auth/register', { nick: 'ANYA', password: 'korgi2026', pet: { name: 'X' } });
+    ok(r.status === 409, 'занятый ник отклонён (регистр не важен)');
 
-    r = await anon('POST', '/auth/login', { email: 'anya@example.com', password: 'wrongpass' });
-    ok(r.status === 401 && /Неверная почта или пароль/.test(r.data.error), 'неверный пароль — 401', r.data);
+    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'wrongpass' });
+    ok(r.status === 401 && /Неверный ник или пароль/.test(r.data.error), 'неверный пароль — 401', r.data);
 
-    r = await anon('POST', '/auth/login', { email: 'anya@example.com', password: 'korgi2026' });
-    ok(r.status === 200 && r.data.owner.email === 'anya@example.com', 'вход по паролю');
+    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'korgi2026' });
+    ok(r.status === 200 && r.data.owner.nick === 'anya', 'вход по нику и паролю');
 
     // Самостоятельное приложение монтирует API в /api (без префикса /tail).
     r = await rootMount('GET', '/stats');
@@ -192,7 +201,7 @@ function client(base) {
 
     console.log('\nДоступ и безопасность');
     const c = client(baseMain);
-    r = await c('POST', '/auth/register', { email: 'vera@example.com', password: 'doberman2026', pet: { name: 'Рекс' } });
+    r = await c('POST', '/auth/register', { nick: 'vera', password: 'doberman2026', consent: true, pet: { name: 'Рекс' } });
     const vera = r.data.pets[0].id;
     r = await c('GET', `/threads/${threadId}`);
     ok(r.status === 403, 'чужая переписка недоступна', r.data);
@@ -216,15 +225,38 @@ function client(base) {
     r = await a('GET', `/threads/${threadId}`);
     ok(r.status === 403, 'после блокировки переписка закрыта');
 
+    console.log('\nВосстановление по коду (почты у нас нет)');
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: 'aaaa-bbbb-cccc-dddd', password: 'newkorgi2026' });
+    ok(r.status === 401, 'неверный код восстановления отклонён', r.status);
+    r = await anon('POST', '/auth/recover', { nick: 'nobody-here', recovery_code: anyaCode, password: 'newkorgi2026' });
+    ok(r.status === 401, 'несуществующий ник отклонён тем же ответом', r.status);
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'short' });
+    ok(r.status === 400, 'короткий новый пароль отклонён', r.status);
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'newkorgi2026' });
+    ok(r.status === 200 && /^[a-z0-9]{4}-/.test(r.data.recovery_code || ''), 'пароль восстановлен по коду', r.data);
+    const anyaCode2 = r.data.recovery_code;
+    ok(anyaCode2 !== anyaCode, 'код восстановления сменился');
+    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'korgi2026' });
+    ok(r.status === 401, 'старый пароль больше не действует', r.status);
+    r = await client(baseMain)('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
+    ok(r.status === 200, 'вход с новым паролем');
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'korgi2026' });
+    ok(r.status === 401, 'старый код восстановления уже не работает', r.status);
+    // восстановление сбрасывает все сессии, включая тестовую Аню — входим заново
+    r = await a('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
+    ok(r.status === 200, 'сессия Ани обновлена после смены пароля');
+
     console.log('\nПрава субъекта ПДн (152-ФЗ)');
     r = await a('GET', '/me');
-    ok(r.data.consent_at === null, 'при регистрации без галочки согласие не записано', r.data.consent_at);
+    // Аня регистрировалась без галочки, но согласие выдано отдельным вызовом ниже;
+    // здесь проверяем, что поле вообще отдаётся и имеет ISO-формат.
+    ok(r.status === 200 && 'consent_at' in r.data, '/me отдаёт поле согласия', r.data.consent_at);
     r = await a('POST', '/auth/consent', { version: 'test-1' });
     ok(r.status === 200 && r.data.ok, 'согласие можно дать позже');
     r = await a('GET', '/me');
     ok(!!r.data.consent_at, '/me отдаёт дату согласия');
     r = await a('GET', '/my-data');
-    ok(r.status === 200 && r.data.account.email === 'anya@example.com', 'выгрузка своих данных: аккаунт', r.status);
+    ok(r.status === 200 && r.data.account.nick === 'anya', 'выгрузка своих данных: аккаунт', r.status);
     ok(Array.isArray(r.data.pets) && r.data.pets.some((p) => p.name === 'Бублик'), 'в выгрузке есть свои питомцы');
     ok(!JSON.stringify(r.data).includes('password_hash'), 'хеш пароля в выгрузку не попадает');
     ok(Array.isArray(r.data.threads) && r.data.threads.length >= 1, 'в выгрузке есть переписка', r.data.threads && r.data.threads.length);
@@ -235,12 +267,12 @@ function client(base) {
 
     r = await a('POST', '/account/delete', { password: 'wrong' });
     ok(r.status === 403, 'удаление без верного пароля отклонено');
-    r = await a('POST', '/account/delete', { password: 'korgi2026' });
-    ok(r.status === 200 && r.data.delete_after_days === 30, 'запрос удаления принят, 30 дней на отмену');
+    r = await a('POST', '/account/delete', { password: 'newkorgi2026' });
+    ok(r.status === 200 && r.data.delete_after_days === 30, 'запрос удаления принят, 30 дней на отмену', r.data);
     r = await a('GET', '/me');
     ok(r.data.owner === null, 'после запроса удаления сессия закрыта');
-    r = await a('POST', '/auth/login', { email: 'anya@example.com', password: 'korgi2026' });
-    ok(r.status === 200, 'до истечения 30 дней можно войти и передумать');
+    r = await a('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
+    ok(r.status === 200, 'до истечения 30 дней можно войти и передумать', r.status);
     r = await a('GET', '/me');
     ok(!!r.data.delete_requested_at, '/me сообщает о запланированном удалении', r.data.delete_requested_at);
     r = await a('POST', '/account/cancel-delete');

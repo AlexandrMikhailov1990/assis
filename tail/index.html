@@ -521,7 +521,9 @@
         <button class="seg active" data-atab="register">Регистрация</button>
         <button class="seg" data-atab="login">Вход</button>
       </div>
-      <div class="field"><label for="acc-email">Email</label><input id="acc-email" type="email" inputmode="email" autocomplete="email" maxlength="160" placeholder="anya@example.com"></div>
+      <div id="acc-main-panel">
+      <div class="field"><label for="acc-nick">Ник <span class="muted">— он же логин</span></label><input id="acc-nick" type="text" inputmode="latin" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="anya_dog"></div>
+      <p class="micro micro-tight">Почту и телефон не спрашиваем: только выдуманный ник. Восстановление пароля — по коду, который выдадим при регистрации.</p>
       <div class="field"><label for="acc-password">Пароль <span class="muted">— от 8 символов</span></label><input id="acc-password" type="password" autocomplete="current-password" maxlength="72" placeholder="Введите пароль"></div>
       <div id="acc-register-only">
         <div class="avatar-picker" id="acc-avatars"></div>
@@ -534,6 +536,9 @@
         <input type="checkbox" id="acc-consent">
         <span>Даю <span class="link-btn" data-doc="consent" role="button" tabindex="0">согласие на обработку ПДн</span> и принимаю <span class="link-btn" data-doc="privacy" role="button" tabindex="0">политику обработки</span>.</span>
       </label>
+      <div id="acc-recover-row" class="hidden">
+        <button class="link-btn" id="btn-open-recover" type="button">Забыли пароль? Восстановить по коду</button>
+      </div>
       <button class="btn-primary wide" id="btn-acc-submit"><svg><use href="#i-check"/></svg> <span id="acc-submit-label">Создать аккаунт</span></button>
       <p class="micro" id="acc-mode-note"></p>
       <ul class="acc-privacy">
@@ -541,11 +546,33 @@
         <li>В «кто рядом» уходит приблизительная зона ~200 м, точный адрес не сохраняется.</li>
         <li>Особенности собаки (страхи, агрессия) видны только вам.</li>
       </ul>
+      </div>
+
+      <!-- восстановление по коду: без почты это единственный путь -->
+      <div id="acc-recover-panel" class="hidden">
+        <p class="micro">Введите ник, код восстановления из 4 групп и новый пароль. Код выдавался при регистрации.</p>
+        <div class="field"><label for="rec-nick">Ник</label><input id="rec-nick" type="text" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="anya_dog"></div>
+        <div class="field"><label for="rec-code">Код восстановления</label><input id="rec-code" type="text" autocapitalize="none" spellcheck="false" maxlength="23" placeholder="abcd-efgh-jkmn-pqrs"></div>
+        <div class="field"><label for="rec-password">Новый пароль <span class="muted">— от 8 символов</span></label><input id="rec-password" type="password" autocomplete="new-password" maxlength="72"></div>
+        <button class="btn-primary wide" id="btn-recover-submit" type="button">Сменить пароль</button>
+        <button class="btn-ghost wide" id="btn-recover-cancel" type="button">Назад</button>
+      </div>
+    </div>
+
+    <!-- код восстановления показывается вместо формы, пока его не сохранят -->
+    <div id="recovery-sheet" class="hidden">
+      <div class="recovery-note">
+        <b>Сохраните код восстановления</b>
+        <code id="recovery-sheet-code"></code>
+        <span>Показывается один раз. Без него при забытом пароле аккаунт не восстановить — почты у нас нет. Запишите или сфотографируйте.</span>
+        <button class="btn-ghost wide" id="btn-recovery-copy" type="button">Скопировать код</button>
+        <button class="btn-primary wide" id="btn-recovery-done" type="button">Я сохранил код</button>
+      </div>
     </div>
 
     <!-- профиль вошедшего -->
     <div id="acc-profile" class="hidden">
-      <div class="acc-who"><span id="acc-avatar">🐕</span><div><b id="acc-email-label"></b><small id="acc-mode"></small></div></div>
+      <div class="acc-who"><span id="acc-avatar">🐕</span><div><b id="acc-nick-label"></b><small id="acc-mode"></small></div></div>
       <div class="field"><label for="acc-pet-select">Питомец для «рядом»</label>
         <select id="acc-pet-select"></select>
       </div>
@@ -764,6 +791,23 @@
 </div>
 
 <div class="toast-stack toast-global" id="toast-global"></div>
+
+    <!-- отдельное окно для кода после восстановления (пользователь ещё не вошёл) -->
+    <div class="modal" id="modal-recovery" data-modal>
+      <div class="modal-card">
+        <div class="modal-head">
+          <div><p class="eyebrow">Восстановление</p><h2>Новый код</h2></div>
+          <button class="icon-btn" data-close="modal-recovery" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+        </div>
+        <div class="recovery-note" style="margin:0">
+          <b>Пароль изменён. Сохраните новый код</b>
+          <code id="recovery-modal-code"></code>
+          <span>Старый код больше не действует. Без нового кода восстановить пароль будет нельзя.</span>
+          <button class="btn-primary wide" data-close="modal-recovery" type="button">Готово</button>
+        </div>
+      </div>
+    </div>
+
 
 <script src="data.js"></script>
 <script src="api.js"></script>
