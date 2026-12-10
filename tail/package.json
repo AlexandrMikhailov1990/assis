@@ -1,0 +1,20 @@
+{
+  "name": "tail-nearby",
+  "version": "1.0.0",
+  "description": "«Хвост Рядом» — аккаунты владельцев, «кто рядом» и переписка",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node scripts/test-api.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "private": true
+}

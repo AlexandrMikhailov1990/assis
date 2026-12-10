@@ -1,0 +1,53 @@
+/*
+ * «Хвост Рядом» — самостоятельный сервер приложения.
+ *
+ * Запуск:  node tail/src/server.js        (из корня репозитория)
+ *          node src/server.js             (изнутри папки tail/)
+ *
+ * Приложение независимо от сервиса рассылок (public/, src/db.js, src/sender.js):
+ * у него свои зависимости (tail/package.json), своя база (TAIL_DB_PATH),
+ * свой Dockerfile (tail/Dockerfile) — можно развернуть отдельным сервисом.
+ *
+ * Раздаёт:
+ *   /              интерфейс PWA (index.html)
+ *   /api/tail/*    REST: аккаунты, «кто рядом», переписка, права субъекта ПДн
+ *   /api/health    проверка живости для хостинга
+ */
+require('dotenv').config({ quiet: true, path: require('path').join(__dirname, '..', '..', '.env') });
+const path = require('path');
+const express = require('express');
+const { tailRouter } = require('./api');
+
+const app = express();
+
+// За обратным прокси (Amvera, nginx) один хоп: доверяем только ему, иначе
+// клиент подделает X-Forwarded-For и обойдёт лимит попыток входа.
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
+app.set('x-powered-by', false);
+app.use(express.json({ limit: '1mb' }));
+
+app.get('/api/health', (req, res) => res.json({ ok: true, app: 'tail' }));
+
+// API монтируется в двух местах: /api/tail (как в общем сервере) и /api
+// (когда «Хвост Рядом» развёрнут отдельно и домен принадлежит только ему).
+const router = tailRouter();
+app.use('/api/tail', router);
+app.use('/api', router);
+
+const root = path.join(__dirname, '..');
+app.use(express.static(root, {
+  setHeaders: (res) => res.setHeader('Service-Worker-Allowed', '/'),
+  extensions: ['html'],
+}));
+
+app.get('/{*splat}', (req, res) => res.sendFile(path.join(root, 'index.html')));
+
+const port = Number(process.env.PORT) || 3000;
+const host = process.env.HOST || '0.0.0.0';
+
+app.listen(port, host, () => {
+  console.log(`«Хвост Рядом» запущен: http://${host}:${port}`);
+  if (process.env.TAIL_SECURE_COOKIE === '1' && process.env.NODE_ENV !== 'production') {
+    console.warn('TAIL_SECURE_COOKIE=1 при NODE_ENV != production: cookie Secure не будет выставлена по http');
+  }
+});

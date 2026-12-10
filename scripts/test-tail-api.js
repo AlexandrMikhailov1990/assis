@@ -1,17 +1,28 @@
 /*
- * Интеграционный тест API «Хвост Рядом» (серверная часть).
+ * Интеграционный тест API «Хвост Рядом».
  * Запуск: node scripts/test-tail-api.js
- * Поднимает сервер на свободном порту с временной базой и проходит сценарий
- * двух владельцев: регистрация → присутствие → «кто рядом» → переписка → приватность.
+ *
+ * Поднимает САМОСТОЯТЕЛЬНЫЙ сервер приложения (tail/src/server.js) на свободном
+ * порту с временной базой и проходит сценарий двух владельцев:
+ * регистрация → присутствие → «кто рядом» → переписка → приватность → права ПДн.
+ *
+ * Тот же тест можно запустить изнутри папки tail/: node scripts/test-api.js
  */
 const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// Работает и из корня репозитория (scripts/), и изнутри папки tail/ (tail/scripts/)
+const PARENT = path.join(__dirname, '..');
+const TAIL = fs.existsSync(path.join(PARENT, 'tail', 'src', 'server.js')) ? path.join(PARENT, 'tail') : PARENT;
+
 const PORT = 3900 + Math.floor(Math.random() * 80);
 const DB = path.join(os.tmpdir(), `tail-test-${process.pid}.db`);
-const base = `http://127.0.0.1:${PORT}/api/tail`;
+// Проверяем оба монтирования: /api/tail (общий сервер и /tail/) и /api
+// (самостоятельное приложение на своём домене).
+const baseMain = `http://127.0.0.1:${PORT}/api/tail`;
+const baseRoot = `http://127.0.0.1:${PORT}/api`;
 
 let failures = 0;
 function ok(cond, label, extra) {
@@ -21,7 +32,7 @@ function ok(cond, label, extra) {
 }
 
 /** Мини-клиент с «cookie-jar» на один аккаунт. */
-function client() {
+function client(base) {
   let cookie = '';
   return async function api(method, url, body) {
     const res = await fetch(base + url, {
@@ -40,27 +51,42 @@ function client() {
   };
 }
 
-async function main() {
-  const server = spawn(process.execPath, ['src/server.js'], {
-    cwd: path.join(__dirname, '..'),
-    env: Object.assign({}, process.env, { PORT: String(PORT), TAIL_DB_PATH: DB, ADMIN_PASSWORD: '', SEED_DEMO: '0', SCHEDULER_INTERVAL_SEC: '3600' }),
+(async () => {
+  console.log('Сервер:', path.relative(process.cwd(), path.join(TAIL, 'src', 'server.js')));
+
+  const server = spawn(process.execPath, [path.join(TAIL, 'src', 'server.js')], {
+    cwd: TAIL,
+    env: Object.assign({}, process.env, {
+      PORT: String(PORT),
+      TAIL_DB_PATH: DB,
+      // http без TLS: cookie без Secure, иначе fetch не сохранит её в тестах
+      TAIL_SECURE_COOKIE: '0',
+      TRUST_PROXY_HOPS: '0',
+    }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
   server.stdout.on('data', (d) => { log += d; });
   server.stderr.on('data', (d) => { log += d; });
 
-  const stop = () => { try { server.kill('SIGKILL'); } catch {} try { fs.unlinkSync(DB); } catch {} };
-  try {
-    // ждём старт
-    for (let i = 0; i < 60; i++) {
-      try { const r = await fetch(`http://127.0.0.1:${PORT}/api/health`); if (r.ok) break; } catch {}
-      await new Promise((r) => setTimeout(r, 150));
-    }
+  const stop = () => { try { server.kill('SIGKILL'); } catch {} };
+  process.on('exit', () => { stop(); try { fs.rmSync(DB, { force: true }); } catch {} });
 
-    const a = client(); // Аня + Бублик
-    const b = client(); // Борис + Тофу
-    const anon = client();
+  // ждём готовности
+  for (let i = 0; i < 100; i += 1) {
+    try {
+        const r = await fetch(`http://127.0.0.1:${PORT}/api/health`);
+      if (r.ok) break;
+    } catch { /* ещё стартует */ }
+    await new Promise((r) => setTimeout(r, 100));
+    if (i === 99) { console.error('Сервер не поднялся:\n' + log); process.exit(1); }
+  }
+
+  try {
+    const a = client(baseMain); // Аня + Бублик
+    const b = client(baseMain); // Борис + Тофу
+    const anon = client(baseMain);
+    const rootMount = client(baseRoot); // то же API по /api — как в отдельном приложении
 
     console.log('\nРегистрация и вход');
     let r = await a('GET', '/me');
@@ -88,6 +114,10 @@ async function main() {
 
     r = await anon('POST', '/auth/login', { email: 'anya@example.com', password: 'korgi2026' });
     ok(r.status === 200 && r.data.owner.email === 'anya@example.com', 'вход по паролю');
+
+    // Самостоятельное приложение монтирует API в /api (без префикса /tail).
+    r = await rootMount('GET', '/stats');
+    ok(r.status === 200 && typeof r.data.owners === 'number', 'API доступно и по /api (отдельное приложение)', r.data);
 
     console.log('\nПитомцы');
     r = await a('GET', '/me');
@@ -161,7 +191,7 @@ async function main() {
     ok(r.status === 200 && r.data.messages.length === 1 && r.data.messages[0].from_me === false, 'опрос «только новое» работает');
 
     console.log('\nДоступ и безопасность');
-    const c = client();
+    const c = client(baseMain);
     r = await c('POST', '/auth/register', { email: 'vera@example.com', password: 'doberman2026', pet: { name: 'Рекс' } });
     const vera = r.data.pets[0].id;
     r = await c('GET', `/threads/${threadId}`);
@@ -170,7 +200,7 @@ async function main() {
     ok(r.status === 403, 'писать в чужую переписку нельзя');
     r = await c('GET', `/threads/${threadId}?after=0`);
     ok(r.status === 403, 'читать чужую переписку нельзя');
-    const guest = client(); // чистая сессия без cookie
+    const guest = client(baseMain); // чистая сессия без cookie
     r = await guest('GET', '/threads');
     ok(r.status === 401, 'без входа /threads — 401', r.data);
     r = await guest('POST', '/presence', { pet_id: anyaPet, lat: 55.735, lng: 37.583, minutes: 30 });
@@ -226,12 +256,14 @@ async function main() {
 
     r = await anon('GET', '/stats');
     ok(r.status === 200 && r.data.owners === 3 && r.data.pets === 4 && r.data.messages === 4, 'счётчики базы', r.data);
+  } catch (e) {
+    console.error('\nОшибка выполнения:', e.message);
+    failures += 1;
   } finally {
     stop();
+    try { fs.rmSync(DB, { force: true }); } catch {}
     console.log(failures ? `\nПРОВАЛЕНО: ${failures}` : '\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ');
     if (failures) console.log(log.slice(-1500));
     process.exit(failures ? 1 : 0);
   }
-}
-
-main();
+})().catch((e) => { console.error(e); process.exit(1); });

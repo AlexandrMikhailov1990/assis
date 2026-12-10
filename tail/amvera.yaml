@@ -1,0 +1,15 @@
+# «Хвост Рядом» отдельным проектом на Amvera Cloud (Москва, данные в РФ).
+# Создайте проект, выберите тип «Приложение», регион Moscow-1, и загрузите
+# СОДЕРЖИМОЕ этой папки (tail/) в корень проекта: Dockerfile, amvera.yaml,
+# package.json, папки src и assets, файлы index.html, app.js и остальные.
+meta:
+  environment: docker
+  toolchain:
+    name: docker
+    version: latest
+build:
+  dockerfile: Dockerfile
+  skip: false
+run:
+  persistenceMount: /data
+  containerPort: 3000

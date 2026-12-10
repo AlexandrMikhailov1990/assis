@@ -12,7 +12,10 @@
 (function () {
   'use strict';
 
-  const BASE = '/api/tail';
+  // Один и тот же файл работает и в общем сервере (/tail/ + /api/tail),
+  // и в самостоятельном приложении (/ + /api). Определяем по пути страницы:
+  // если интерфейс отдан из корня домена — API живёт в /api.
+  const BASE = /^\/tail(\/|$)/.test(location.pathname) ? '/api/tail' : '/api';
   const DEMO_KEY = 'tail-demorelay-v1';
   const ZONE_DEG = 0.0022;
   const MAX_MESSAGE = 200;
