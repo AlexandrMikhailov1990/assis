@@ -65,7 +65,7 @@
     ],
     chats: {},
     reports: 0,
-    settings: { push: true, offline: false, balanced: true, basemap: 'demo', basemapKey: '' }
+    settings: { push: true, offline: false, balanced: true, basemap: 'osm' }
   });
   const store = {
     state: null,
@@ -223,31 +223,19 @@
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
   const BASE_OPTIONS = [
-    { id: 'demo', name: 'Демо-карта', desc: 'Схема района, работает офлайн и без ключей', tag: 'по умолчанию' },
-    { id: 'osm', name: 'OpenStreetMap', desc: 'Открытые данные, без ключа и регистрации', tag: 'бесплатно' },
-    { id: 'yandex', name: 'Яндекс Карты', desc: 'Tiles API бесплатен: ключ за 2 минуты в кабинете разработчика', tag: 'бесплатно' },
-    { id: 'cartoLight', name: 'CARTO Positron', desc: 'Светлая подложка для меток, нужен бесплатный ключ', tag: 'бесплатно' },
-    { id: 'carto', name: 'CARTO Voyager', desc: 'Цветная подложка с подписями, бесплатный ключ', tag: 'бесплатно' },
-    { id: 'gis', name: '2ГИС', desc: 'Только по договору с 2GIS — платно', tag: 'платно' }
+    { id: 'osm', name: 'OpenStreetMap', desc: 'Открытые данные, без ключа и регистрации', tag: 'по умолчанию' },
+    { id: 'demo', name: 'Демо-карта', desc: 'Схема района офлайн — если нет интернета', tag: 'офлайн' }
   ];
 
   const BASE_HELP = {
-    yandex: {
-      text: 'Бесплатный Tiles API: 30 запросов в секунду, без суточного лимита. Откройте developer.tech.yandex.ru → «Подключить API» → Tiles API → скопируйте ключ. JavaScript API (25 000 запросов в сутки) не нужен.',
-      link: 'https://yandex.ru/maps-api/products/tiles-api'
-    },
-    carto: { text: 'Ключ бесплатный: до 5 млн тайлов в месяц для некоммерческого проекта. Нужен только e-mail.', link: 'https://carto.com/basemaps/apikey/' },
-    cartoLight: { text: 'Ключ бесплатный: до 5 млн тайлов в месяц для некоммерческого проекта. Нужен только e-mail.', link: 'https://carto.com/basemaps/apikey/' },
-    gis: { text: 'Тайлы 2ГИС без договора не отдаются — если карта не нужна для бизнеса, оставьте Яндекс или OpenStreetMap.', link: '' },
-    osm: { text: 'Ключ не нужен. Публичный сервер OSM держит небольшие проекты; при росте нагрузки лучше перейти на CARTO или свой сервер тайлов.', link: '' },
-    demo: { text: 'Своя схема района: ни сети, ни ключей, ни зависимостей.', link: '' }
+    osm: { text: 'Карта OpenStreetMap: бесплатно, без ключей и аккаунтов. Тайлы грузятся из сети и кэшируются на устройстве — при пропадании связи приложение переключается на демо-схему.', link: '' },
+    demo: { text: 'Своя схема района: ни сети, ни ключей, ни зависимостей. Работает всегда, в том числе в самолёте.', link: '' }
   };
-  const KEY_FIELD = { yandex: true, carto: true, cartoLight: true, gis: true, osm: false, demo: false };
 
   function updateBasemapLabel() {
     const id = S.settings.basemap || 'demo';
     const o = BASE_OPTIONS.find(x => x.id === id) || BASE_OPTIONS[0];
-    const short = { yandex: 'Яндекс Карты', gis: '2ГИС', osm: 'OpenStreetMap', carto: 'CARTO Voyager', cartoLight: 'CARTO Positron', demo: 'Демо-карта' }[id] || o.name;
+    const short = { osm: 'Карта OSM', demo: 'Демо-карта' }[id] || o.name;
     const pill = $('#basemap-pill-label');
     if (pill) pill.textContent = short;
     const row = $('#set-basemap-name');
@@ -296,57 +284,41 @@
 
   function openBasemap() {
     const list = $('#basemap-list');
-    const current = S.settings.basemap || 'demo';
+    const current = S.settings.basemap || 'osm';
     list.innerHTML = BASE_OPTIONS.map(o => {
-      const badge = { yandex: 'Я', gis: '2Г', osm: 'OSM', carto: 'CV', cartoLight: 'CP' }[o.id] || 'ДЕМО';
+      const badge = o.id === 'osm' ? 'OSM' : 'ДЕМО';
       return `<button class="basemap-opt ${o.id === current ? 'sel' : ''}" data-basemap="${o.id}">
         <span class="bm-badge ${o.id}">${badge}</span>
-        <span><b>${o.name}${o.tag ? ` <i class="bm-tag ${o.tag === 'платно' ? 'paid' : ''}">${o.tag}</i>` : ''}</b><small>${o.desc}</small></span>
+        <span><b>${o.name}${o.tag ? ` <i class="bm-tag">${o.tag}</i>` : ''}</b><small>${o.desc}</small></span>
         <span class="bm-check"><svg><use href="#i-check"/></svg></span>
       </button>`;
     }).join('');
+    $('#basemap-hint').textContent = (BASE_HELP[current] || BASE_HELP.osm).text;
 
-    const syncHelp = (id) => {
-      const h = BASE_HELP[id] || BASE_HELP.demo;
-      $('#basemap-hint').innerHTML = h.text + (h.link ? ` <a href="${h.link}" target="_blank" rel="noopener">Открыть кабинет →</a>` : '');
-      $('#basemap-key-field').classList.toggle('hidden', !KEY_FIELD[id]);
-      $('#basemap-key').placeholder = id === 'yandex' ? 'например, apikey из Tiles API' : 'например, ключ с carto.com/basemaps/apikey';
-    };
-    $('#basemap-key').value = S.settings.basemapKey || '';
-    syncHelp(current);
-
-    // индикатор реальной загрузки для выбранного провайдера
     const statusBox = document.getElementById('basemap-status');
     if (statusBox) {
       const st = tileStatus();
-      if (current === 'demo') statusBox.innerHTML = '';
+      if (current === 'demo') statusBox.innerHTML = '<span class="bm-status">Демо-схема: работает без сети</span>';
       else if (!st.total) statusBox.innerHTML = '<span class="bm-status">Загрузка тайлов…</span>';
       else if (st.ok) statusBox.innerHTML = `<span class="bm-status ok">Тайлы загружаются: ${st.ok} из ${st.total}</span>`;
-      else statusBox.innerHTML = '<span class="bm-status err">Тайлы не пришли — проверьте сеть или ключ. Метки при этом работают.</span>';
+      else statusBox.innerHTML = '<span class="bm-status err">Тайлы не пришли — проверьте сеть. Метки и офлайн-схема работают.</span>';
     }
     list.querySelectorAll('[data-basemap]').forEach(b => b.addEventListener('click', () => {
       S.settings.basemap = b.dataset.basemap;
       store.save();
       list.querySelectorAll('[data-basemap]').forEach(x => x.classList.toggle('sel', x === b));
-      syncHelp(b.dataset.basemap);
+      $('#basemap-hint').textContent = (BASE_HELP[b.dataset.basemap] || BASE_HELP.osm).text;
       applyBasemap(true);
       closeModal('modal-basemap');
       const o = BASE_OPTIONS.find(x => x.id === b.dataset.basemap);
-      toast(`Карта: ${o.name}`, { icon: 'route', kind: 'ok', stack: '#toast-stack', time: 2600 });
+      toast(`Карта: ${o.name}`, { icon: 'layers', kind: 'ok', stack: '#toast-stack', time: 2600 });
     }));
     setTimeout(() => {
       const el = document.getElementById('basemap-status');
-      if (!el) return;
+      if (!el || current === 'demo') return;
       const st = tileStatus();
-      if (current !== 'demo' && st.total) el.innerHTML = st.ok ? `<span class="bm-status ok">Загружено тайлов: ${st.ok}</span>` : '<span class="bm-status err">Тайлы не пришли — проверьте сеть или ключ</span>';
+      if (st.total) el.innerHTML = st.ok ? `<span class="bm-status ok">Загружено тайлов: ${st.ok}</span>` : '<span class="bm-status err">Тайлы не пришли — проверьте сеть</span>';
     }, 1600);
-    $('#basemap-save-key').onclick = () => {
-      S.settings.basemapKey = $('#basemap-key').value.trim();
-      store.save();
-      applyBasemap(true);
-      closeModal('modal-basemap');
-      toast(S.settings.basemapKey ? 'Ключ сохранён · карта обновляется' : 'Ключ очищен', { icon: 'layers', kind: 'ok', stack: '#toast-stack' });
-    };
     openModal('modal-basemap');
   }
 
@@ -1264,8 +1236,11 @@ nearbyMap.layers.dogs = true;
     renderHealth();
     renderGuide();
     updateOfflineUI();
+    if (!['osm', 'demo'].includes(S.settings.basemap)) S.settings.basemap = 'osm';
+    if ('basemapKey' in S.settings) delete S.settings.basemapKey;
+    try { store.save(); } catch (e) {}
     updateBasemapLabel();
-    if (S.settings.basemap && S.settings.basemap !== 'demo') setTimeout(() => applyBasemap(true), 300);
+    if (S.settings.basemap !== 'demo') setTimeout(() => applyBasemap(true), 300);
     if (!S.onboarded) openModal('modal-onboard');
     window.addEventListener('resize', () => { map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize(); });
     document.addEventListener('visibilitychange', () => {
