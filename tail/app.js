@@ -419,6 +419,8 @@
   function openModal(id) {
     const el = document.getElementById(id);
     if (!el || el.classList.contains('on')) return;
+    // при открытой клавиатуре карточка (в т.ч. чат) сразу встаёт в видимую часть
+    if (typeof fitModalsToViewport === 'function') fitModalsToViewport();
     el.classList.add('on'); openModals++;
     $('#scrim').classList.add('on');
     if (el.dataset.back) history.pushState({ m: id }, '');
@@ -426,11 +428,13 @@
   function closeModal(id) {
     const el = document.getElementById(id);
     if (!el || !el.classList.contains('on')) return;
-    el.classList.remove('on'); openModals = Math.max(0, openModals - 1);
+    el.classList.remove('on');
+    el.style.top = ''; el.style.height = ''; el.style.bottom = '';
+    openModals = Math.max(0, openModals - 1);
     if (!openModals) $('#scrim').classList.remove('on');
   }
   function closeAllModals() {
-    $$('.modal.on').forEach(m => m.classList.remove('on'));
+    $$('.modal.on').forEach(m => { m.classList.remove('on'); m.style.top = ''; m.style.height = ''; m.style.bottom = ''; });
     openModals = 0; $('#scrim').classList.remove('on');
   }
   $$('[data-close]').forEach(b => b.addEventListener('click', () => closeModal(b.dataset.close)));
@@ -3162,24 +3166,63 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     return 'Добрый вечер';
   }
 
-  /* высота приложения. Если страница масштабирована (pinch или двойной тап),
-     visualViewport.height уменьшается — тогда высоту НЕ трогаем, иначе весь интерфейс «плывёт».
-     Масштаб сбрасываем сами: двойной тап по интерфейсу не должен зумить страницу. */
+  /*
+   * Высота приложения и видимой области.
+   *  --app-h — высота карточки приложения (.app). Считается по visualViewport,
+   *    поэтому уменьшается вместе с клавиатурой: документ и приложение не
+   *    становятся выше экрана, и iOS не подкручивает страницу при фокусе в
+   *    поле ввода (из-за этого интерфейс и «плыл»).
+   *  --vvh — та же видимая часть экрана для модальных карточек и чата.
+   * Масштаб (pinch и двойной тап) — не повод переверстывать: такие resize
+   *    игнорируем, а масштаб сбрасываем сами.
+   */
   function syncViewportHeight() {
     const vv = window.visualViewport;
     const scale = vv ? vv.scale : 1;
-    const h = Math.round((vv && vv.height / (scale || 1)) || window.innerHeight || document.documentElement.clientHeight || 0);
+    if (scale > 1.02) return;
+    const h = Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 0);
     if (!h || h < 260) return;
-    document.documentElement.style.setProperty('--app-h', h + 'px');
+    const root = document.documentElement;
+    root.style.setProperty('--app-h', h + 'px');
+    root.style.setProperty('--vvh', h + 'px');
   }
-  window.addEventListener('resize', syncViewportHeight);
-  window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 250));
+  /*
+   * Модалки лежат вне .app и позиционируются по экрану. В Safari fixed-элемент
+   * привязан к layout viewport и не едет за клавиатурой, поэтому видимой части
+   * экрана подчиняем саму рамку модалки: top/height из visualViewport.
+   * Без клавиатуры inline-стили снимаем — тогда работает обычная вёрстка.
+   */
+  function fitModalsToViewport() {
+    const vv = window.visualViewport;
+    const open = document.querySelectorAll('.modal.on');
+    if (!open.length) return;
+    const full = !vv || Math.abs(vv.height - (window.innerHeight || vv.height)) < 2;
+    open.forEach((m) => {
+      if (full) {
+        m.style.top = '';
+        m.style.height = '';
+        m.style.bottom = '';
+        return;
+      }
+      m.style.top = Math.round(vv.offsetTop) + 'px';
+      m.style.height = Math.round(vv.height) + 'px';
+      m.style.bottom = 'auto';
+    });
+  }
+  window.addEventListener('resize', () => { syncViewportHeight(); fitModalsToViewport(); });
+  window.addEventListener('orientationchange', () => setTimeout(() => { syncViewportHeight(); fitModalsToViewport(); }, 250));
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', () => {
       if (window.visualViewport.scale > 1.02) return;   // масштаб — не повод переверстывать
       syncViewportHeight();
+      fitModalsToViewport();
       try { map.resize(); map.drawTiles(); } catch (e) {}
     });
+    // страница не должна «уезжать» вслед за клавиатурой: держим её на месте
+    window.visualViewport.addEventListener('scroll', () => {
+      if (window.scrollY || window.scrollX) window.scrollTo(0, 0);
+      fitModalsToViewport();
+    }, { passive: true });
     // Safari: сброс масштаба после жеста
     window.visualViewport.addEventListener('scroll', () => {
       if (window.visualViewport.scale > 1.02) resetZoom();
@@ -3193,8 +3236,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     zoomTimer = setTimeout(() => {
       const vp = document.querySelector('meta[name="viewport"]');
       if (!vp) return;
-      const base = 'width=device-width, initial-scale=1, viewport-fit=cover';
-      vp.setAttribute('content', base + ', maximum-scale=1');
+      /* maximum-scale=1 дополнительно не даёт iOS зумить страницу при фокусе
+         в поле ввода (меньше 16px) — иначе вся вёрстка «уезжает» вбок */
+      const base = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+      vp.setAttribute('content', base);
       setTimeout(() => { vp.setAttribute('content', base); syncViewportHeight(); try { map.resize(); map.draw(); map.drawTiles(); } catch (e) {} }, 60);
     }, 30);
   }

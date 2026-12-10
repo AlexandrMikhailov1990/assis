@@ -31,6 +31,10 @@ body {
   font-family: var(--font);
   background: #10201A;
   color: var(--ink);
+  /* Страница не скроллится: приложение занимает ровно видимую часть экрана.
+     Лишний скролл документа — главная причина, по которой iOS сдвигал всю
+     вёрстку при открытии клавиатуры. */
+  overflow: hidden;
   overscroll-behavior: none;
   touch-action: manipulation;   /* двойной тап не зумит страницу; пинч — по-прежнему работает */
   -webkit-font-smoothing: antialiased;
@@ -68,7 +72,13 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 @media (min-width: 520px) {
   body { padding: 22px 0; }
-  .app { height: calc(var(--app-h, 100dvh) - 44px); border-radius: 38px; box-shadow: 0 40px 90px -30px rgba(0,0,0,.65); border: 1px solid rgba(255,255,255,.1); }
+  .app {
+    height: calc(var(--app-h, 100dvh) - 44px);
+    /* min-height из базового правила растягивал рамку на весь экран и она
+       вылезала за нижний край — здесь высоту задаём только от --app-h */
+    min-height: 0;
+    border-radius: 38px; box-shadow: 0 40px 90px -30px rgba(0,0,0,.65); border: 1px solid rgba(255,255,255,.1);
+  }
 }
 
 /* ---------- экраны ---------- */
@@ -487,7 +497,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .offline-badge svg { width: 13px; height: 13px; }
 .search-box { position: relative; margin: 4px 14px 0; display: flex; align-items: center; gap: 9px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 0 13px; box-shadow: var(--shadow); }
 .search-box > svg { color: var(--muted); flex: 0 0 auto; width: 18px; height: 18px; }
-.search-box input { flex: 1; border: 0; background: none; outline: none; padding: 15px 0; font-size: 14px; font-weight: 600; min-width: 0; }
+.search-box input { flex: 1; border: 0; background: none; outline: none; padding: 15px 0; font-size: 16px; font-weight: 600; min-width: 0; }
 .search-box input::placeholder { color: #A6AFA8; font-weight: 500; }
 .search-clear { width: 24px; height: 24px; border-radius: 50%; background: #EFECE4; color: var(--muted); display: grid; place-items: center; }
 .search-clear svg { width: 13px; height: 13px; }
@@ -573,15 +583,22 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .tab-badge { position: absolute; top: 8px; right: calc(50% - 16px); width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
 
 /* ---------- МОДАЛЬНЫЕ ОКНА ---------- */
-.scrim { position: absolute; inset: 0; background: rgba(12,24,18,.5); backdrop-filter: blur(3px); z-index: 40; opacity: 0; pointer-events: none; transition: opacity .25s; }
+/* Затемнение и модальные окна лежат вне .app (см. index.html) и считаются от
+   экрана: иначе при открытой клавиатуре карточка чата уезжала под неё. */
+.scrim {
+  position: fixed; inset: 0; z-index: 40; background: rgba(12,24,18,.5);
+  backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: opacity .25s;
+}
 .scrim.on { opacity: 1; pointer-events: auto; }
 .modal {
-  position: absolute; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center;
+  position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center;
   opacity: 0; pointer-events: none; transition: opacity .22s;
 }
 .modal.on { opacity: 1; pointer-events: auto; }
 .modal-card {
-  width: 100%; max-height: 92%; overflow-y: auto; background: var(--bg-soft);
+  /* ширина карточки приложения: модалка лежит вне .app и без этого на
+     планшете/десктопе растягивалась бы на весь экран */
+  width: 100%; max-width: 460px; max-height: 92%; overflow-y: auto; background: var(--bg-soft);
   border-radius: 28px 28px 0 0; padding: 18px 18px calc(20px + var(--safe-bottom));
   box-shadow: 0 -20px 50px -20px rgba(0,0,0,.45); transform: translateY(24px);
   transition: transform .3s cubic-bezier(.2,.8,.25,1); scrollbar-width: none;
@@ -603,8 +620,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .field label { display: block; font-size: 11.5px; font-weight: 800; margin-bottom: 6px; color: var(--ink-2); }
 .field input, .field select, .field textarea {
   width: 100%; padding: 12px 13px; border-radius: 13px; border: 1px solid var(--line); background: var(--card);
-  font-size: 14px; font-weight: 600; outline: none; transition: border-color .15s, box-shadow .15s; resize: none;
+  font-size: 16px; font-weight: 600; outline: none; transition: border-color .15s, box-shadow .15s; resize: none;
 }
+/* 16px в полях — требование iOS: иначе Safari зумит страницу при фокусе */
+@media (min-width: 520px) { .field input, .field select, .field textarea { font-size: 14px; } }
 .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(31,107,78,.1); }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 .pin-note { display: flex; align-items: center; gap: 7px; margin-top: 12px; font-size: 12px; font-weight: 700; color: var(--green-deep); background: var(--green-soft); padding: 10px 12px; border-radius: 12px; }
@@ -650,7 +669,13 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .sticker-btn { width: 40px; height: 40px; flex: 0 0 auto; border-radius: 12px; background: #F1EEE6; font-size: 21px; display: grid; place-items: center; }
 .sticker-btn:active { transform: scale(.9); }
 .chat-input { display: flex; gap: 7px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 15px; padding: 5px 5px 5px 13px; }
-.chat-input input { flex: 1; border: 0; background: none; outline: none; font-size: 13.5px; font-weight: 600; padding: 8px 0; min-width: 0; }
+.chat-input input { flex: 1; border: 0; background: none; outline: none; font-size: 16px; font-weight: 600; padding: 8px 0; min-width: 0; }
+/* iOS Safari зумит страницу, если шрифт в поле меньше 16px: после такого зума
+   вёрстка «уезжает» вбок. На телефонах держим ровно 16px, на широких экранах
+   (где зума нет) — прежний компактный размер. */
+@media (min-width: 520px) {
+  .chat-input input { font-size: 13.5px; }
+}
 .chat-send { width: 38px; height: 38px; border-radius: 12px; background: var(--green); color: #fff; display: grid; place-items: center; flex: 0 0 auto; }
 .chat-send svg { width: 18px; height: 18px; }
 
@@ -978,7 +1003,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .people-search-form:focus-within { border-color: var(--green); }
 .people-search-form svg { width: 18px; height: 18px; color: var(--muted); flex: 0 0 auto; }
-.people-search-form input { flex: 1 1 auto; border: 0; background: none; font: inherit; font-size: 14px; color: var(--ink); outline: none; }
+.people-search-form input { flex: 1 1 auto; border: 0; background: none; font: inherit; font-size: 16px; color: var(--ink); outline: none; }
 .people-results { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 4px; }
 .people-list { display: flex; flex-direction: column; gap: 8px; }
 .people-empty { font-size: 12px; line-height: 1.5; font-weight: 600; color: var(--muted); text-align: center; padding: 14px 6px; }
@@ -1094,9 +1119,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #modal-chat { align-items: flex-end; }
 #modal-chat .modal-card.chat-card {
   display: flex; flex-direction: column;
-  /* 92% от высоты приложения: чат никогда не вылезает за низ экрана */
-  height: 92%;
-  max-height: 92%;
+  /* Высота — от видимой области (--vvh обновляет JS по visualViewport):
+     при открытой клавиатуре чат ужимается, а не уезжает под неё.
+     Без --vvh работает прежний вариант — 92% высоты приложения. */
+  height: calc(var(--vvh, 92vh) - 8px);
+  max-height: calc(var(--vvh, 92vh) - 8px);
   overflow: hidden;
 }
 .chat-card .modal-head { flex: 0 0 auto; margin-bottom: 6px; min-width: 0; }
@@ -1129,6 +1156,24 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   #screen-nearby .nearby-head-right .account-chip { max-width: 92px; }
   #screen-nearby .nearby-head-right .account-chip-nick { font-size: 10.5px; }
 }
+/* В шапке «Рядом» ник не должен превращаться в «Вх…»: даём чипу место,
+   а заголовок пусть переносится (он и так в две строки). */
+#screen-nearby .page-head > div:first-child { min-width: 0; flex: 1 1 auto; }
+#screen-nearby .nearby-head-right { flex: 0 0 auto; }
+#screen-nearby .nearby-head-right .account-chip { min-width: 92px; max-width: 132px; }
+@media (max-width: 360px) {
+  #screen-nearby .nearby-head-right .account-chip { min-width: 80px; max-width: 104px; }
+  #screen-nearby .nearby-head-right .account-chip-nick { font-size: 10.5px; }
+}
+
+/* Статус «Рядом»: три кнопки делят ширину поровну. Раньше ряд скроллился
+   по горизонтали и «Выключено» обрезалось справа на телефонах. */
+#nearby-durations { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; overflow: visible; }
+#nearby-durations .seg { min-width: 0; padding-left: 4px; padding-right: 4px; text-align: center; }
+@media (max-width: 360px) {
+  #nearby-durations .seg { font-size: 11.5px; }
+}
+
 @media (max-width: 330px) {
   /* совсем тесно: чип приватности убираем — правило видно в карточке ниже */
   #screen-nearby .nearby-head-right .privacy-chip { display: none; }
@@ -1144,7 +1189,27 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
    visualViewport), а не от процентов родителя: иначе на части устройств
    низ карточки уезжал на несколько пикселей за экран. */
 .modal { overflow: hidden; }
-.modal-card { max-height: calc(var(--app-h, 100dvh) - var(--safe-top, 0px) - 6px); }
+.modal-card {
+  width: 100%;
+  /* и высота приложения (--app-h, живая — по visualViewport), и видимая часть
+     экрана: при открытой клавиатуре карточка ужимается по меньшей из них */
+  /* --vvh — видимая часть экрана, включая открытую клавиатуру: карточка
+     ужимается по ней и никогда не уезжает под клавиатуру. На широких экранах
+     это ещё и высота рамки приложения (--app-h), т.к. JS считает обе от
+     visualViewport. */
+  max-height: calc(var(--vvh, 100dvh) - var(--safe-top, 0px) - 6px);
+}
+@media (min-width: 520px) {
+  /* Приложение живёт рамкой с отступами по 22px: модалка должна стоять внутри
+     рамки — опускаем её на отступ сверху и не даём дойти до нижнего края. */
+  .modal { padding: 22px 0; }
+  .modal-card { max-height: calc(var(--vvh, 100dvh) - 44px); border-radius: 28px; }
+  .onboard { border-radius: 28px; }
+  #modal-chat .modal-card.chat-card {
+    height: calc(var(--vvh, 100dvh) - 44px);
+    max-height: calc(var(--vvh, 100dvh) - 44px);
+  }
+}
 
 /* ==================== Меню «Моё»: профиль + настройки одной кнопкой ==================== */
 /* Одна кнопка в шапке карты вместо аккаунта и шестерёнки */
