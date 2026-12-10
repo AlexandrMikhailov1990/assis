@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-10.7';
+  const BUILD = '2026-12-10.8';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -1610,17 +1610,68 @@ nearbyMap.layers.dogs = true;
     return 'Добрый вечер';
   }
 
-    function syncViewportHeight() {
+  /* высота приложения. Если страница масштабирована (pinch или двойной тап),
+     visualViewport.height уменьшается — тогда высоту НЕ трогаем, иначе весь интерфейс «плывёт».
+     Масштаб сбрасываем сами: двойной тап по интерфейсу не должен зумить страницу. */
+  function syncViewportHeight() {
     const vv = window.visualViewport;
-    const h = Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 0);
-    if (!h) return;
+    const scale = vv ? vv.scale : 1;
+    const h = Math.round((vv && vv.height / (scale || 1)) || window.innerHeight || document.documentElement.clientHeight || 0);
+    if (!h || h < 260) return;
     document.documentElement.style.setProperty('--app-h', h + 'px');
   }
   window.addEventListener('resize', syncViewportHeight);
   window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 250));
   if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', () => { syncViewportHeight(); try { map.resize(); map.drawTiles(); } catch (e) {} });
+    window.visualViewport.addEventListener('resize', () => {
+      if (window.visualViewport.scale > 1.02) return;   // масштаб — не повод переверстывать
+      syncViewportHeight();
+      try { map.resize(); map.drawTiles(); } catch (e) {}
+    });
+    // Safari: сброс масштаба после жеста
+    window.visualViewport.addEventListener('scroll', () => {
+      if (window.visualViewport.scale > 1.02) resetZoom();
+    }, { passive: true });
   }
+
+  /* вернуть страницу к масштабу 1 (iOS не даёт API — трогаем meta viewport) */
+  let zoomTimer = 0;
+  function resetZoom() {
+    clearTimeout(zoomTimer);
+    zoomTimer = setTimeout(() => {
+      const vp = document.querySelector('meta[name="viewport"]');
+      if (!vp) return;
+      const base = 'width=device-width, initial-scale=1, viewport-fit=cover';
+      vp.setAttribute('content', base + ', maximum-scale=1');
+      setTimeout(() => { vp.setAttribute('content', base); syncViewportHeight(); try { map.resize(); map.draw(); map.drawTiles(); } catch (e) {} }, 60);
+    }, 30);
+  }
+  document.addEventListener('gesturestart', e => { e.preventDefault(); resetZoom(); });
+  document.addEventListener('gesturechange', e => e.preventDefault());
+  document.addEventListener('gestureend', e => e.preventDefault());
+  /* Двойной тап по интерфейсу: iOS Safari зумит страницу, и всё «плывёт».
+     Ловим второй тап за 320 мс в той же точке и гасим его — зума не будет,
+     а действие выполнит первый тап. Так работает на всей странице, включая карту. */
+  let lastTap = { t: 0, x: 0, y: 0 };
+  function touchPoint(e) {
+    const t = (e.changedTouches && e.changedTouches[0]) || (e.touches && e.touches[0]);
+    return t ? { x: t.clientX, y: t.clientY } : null;
+  }
+  document.addEventListener('touchend', e => {
+    const p = touchPoint(e);
+    if (!p) return;
+    const now = Date.now();
+    const fast = now - lastTap.t < 320;
+    const same = Math.hypot(p.x - lastTap.x, p.y - lastTap.y) < 34;
+    if (fast && same) {
+      e.preventDefault();                                  // второй тап — без клика и без зума
+      lastTap = { t: 0, x: 0, y: 0 };
+      if (window.visualViewport && window.visualViewport.scale > 1.02) resetZoom();
+      return;
+    }
+    lastTap = { t: now, x: p.x, y: p.y };
+  }, { passive: false });
+  window.addEventListener('blur', resetZoom);
   document.addEventListener('DOMContentLoaded', syncViewportHeight);
 
   function init() {
