@@ -229,6 +229,7 @@
       img.onload = () => {
         entry.ok = true;
         entry.loading = false;
+        if (this._tileFailShown) { this._tileFailShown = false; if (this.onTileOk) this.onTileOk(); }
         if (this._pendingTileDraw) return;
         this._pendingTileDraw = true;
         // пачка догрузок → одна перерисовка кадра

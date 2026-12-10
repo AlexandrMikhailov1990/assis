@@ -18,6 +18,8 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
+  const BUILD = '2026-12-10.4';
+
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
   const DEMO_USER = { lat: 55.7353, lng: 37.5838 };
@@ -73,6 +75,9 @@
       if (nearbyMap) nearbyMap.centerOn(lat, lng, 0.7);
       if (walkMap && !S.walk) walkMap.center = { lat: lat - 0.0008, lng };
       map.draw();
+      map._tileSig = '';
+      map._tileFailShown = false;
+      document.querySelectorAll('.map-canvas').forEach(c => c.classList.remove('tile-fail'));
       if (S.settings.basemap === 'osm') map.drawTiles();
       try { syncMap(); } catch (e) {}
       try { renderNearby(); } catch (e) {}
@@ -269,8 +274,6 @@
     if (onMap) {
       const all = [...stack.querySelectorAll('.toast')];
       if (all.length > 2) all.slice(0, all.length - 2).forEach(t => t.remove());
-      clearTimeout(toast._clean);
-      toast._clean = setTimeout(() => stack.classList.remove('map-toasts'), 2000);
     }
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, opts.time || 3200);
   }
@@ -333,8 +336,15 @@
   /* ---------------- карта ---------------- */
   const map = new M.MapView($('#map-canvas'), { interactive: true, pins: true, scale: 'top' });
   map.onTileError = () => {
-    $('#map-canvas').classList.add('tile-fail');
-    toast('Тайлы не загрузились — включите демо-схему района', { icon: 'warn', kind: 'warn', stack: '#toast-stack', time: 4200 });
+    // один битый тайл не должен закрывать всю карту: показываем мягкую плашку
+    const holder = $('#screen-map');
+    if (holder && !$('.map-tile-warn')) {
+      const hint = document.createElement('div');
+      hint.className = 'map-tile-warn';
+      hint.textContent = 'Карта не загрузилась — проверьте интернет';
+      holder.appendChild(hint);
+      setTimeout(() => hint.remove(), 6000);
+    }
   };
   map.onBackground = () => { map.selectedId = null; map.draw(); };
   map.onMarker = mk => {
@@ -387,6 +397,7 @@
 
   function applyBasemap(silent) {
     document.querySelectorAll('.map-canvas').forEach(c => c.classList.remove('tile-fail'));
+    document.querySelectorAll('.map-tile-warn').forEach(el => el.remove());
     const id = S.settings.basemap || 'demo';
     const provider = M.TILES.providers[id] || M.TILES.providers.demo;
     const key = S.settings.basemapKey || '';
@@ -1328,6 +1339,8 @@ nearbyMap.layers.dogs = true;
 
   /* ---------------- настройки / офлайн ---------------- */
   function openSettings() {
+    const ver = $('#set-version');
+    if (ver) ver.textContent = BUILD;
     syncGeoRow();
     $('#set-push').checked = S.settings.push;
     $('#set-offline').checked = isOffline();
@@ -1389,7 +1402,7 @@ nearbyMap.layers.dogs = true;
     return 'Добрый вечер';
   }
 
-  function syncViewportHeight() {
+    function syncViewportHeight() {
     const vv = window.visualViewport;
     const h = Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 0);
     if (!h) return;
@@ -1434,6 +1447,12 @@ nearbyMap.layers.dogs = true;
       map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize();
       map.resizeTiles(); walkMap.resizeTiles(); nearbyMap.resizeTiles(); if (wdMap && wdMap.resizeTiles) wdMap.resizeTiles();
     });
+    // проверка обновления при каждом возврате к приложению
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {});
+      }
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) { map.active = false; map.stop(); }
       else { map.active = true; map.start(); }
@@ -1450,7 +1469,21 @@ nearbyMap.layers.dogs = true;
 
   init();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    window.addEventListener('load', async () => {
+      try {
+        const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+        reg.update().catch(() => {});
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (window.__swReloading) return;
+          window.__swReloading = true;
+          // новый SW взял управление — показываем актуальную версию
+          if (!sessionStorage.getItem('tail-sw-reloaded')) {
+            sessionStorage.setItem('tail-sw-reloaded', '1');
+            location.reload();
+          }
+        });
+      } catch (e) {}
+    });
   }
   window.TailApp = { S, map, walkMap, nearbyMap, syncMap, goto, toast };
 })();

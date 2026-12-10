@@ -145,7 +145,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
     linear-gradient(180deg, rgba(255,255,255,.5) 1px, transparent 1px) 0 0 / 74px 74px,
     #EFEBE0;
 }
-.map-canvas.tile-fail { background: #EFEBE0; }
+.map-canvas.tile-fail { background: transparent; }
+/* у канваса нет ::after — предупреждение выводим отдельной плашкой, не перекрывая тайлы */
+.map-tile-warn {
+  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); z-index: 6;
+  padding: 10px 14px; border-radius: 12px; background: rgba(21,36,29,.86); color: #fff;
+  font-size: 12px; font-weight: 700; text-align: center; max-width: 78%;
+  box-shadow: var(--shadow); pointer-events: none;
+}
 .map-canvas.tile-fail::after {
   content: 'Тайлы не загрузились · включите демо-схему';
   position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
@@ -664,10 +671,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .toast-stack { position: absolute; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .screen-map .toast-stack { top: calc(var(--safe-top) + 166px); bottom: auto; z-index: 30; }
 .toast-global {
-  position: absolute; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 14px); z-index: 80;
+  position: absolute; top: calc(var(--safe-top) + 154px); bottom: auto; z-index: 80;
+  left: 12px; right: 66px; max-width: calc(100% - 90px);
 }
-.toast-global.map-toasts { top: calc(var(--safe-top) + 154px); bottom: auto; z-index: 30; right: 66px; max-width: calc(100% - 90px); }
-.toast-global.map-toasts .toast { padding: 10px 12px; font-size: 12px; border-radius: 14px; }
+.toast-global .toast { padding: 10px 12px; font-size: 12px; border-radius: 14px; }
 .toast {
   display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-radius: 15px;
   background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 700; line-height: 1.35;
