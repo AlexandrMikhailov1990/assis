@@ -91,6 +91,12 @@
       <button class="chip" data-layer="dogs"><span><svg><use href="#i-paw"/></svg></span> Рядом гуляют</button>
     </div>
 
+    <button class="basemap-pill" id="btn-basemap-pill">
+      <svg><use href="#i-layers"/></svg>
+      <span id="basemap-pill-label">Демо-карта</span>
+      <em>сменить</em>
+    </button>
+
     <div class="map-tools">
       <div class="zoom-group">
         <button class="tool-btn zoom" id="btn-zoom-in" aria-label="Приблизить">+</button>
@@ -440,9 +446,14 @@
       <label class="switch-row"><div><b>Push о метках в 50 м</b><small>во время прогулки</small></div><input type="checkbox" id="set-push" checked><i></i></label>
       <label class="switch-row"><div><b>Демо-офлайн</b><small>проверить работу без сети</small></div><input type="checkbox" id="set-offline"><i></i></label>
       <label class="switch-row"><div><b>Точность GPS в фоне</b><small>balanced — экономия заряда</small></div><input type="checkbox" id="set-balanced" checked><i></i></label>
+      <button class="switch-row" id="set-basemap-row" style="width:100%;text-align:left">
+        <div><b>Подложка карты</b><small id="set-basemap-name">Демо-карта</small></div>
+        <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-chevron"/></svg>
+      </button>
     </div>
     <div class="settings-note"><svg><use href="#i-eyeoff"/></svg><p>Точное местоположение никогда не отображается другим пользователям. Данные меток анонимны. Хранение — на серверах в РФ (152-ФЗ).</p></div>
     <button class="btn-ghost wide" id="btn-enable-push"><svg><use href="#i-bell"/></svg> Разрешить уведомления</button>
+    <button class="btn-ghost wide" id="btn-clear-cache"><svg><use href="#i-share"/></svg> Сбросить кэш и обновить</button>
     <button class="btn-ghost wide danger-text" id="btn-reset"><svg><use href="#i-trash"/></svg> Сбросить демо-данные</button>
     <p class="micro">Демо-версия MVP · «Хвост Рядом» 0.9.0</p>
   </div>

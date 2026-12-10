@@ -188,6 +188,18 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .chip.active span { opacity: 1; }
 .chip:active { transform: scale(.96); }
 
+.basemap-pill {
+  position: absolute; left: 14px; top: calc(var(--safe-top) + 120px); z-index: 4;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 10px 7px 9px; border-radius: 999px;
+  background: rgba(255,255,255,.94); color: var(--ink); border: 1px solid rgba(255,255,255,.8);
+  box-shadow: var(--shadow); font-size: 11.5px; font-weight: 800;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.basemap-pill svg { width: 14px; height: 14px; color: var(--green); flex: 0 0 auto; }
+.basemap-pill em { font-style: normal; font-size: 10px; font-weight: 700; color: var(--muted); }
+.basemap-pill:active { transform: scale(.96); }
+.offline-chip { top: calc(var(--safe-top) + 160px) !important; }
 .map-tools {
   position: absolute; right: 14px; z-index: 3; display: flex; flex-direction: column; gap: 10px; align-items: flex-end;
   bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--sheet-h, 200px) + 12px);
@@ -633,9 +645,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .onboard .btn-primary { margin-top: 20px; }
 
 /* ---------- ТОСТЫ ---------- */
-.toast-stack { position: absolute; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 14px); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-.screen-map .toast-stack { top: calc(var(--safe-top) + 132px); bottom: auto; }
-.toast-global { position: absolute; top: calc(var(--safe-top) + 74px); bottom: auto; z-index: 80; }
+.toast-stack { position: absolute; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.screen-map .toast-stack { top: calc(var(--safe-top) + 166px); bottom: auto; z-index: 30; }
+.toast-global {
+  position: absolute; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 14px); z-index: 80;
+}
+.toast-global.map-toasts { top: calc(var(--safe-top) + 166px); bottom: auto; z-index: 30; }
 .toast {
   display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-radius: 15px;
   background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 700; line-height: 1.35;

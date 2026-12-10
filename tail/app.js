@@ -142,10 +142,13 @@
   }
   function toast(msg, opts) {
     opts = opts || {};
-    const stack = document.querySelector(opts.float ? '#toast-global' : (opts.stack || '#toast-global'));
+    const onMap = currentScreen === 'map';
+    const stackSel = opts.stack || (onMap ? '#toast-global' : '#toast-global');
+    const stack = document.querySelector(stackSel);
     if (!stack) return;
     const el = document.createElement('div');
     el.className = 'toast ' + (opts.kind || '');
+    if (onMap) stack.classList.add('map-toasts');
     el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span>${msg}</span>`;
     stack.appendChild(el);
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, opts.time || 3200);
@@ -226,6 +229,16 @@
     { id: 'osm', name: 'OpenStreetMap', desc: 'Открытые данные, без ключа — удобно для проверки' }
   ];
 
+  function updateBasemapLabel() {
+    const id = S.settings.basemap || 'demo';
+    const o = BASE_OPTIONS.find(x => x.id === id) || BASE_OPTIONS[0];
+    const short = { yandex: 'Яндекс Карты', gis: '2ГИС', osm: 'OpenStreetMap', demo: 'Демо-карта' }[id] || o.name;
+    const pill = $('#basemap-pill-label');
+    if (pill) pill.textContent = short;
+    const row = $('#set-basemap-name');
+    if (row) row.textContent = short;
+  }
+
   function updateAttrib() {
     const prov = M.TILES.providers[S.settings.basemap || 'demo'];
     const box = $('#map-attrib');
@@ -252,6 +265,7 @@
     if (nearbyMap) nearbyMap.setTiles(provider, key);
     if (wdMap) wdMap.setTiles(provider, key);
     updateAttrib();
+    updateBasemapLabel();
     if (!silent) {
       const label = provider.id === 'demo' ? 'Демо-схема района' : provider.name;
       toast(`Подложка: ${label}`, { icon: provider.id === 'demo' ? 'route' : 'layers', kind: 'ok', stack: '#toast-stack' });
@@ -378,6 +392,22 @@
   }));
 
   $('#btn-basemap').addEventListener('click', openBasemap);
+  $('#btn-basemap-pill').addEventListener('click', openBasemap);
+  $('#set-basemap-row').addEventListener('click', () => { closeModal('modal-settings'); setTimeout(openBasemap, 180); });
+  $('#btn-clear-cache').addEventListener('click', async () => {
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+    } catch {}
+    localStorage.removeItem('tail-nearby-v1');
+    location.replace(location.pathname + '?v=' + Date.now());
+  });
   $('#btn-locate').addEventListener('click', () => {
     map.flyTo(USER.lat, USER.lng, 2.0);
     spawnLivePoint();
@@ -1208,6 +1238,7 @@ nearbyMap.layers.dogs = true;
     renderHealth();
     renderGuide();
     updateOfflineUI();
+    updateBasemapLabel();
     if (S.settings.basemap && S.settings.basemap !== 'demo') setTimeout(() => applyBasemap(true), 300);
     if (!S.onboarded) openModal('modal-onboard');
     window.addEventListener('resize', () => { map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize(); });
