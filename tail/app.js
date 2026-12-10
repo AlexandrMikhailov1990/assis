@@ -128,7 +128,7 @@
       map._tileSig = '';
       map._tileFailShown = false;
       document.querySelectorAll('.map-canvas').forEach(c => c.classList.remove('tile-fail'));
-      if (S.settings.basemap === 'osm') map.drawTiles();
+      map.drawTiles();
       try { syncMap(); } catch (e) {}
       try { fitPlaces('all'); } catch (e) {}
       try { renderNearby(); } catch (e) {}
@@ -238,7 +238,7 @@
     ],
     chats: {},
     reports: 0,
-    settings: { push: true, offline: false, balanced: true, basemap: 'osm', geo: true }
+    settings: { push: true, offline: false, balanced: true, geo: true }
   });
   const store = {
     state: null,
@@ -466,36 +466,29 @@
 
   map.onTileStats = st => {
     const box = $('#map-diag');
-    if (box && !box.classList.contains('hidden') && window.TailMap.TILES.providers[S.settings.basemap]) {
-      const prov = window.TailMap.TILES.providers[S.settings.basemap];
+    if (box && !box.classList.contains('hidden')) {
+      const prov = window.TailMap.TILES.providers.osm;
       const host = prov.hosts ? prov.hosts[st.host] || prov.hosts[0] : '';
       box.querySelector('[data-diag="tiles"]').textContent = `${st.ok} ок / ${st.err} ошибок`;
       box.querySelector('[data-diag="host"]').textContent = host.replace('https://', '');
     }
   };
 
-  let tileFallbackTimer = null;
-  function scheduleTileFallback() {
-    clearTimeout(tileFallbackTimer);
-    tileFallbackTimer = setTimeout(() => {
-      const st = (map.tileStats || { ok: 0, err: 0 });
-      if (S.settings.basemap === 'osm' && st.ok === 0 && st.err > 0 && !S.settings.tileFallbackShown) {
-        S.settings.tileFallbackShown = true; store.save();
-        S.settings.basemap = 'demo'; store.save();
-        applyBasemap(true);
-        updateBasemapLabel();
-        toast('Карта недоступна в вашей сети — включили демо-схему района. Метки и треки работают.', { icon: 'warn', kind: 'warn', time: 6000 });
-      }
-    }, 4500);
-  }
 
+  /*
+   * Тайлы не пришли. Демо-подложку больше не включаем: движок сам рисует
+   * схему района из памяти, поверх неё работают метки и маршруты.
+   * Плашку показываем только если не загрузился ни один тайл — иначе один
+   * «дырявый» тайл пугал бы зря.
+   */
   map.onTileError = () => {
-    // один битый тайл не должен закрывать всю карту: показываем мягкую плашку
+    const st = map.tileStats || { ok: 0 };
+    if (st.ok > 0) return;
     const holder = $('#screen-map');
     if (holder && !$('.map-tile-warn')) {
       const hint = document.createElement('div');
       hint.className = 'map-tile-warn';
-      hint.textContent = 'Карта не загрузилась — проверьте интернет';
+      hint.textContent = 'Карта не загрузилась — показываем схему района';
       hint.dataset.born = String(Date.now());
       holder.appendChild(hint);
       setTimeout(() => hint.remove(), 6000);
@@ -525,7 +518,7 @@
   const PLACE_ICON = { vet: 'i-cross', shop: 'i-bag', grooming: 'i-scissors', park: 'i-tree', water: 'i-drop', metro: 'i-pin' };
 
   /* показать окрестности в масштабе «дворы и улицы».
-     Для тайлов zoom = 2^z/65536 (так его считает drawTiles), для демо-схемы zoom — px на метр.
+     Для тайлов zoom = 2^z/65536 (так его считает drawTiles), без тайлов zoom — px на метр.
      Карточка снизу занимает треть экрана, поэтому точки опускаем в верхнюю часть. */
   function centerOn(lat, lng, tileZoom) {
     const z = Math.max(12, Math.min(18, tileZoom || 16));
@@ -584,113 +577,54 @@
     else if (mk.kind === 'place') openPlace(mk.ref);
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
-  const BASE_OPTIONS = [
-    { id: 'osm', name: 'OpenStreetMap', desc: 'Открытые данные, без ключа и регистрации', tag: 'по умолчанию' },
-    { id: 'demo', name: 'Демо-карта', desc: 'Схема района офлайн — если нет интернета', tag: 'офлайн' }
-  ];
-
-  const BASE_HELP = {
-    osm: { text: 'Карта OpenStreetMap: бесплатно, без ключей и аккаунтов. Тайлы грузятся из сети и кэшируются на устройстве — при пропадании связи приложение переключается на демо-схему.', link: '' },
-    demo: { text: 'Своя схема района: ни сети, ни ключей, ни зависимостей. Работает всегда, в том числе в самолёте.', link: '' }
-  };
-
-  function updateBasemapLabel() {
-    const id = S.settings.basemap || 'demo';
-    const o = BASE_OPTIONS.find(x => x.id === id) || BASE_OPTIONS[0];
-    const short = { osm: 'Карта OSM', demo: 'Демо-карта' }[id] || o.name;
-    const pill = $('#basemap-pill-label');
-    if (pill) pill.textContent = short;
-    const row = $('#set-basemap-name');
-    if (row) row.textContent = short;
-  }
-
-  function updateAttrib() {
-    const prov = M.TILES.providers[S.settings.basemap || 'demo'];
-    const box = $('#map-attrib');
-    if (!box) return;
-    const has = prov && prov.attribution;
-    box.classList.toggle('hidden', !has);
-    if (!has) { box.textContent = ''; return; }
-    if (!has) return;
-    if (prov.logo) {
-      box.innerHTML = `<a href="${prov.logo}" target="_blank" rel="noopener" class="map-logo">${prov.attribution}</a>`;
-    } else {
-      box.textContent = prov.attribution;
-    }
-  }
-
-  function tileStatus() {
-    const cache = map._tileCache;
-    if (!cache) return { ok: 0, err: 0, total: 0 };
-    const vals = [...cache.values()];
-    return { ok: vals.filter(e => e.ok).length, err: vals.filter(e => e.err).length, total: vals.length };
-  }
-
-  function applyBasemap(silent) {
+  /* Подложка одна — OpenStreetMap. Выбора «демо-карта / OSM» больше нет:
+     если тайлы не пришли, движок сам рисует схему района из памяти. */
+  function applyMapLayer() {
     document.querySelectorAll('.map-canvas').forEach(c => c.classList.remove('tile-fail'));
     document.querySelectorAll('.map-tile-warn').forEach(el => el.remove());
-    const id = S.settings.basemap || 'demo';
-    const provider = M.TILES.providers[id] || M.TILES.providers.demo;
-    const key = S.settings.basemapKey || '';
-    const ok = map.setTiles(provider, key);
-    if (walkMap) walkMap.setTiles(provider, key);
-    if (nearbyMap) nearbyMap.setTiles(provider, key);
-    if (wdMap) wdMap.setTiles(provider, key);
+    const provider = M.TILES.providers.osm;
+    const ok = map.setTiles(provider);
+    if (walkMap) walkMap.setTiles(provider);
+    if (nearbyMap) nearbyMap.setTiles(provider);
+    if (wdMap) wdMap.setTiles(provider);
     updateAttrib();
-    updateBasemapLabel();
-    if (id !== 'demo') scheduleTileFallback();
-    if (!silent) {
-      const label = provider.id === 'demo' ? 'Демо-схема района' : provider.name;
-      toast(`Подложка: ${label}`, { icon: provider.id === 'demo' ? 'route' : 'layers', kind: 'ok', stack: '#toast-stack' });
-    }
     return ok;
   }
 
-  function openBasemap() {
-    const list = $('#basemap-list');
-    const current = S.settings.basemap || 'osm';
-    list.innerHTML = BASE_OPTIONS.map(o => {
-      const badge = o.id === 'osm' ? 'OSM' : 'ДЕМО';
-      return `<button class="basemap-opt ${o.id === current ? 'sel' : ''}" data-basemap="${o.id}">
-        <span class="bm-badge ${o.id}">${badge}</span>
-        <span><b>${o.name}${o.tag ? ` <i class="bm-tag">${o.tag}</i>` : ''}</b><small>${o.desc}</small></span>
-        <span class="bm-check"><svg><use href="#i-check"/></svg></span>
-      </button>`;
-    }).join('');
-    $('#basemap-hint').textContent = (BASE_HELP[current] || BASE_HELP.osm).text;
+  /* Атрибуция OSM обязательна по лицензии — одна короткая строка, без настроек. */
+  function updateAttrib() {
+    const prov = M.TILES.providers.osm;
+    const box = $('#map-attrib');
+    if (!box) return;
+    box.classList.toggle('hidden', !prov.attribution);
+    box.textContent = prov.attribution || '';
+  }
 
-    const statusBox = document.getElementById('basemap-status');
-    if (statusBox) {
-      const st = tileStatus();
-      if (current === 'demo') statusBox.innerHTML = '<span class="bm-status">Демо-схема: работает без сети</span>';
-      else if (!st.total) statusBox.innerHTML = '<span class="bm-status">Загрузка тайлов…</span>';
-      else if (st.ok) statusBox.innerHTML = `<span class="bm-status ok">Тайлы загружаются: ${st.ok} из ${st.total}</span>`;
-      else statusBox.innerHTML = '<span class="bm-status err">Тайлы не пришли — проверьте сеть. Метки и офлайн-схема работают.</span>';
-    }
-    list.querySelectorAll('[data-basemap]').forEach(b => b.addEventListener('click', () => {
-      S.settings.basemap = b.dataset.basemap;
-      store.save();
-      list.querySelectorAll('[data-basemap]').forEach(x => x.classList.toggle('sel', x === b));
-      $('#basemap-hint').textContent = (BASE_HELP[b.dataset.basemap] || BASE_HELP.osm).text;
-      applyBasemap(true);
-      closeModal('modal-basemap');
-      const o = BASE_OPTIONS.find(x => x.id === b.dataset.basemap);
-      toast(`Карта: ${o.name}`, { icon: 'layers', kind: 'ok', stack: '#toast-stack', time: 2600 });
-    }));
-    setTimeout(() => {
-      const el = document.getElementById('basemap-status');
-      if (!el || current === 'demo') return;
-      const st = tileStatus();
-      if (st.total) el.innerHTML = st.ok ? `<span class="bm-status ok">Загружено тайлов: ${st.ok}</span>` : '<span class="bm-status err">Тайлы не пришли — проверьте сеть</span>';
-    }, 1600);
-    openModal('modal-basemap');
+  /* ---------------- фильтры карты ----------------
+     Один компактный ряд чипов сверху + кнопка «Фильтры»: типы мест
+     (клиники, магазины, парки…) больше не висят второй строкой на карте. */
+  function openFilters() {
+    syncFilterUI();
+    openModal('modal-filters');
+  }
+
+  function syncFilterUI() {
+    $$('#modal-filters [data-layer-check]').forEach(input => {
+      input.checked = !!layers[input.dataset.layerCheck];
+    });
+    $$('#place-chips .chip').forEach(c => c.classList.toggle('active', c.dataset.pfilter === map.placeFilter));
+    // отметка на кнопке «Фильтры»: выбран конкретный тип мест
+    const btn = $('#btn-filters');
+    if (btn) btn.classList.toggle('on', map.placeFilter !== 'all');
+    const dot = $('#filter-count');
+    if (dot) dot.classList.toggle('hidden', map.placeFilter === 'all');
   }
 
   function syncSheetMetrics() {
     const sheet = $('#map-sheet');
     if (!sheet) return;
     const down = sheet.classList.contains('down');
-    $('#map-legend').classList.toggle('hide', down);
+
     $('#map-tools-row') && $('#map-tools-row').classList.remove('low');
     document.querySelector('.map-tools').classList.toggle('low', down);
     const h = Math.round(sheet.getBoundingClientRect().height);
@@ -750,25 +684,35 @@
 
   /* слои */
   const layers = { hazards: true, places: true, vets: true, dogs: false };
-  $$('#layer-chips .chip').forEach(chip => chip.addEventListener('click', () => {
-    const l = chip.dataset.layer;
-    layers[l] = !layers[l];
-    chip.classList.toggle('active', layers[l]);
+
+  /** Включить/выключить слой. Понимает и чип на карте, и переключатель в «Фильтрах». */
+  function setLayer(l, on) {
+    layers[l] = !!on;
+    const chip = document.querySelector(`#layer-chips .chip[data-layer="${l}"]`);
+    if (chip) chip.classList.toggle('active', layers[l]);
+    const box = document.querySelector(`#modal-filters [data-layer-check="${l}"]`);
+    if (box) box.checked = layers[l];
     map.setLayers({ [l]: layers[l] });
-    if (l === 'dogs') {
-      if (layers.dogs && !isNearbyOn()) { toast('Включите «Открыт к компании» на вкладке «Рядом»', { icon: 'paw' }); }
+    if (l === 'dogs' || l === 'hazards') {
+      if (l === 'dogs' && layers.dogs && !isNearbyOn()) { toast('Включите «Открыт к компании» на вкладке «Рядом»', { icon: 'paw' }); }
       syncMap();
     }
+  }
+  $$('#layer-chips .chip[data-layer]').forEach(chip => chip.addEventListener('click', () => {
+    setLayer(chip.dataset.layer, !layers[chip.dataset.layer]);
   }));
 
-  /* второй ряд чипов — фильтр значков по типу */
+  /* типы мест: чипы в «Фильтрах» — на карте не занимают место */
   $$('#place-chips .chip').forEach(chip => chip.addEventListener('click', () => {
     $$('#place-chips .chip').forEach(c => c.classList.toggle('active', c === chip));
     map.setPlaceFilter(chip.dataset.pfilter);
     fitPlaces(chip.dataset.pfilter);
+    syncFilterUI();
   }));
-  $('#btn-basemap').addEventListener('click', openBasemap);
-  $('#btn-basemap-pill').addEventListener('click', openBasemap);
+  $$('#modal-filters [data-layer-check]').forEach(input => input.addEventListener('change', () => {
+    setLayer(input.dataset.layerCheck, input.checked);
+  }));
+  $('#btn-filters').addEventListener('click', openFilters);
   $('#set-diag-row').addEventListener('click', () => {
     closeModal('modal-settings');
     const box = $('#map-diag');
@@ -779,22 +723,19 @@
   $('#diag-retry').addEventListener('click', () => {
     const box = $('#map-diag');
     if (box) box.classList.add('hidden');
-    if (S.settings.basemap === 'demo') { S.settings.basemap = 'osm'; store.save(); }
-    S.settings.tileFallbackShown = false;
     map._tileFailShown = false;
     map._tileSig = '';
-    applyBasemap(true);
-    updateBasemapLabel();
+    applyMapLayer();
     setTimeout(() => { const b = $('#map-diag'); if (b) { b.classList.remove('hidden'); runDiag(); } }, 3000);
   });
 
   function runDiag() {
     const box = $('#map-diag');
     if (!box) return;
-    const prov = M.TILES.providers[S.settings.basemap] || M.TILES.providers.demo;
+    const prov = M.TILES.providers.osm;
     const st = map.tileStats || { ok: 0, err: 0, host: 0 };
     box.querySelector('[data-diag="tiles"]').textContent = `${st.ok} ок / ${st.err} ошибок`;
-    box.querySelector('[data-diag="host"]').textContent = prov.hosts ? prov.hosts[st.host || 0].replace('https://', '') : 'демо-схема';
+    box.querySelector('[data-diag="host"]').textContent = prov.hosts ? (prov.hosts[st.host || 0] || prov.hosts[0]).replace('https://', '') : '';
     const net = box.querySelector('[data-diag="net"]');
     net.textContent = navigator.onLine ? 'онлайн' : 'нет сети';
     // реально проверяем доступность серверов тайлов
@@ -832,7 +773,6 @@
         ? 'выключена — нажмите, чтобы запросить снова'
         : 'определяем…';
   }
-  $('#set-basemap-row').addEventListener('click', () => { closeModal('modal-settings'); setTimeout(openBasemap, 180); });
   $('#btn-clear-cache').addEventListener('click', async () => {
     try {
       if ('caches' in window) {
@@ -3292,11 +3232,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     renderHealth();
     renderGuide();
     updateOfflineUI();
-    if (!['osm', 'demo'].includes(S.settings.basemap)) S.settings.basemap = 'osm';
-    if ('basemapKey' in S.settings) delete S.settings.basemapKey;
+    delete S.settings.basemap; delete S.settings.basemapKey;
     try { store.save(); } catch (e) {}
-    updateBasemapLabel();
-    if (S.settings.basemap !== 'demo') setTimeout(() => applyBasemap(true), 300);
+    setTimeout(() => applyMapLayer(), 300);
     if (!S.onboarded) openModal('modal-onboard');
     // геолокация: просим сразу, чтобы карта открылась «на вас», а не на демо-районе
     if (S.settings.geo !== false) setTimeout(() => { askGeo({ silent: true }); startGeoWatch(); }, S.onboarded ? 400 : 1200);
