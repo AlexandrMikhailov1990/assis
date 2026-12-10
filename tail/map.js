@@ -86,22 +86,36 @@
     providers: {
       demo: { id: 'demo', name: 'Демо-карта', note: 'собственная схема района, работает без ключа' },
       yandex: {
-        id: 'yandex', name: 'Яндекс Карты', keyName: 'apiKey',
-        attribution: '© Яндекс',
-        note: 'ключ JavaScript API и карт из Кабинета разработчика Яндекса',
-        url: (z, x, y, key) => `https://core-renderer-tiles.maps.yandex.net/tiles?l=map&scale=1&x=${x}&y=${y}&z=${z}&lang=ru_RU&style=light${key ? '&apikey=' + encodeURIComponent(key) : ''}`
-      },
-      gis: {
-        id: 'gis', name: '2ГИС',
-        attribution: '© 2ГИС',
-        note: 'тайлы 2ГИС; для коммерческого использования нужен договор/ключ 2GIS MapGL',
-        url: (z, x, y, key) => `https://tile${(x + y + z) % 4}.maps.2gis.com/tiles?x=${x}&y=${y}&z=${z}&v=1&ts=online_sd${key ? '&key=' + encodeURIComponent(key) : ''}`
+        id: 'yandex', name: 'Яндекс Карты', keyName: 'apikey', free: true,
+        attribution: '© Яндекс', logo: 'https://yandex.ru/maps',
+        note: 'бесплатный Tiles API: 30 запросов/с, ключ — бесплатно в кабинете разработчика',
+        url: (z, x, y, key) => key
+          ? `https://tiles.api-maps.yandex.ru/v1/tiles/?l=map&lang=ru_RU&projection=web_mercator&x=${x}&y=${y}&z=${z}&scale=1&apikey=${encodeURIComponent(key)}`
+          : `https://core-renderer-tiles.maps.yandex.net/tiles?l=map&lang=ru_RU&x=${x}&y=${y}&z=${z}&style=light`
       },
       osm: {
-        id: 'osm', name: 'OpenStreetMap',
+        id: 'osm', name: 'OpenStreetMap', keyName: null, free: true,
         attribution: '© OpenStreetMap contributors',
-        note: 'открытые данные, без ключа, хорошо для теста',
+        note: 'открытые данные, без ключа и без регистрации',
         url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+      },
+      carto: {
+        id: 'carto', name: 'CARTO Voyager', keyName: 'key', free: true,
+        attribution: '© OpenStreetMap contributors, © CARTO',
+        note: 'мягкая светлая подложка с подписями, бесплатный ключ (5 млн тайлов в мес.)',
+        url: (z, x, y, key) => `https://${'abcd'[Math.abs(x + y) % 4]}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png${key ? '?key=' + encodeURIComponent(key) : ''}`
+      },
+      cartoLight: {
+        id: 'cartoLight', name: 'CARTO Positron', keyName: 'key', free: true,
+        attribution: '© OpenStreetMap contributors, © CARTO',
+        note: 'почти белая подложка — метки и маршруты читаются лучше всего',
+        url: (z, x, y, key) => `https://${'abcd'[Math.abs(x + y) % 4]}.basemaps.cartocdn.com/rastertiles/positron/${z}/${x}/${y}.png${key ? '?key=' + encodeURIComponent(key) : ''}`
+      },
+      gis: {
+        id: 'gis', name: '2ГИС', keyName: 'key',
+        attribution: '© 2ГИС',
+        note: 'требует договор с 2GIS — платно, оставлено для полноты',
+        url: (z, x, y, key) => `https://tile${(x + y + z) % 4}.maps.2gis.com/tiles?x=${x}&y=${y}&z=${z}&v=1&ts=online_sd${key ? '&key=' + encodeURIComponent(key) : ''}`
       }
     }
   };

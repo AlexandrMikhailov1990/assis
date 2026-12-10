@@ -114,15 +114,20 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   transition: border-color .16s, background .16s;
 }
 .basemap-opt.sel { border-color: var(--green); background: var(--green-soft); }
-.basemap-opt .bm-badge {
+.basemap-opt .bm-tag { font-style: normal; font-size: 9.5px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; padding: 2px 6px; border-radius: 6px; background: rgba(22,110,74,.12); color: #166e4a; vertical-align: 1px; }
+.bm-tag.paid { background: rgba(190,60,50,.12); color: #b03a2e; }
+.map-logo { color: inherit; text-decoration: none; font-weight: 800; }
+.bm-badge {
   width: 44px; height: 44px; border-radius: 13px; flex: 0 0 auto; display: grid; place-items: center;
   font-size: 13px; font-weight: 800; letter-spacing: -.02em; color: #fff;
 }
 .basemap-opt .bm-badge.yandex { background: linear-gradient(140deg, #FF4433, #C22A1E); }
-.basemap-opt .bm-badge.gis { background: linear-gradient(140deg, #2BB673, #16874F); }
+.basemap-opt .bm-badge.carto { background: linear-gradient(140deg, #6FA8DC, #2C5F8A); }
+.basemap-opt .bm-badge.cartoLight { background: linear-gradient(140deg, #D8D8DE, #8E8E9A); }
+.bm-badge.gis { background: linear-gradient(140deg, #2BB673, #16874F); }
 .basemap-opt .bm-badge.osm { background: linear-gradient(140deg, #7EBC6F, #4F8F42); }
 .basemap-opt .bm-badge.demo { background: linear-gradient(140deg, #8C8775, #5C584B); }
-.basemap-opt b { font-size: 13.5px; font-weight: 800; display: block; }
+.basemap-opt b { font-size: 13.5px; font-weight: 800; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .basemap-opt small { font-size: 11px; color: var(--muted); font-weight: 600; display: block; margin-top: 2px; line-height: 1.35; }
 .basemap-opt .bm-check { margin-left: auto; color: var(--green); flex: 0 0 auto; opacity: 0; }
 .basemap-opt.sel .bm-check { opacity: 1; }

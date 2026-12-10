@@ -1,5 +1,5 @@
 /* Офлайн-кэш приложения «Хвост Рядом» */
-const CACHE = 'tail-nearby-v6';
+const CACHE = 'tail-nearby-v7';
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './map.js', './app.js',
   './manifest.webmanifest', './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png'
