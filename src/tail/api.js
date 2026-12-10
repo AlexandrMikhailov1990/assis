@@ -28,18 +28,20 @@ const { db } = require('./db');
 const A = require('./auth');
 
 const MAX_MESSAGE = 200;
+const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-10';
 const NEARBY_ZONES = 1; // показываем соседей в пределах ±1 ячейки (~400 м)
 
 /* ---------- подготовленные запросы ---------- */
 const q = {
   ownerByEmail: db.prepare('SELECT * FROM owners WHERE email = ?'),
   ownerById: db.prepare('SELECT * FROM owners WHERE id = ?'),
-  createOwner: db.prepare('INSERT INTO owners (email, password_hash) VALUES (?, ?)'),
+  createOwner: db.prepare('INSERT INTO owners (email, password_hash, consent_at) VALUES (?, ?, CASE WHEN ? = 1 THEN strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\') END)'),
   touchOwner: db.prepare("UPDATE owners SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
 
   createSession: db.prepare('INSERT INTO sessions (token, owner_id, expires_at) VALUES (?, ?, ?)'),
   session: db.prepare('SELECT * FROM sessions WHERE token = ?'),
   dropSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
+  dropAllSessions: db.prepare('DELETE FROM sessions WHERE owner_id = ?'),
   cleanSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
 
   petsOf: db.prepare('SELECT * FROM pets WHERE owner_id = ? ORDER BY id'),
@@ -77,6 +79,18 @@ const q = {
   addReport: db.prepare('INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, ?, ?, ?)'),
   block: db.prepare('INSERT OR IGNORE INTO blocks (owner_id, blocked_pet) VALUES (?, ?)'),
   blockedByOther: db.prepare('SELECT 1 FROM blocks WHERE owner_id = ? AND blocked_pet = ?'),
+
+  setConsent: db.prepare("UPDATE owners SET consent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), consent_ver = ? WHERE id = ?"),
+  requestDelete: db.prepare("UPDATE owners SET delete_requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
+  cancelDelete: db.prepare('UPDATE owners SET delete_requested_at = NULL WHERE id = ?'),
+  deleteOwner: db.prepare('DELETE FROM owners WHERE id = ?'),
+  expireDeletions: db.prepare("DELETE FROM owners WHERE delete_requested_at IS NOT NULL AND delete_requested_at < ?"),
+  myThreads: db.prepare(`
+    SELECT t.id FROM threads t
+    WHERE t.pet_a IN (SELECT id FROM pets WHERE owner_id = ?)
+       OR t.pet_b IN (SELECT id FROM pets WHERE owner_id = ?)`),
+  threadMessages: db.prepare('SELECT id, from_pet, text, sticker, created_at FROM messages WHERE thread_id = ? ORDER BY id'),
+  myReports: db.prepare('SELECT reason, thread_id, pet_id, created_at FROM reports WHERE owner_id = ? ORDER BY id'),
 
   purgeMessages: db.prepare('DELETE FROM messages WHERE created_at < ?'),
   purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
@@ -153,12 +167,15 @@ function tailRouter() {
   /* Сроки хранения (обещаны в интерфейсе): сообщения — 90 дней, истёкшие
      сессии и статусы «рядом» убираем сразу. Чистим при старте и раз в 6 часов. */
   const RETENTION_MS = 90 * 24 * 3600e3;
+  const DELETE_GRACE_MS = 30 * 24 * 3600e3;
   const purge = () => {
     const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
     try {
       q.purgeMessages.run(cutoff);
       q.purgeSessions.run();
       q.purgePresence.run();
+      // удаление аккаунта: 30 дней на отмену, дальше стираем каскадом
+      q.expireDeletions.run(new Date(Date.now() - DELETE_GRACE_MS).toISOString());
     } catch (e) { console.error('[tail] purge', e.message); }
   };
   purge();
@@ -176,7 +193,7 @@ function tailRouter() {
     const name = A.cleanText(pet.name, 24) || 'Собака';
     if (q.ownerByEmail.get(email)) throw bad('Такая почта уже зарегистрирована. Войдите в аккаунт', 409);
 
-    const ownerId = Number(q.createOwner.run(email, A.hashPassword(password)).lastInsertRowid);
+    const ownerId = Number(q.createOwner.run(email, A.hashPassword(password), req.body.consent ? 1 : 0).lastInsertRowid);
     const avatar = A.AVATARS.includes(pet.avatar) ? pet.avatar : A.AVATARS[0];
     const petId = Number(q.createPet.run(
       ownerId, name, A.cleanText(pet.breed, 30), A.cleanText(pet.gender, 12), avatar, null,
@@ -186,7 +203,14 @@ function tailRouter() {
     const token = A.newToken();
     q.createSession.run(token, ownerId, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
     res.setHeader('Set-Cookie', A.sessionCookie(token));
-    res.status(201).json({ owner: { id: ownerId, email }, pets: mePets(ownerId), pet_id: petId });
+    const created = q.ownerById.get(ownerId);
+    res.status(201).json({
+      owner: { id: ownerId, email },
+      pets: mePets(ownerId),
+      pet_id: petId,
+      consent_at: created.consent_at || null,
+      delete_requested_at: null,
+    });
   }));
 
   /* Вход. */
@@ -203,7 +227,12 @@ function tailRouter() {
     q.touchOwner.run(owner.id);
     q.cleanSessions.run();
     res.setHeader('Set-Cookie', A.sessionCookie(token));
-    res.json({ owner: { id: owner.id, email: owner.email }, pets: mePets(owner.id) });
+    res.json({
+      owner: { id: owner.id, email: owner.email },
+      pets: mePets(owner.id),
+      consent_at: owner.consent_at || null,
+      delete_requested_at: owner.delete_requested_at || null,
+    });
   }));
 
   /* Выход. */
@@ -217,8 +246,14 @@ function tailRouter() {
   /* Кто я. */
   r.get('/me', h((req, res) => {
     const owner = currentOwner(req);
-    if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS });
-    res.json({ owner: { id: owner.id, email: owner.email }, pets: mePets(owner.id), stickers: A.STICKERS });
+    if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS, consent_at: null });
+    res.json({
+      owner: { id: owner.id, email: owner.email },
+      pets: mePets(owner.id),
+      stickers: A.STICKERS,
+      consent_at: owner.consent_at || null,
+      delete_requested_at: owner.delete_requested_at || null,
+    });
   }));
 
   /* Добавить питомца (до 5 на аккаунт). */
@@ -346,7 +381,7 @@ function tailRouter() {
   }));
 
   /** Проверка: переписка принадлежит владельцу, возвращает мою сторону и собеседника. */
-  function threadAccess(owner, threadId) {
+  function threadAccess(owner, threadId, opts) {
     const myPets = q.petsOf.all(owner.id);
     const t = q.threadById.get(Number(threadId));
     if (!t) throw bad('Переписка не найдена', 404);
@@ -355,9 +390,11 @@ function tailRouter() {
     const peerId = t.pet_a === mine.id ? t.pet_b : t.pet_a;
     const peer = peerPet(peerId);
     if (!peer) throw bad('Собеседник не найден', 404);
-    if (q.blockedByOther.get(owner.id, peer.id)) throw bad('Вы заблокировали этого питомца', 403);
-    const peerOwner = q.petById.get(peer.id).owner_id;
-    if (q.blockedByOther.get(peerOwner, mine.id)) throw bad('Переписка недоступна', 403);
+    if (!(opts && opts.ignoreBlock)) {
+      if (q.blockedByOther.get(owner.id, peer.id)) throw bad('Вы заблокировали этого питомца', 403);
+      const peerOwner = q.petById.get(peer.id).owner_id;
+      if (q.blockedByOther.get(peerOwner, mine.id)) throw bad('Переписка недоступна', 403);
+    }
     return { t, mine, peer };
   }
 
@@ -411,6 +448,75 @@ function tailRouter() {
     if (pet.owner_id === owner.id) throw bad('Нельзя заблокировать себя');
     q.block.run(owner.id, petId);
     res.status(201).json({ ok: true });
+  }));
+
+  /* Согласие на обработку ПДн (152-ФЗ): фиксируем дату и версию текста. */
+  r.post('/auth/consent', h((req, res) => {
+    const owner = requireOwner(req);
+    const ver = A.cleanText(req.body.version, 40) || CONSENT_VERSION;
+    q.setConsent.run(ver, owner.id);
+    res.json({ ok: true, consent_at: new Date().toISOString(), version: ver });
+  }));
+
+  /* Мои данные: право на доступ и переносимость (ст. 14, 20 152-ФЗ). */
+  r.get('/my-data', h((req, res) => {
+    const owner = requireOwner(req);
+    const email = owner.email;
+    const pets = mePets(owner.id);
+    // переписка выгружается целиком: блокировка ограничивает общение, но не право на доступ к своим данным
+    const threads = q.myThreads.all(owner.id, owner.id).map((t) => {
+      const thread = threadAccess(owner, t.id, { ignoreBlock: true });
+      return {
+        id: t.id,
+        peer: thread.peer,
+        my_pet: publicPet(thread.mine),
+        messages: q.threadMessages.all(t.id).map((m) => ({
+          id: m.id,
+          from_me: m.from_pet === thread.mine.id,
+          text: m.text,
+          sticker: !!m.sticker,
+          created_at: m.created_at,
+        })),
+      };
+    });
+    res.json({
+      exported_at: new Date().toISOString(),
+      account: {
+        email,
+        created_at: owner.created_at,
+        consent_at: owner.consent_at || null,
+        consent_version: owner.consent_ver || null,
+        delete_requested_at: owner.delete_requested_at || null,
+      },
+      pets,
+      threads,
+      reports: q.myReports.all(owner.id),
+      note: 'Точные координаты не хранятся: только приблизительная зона ~200 м. Пароль хранится как хеш и не выгружается.',
+    });
+  }));
+
+  /* Удаление аккаунта: 30 дней на отмену, потом стираем всё каскадом. */
+  r.post('/account/delete', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.verifyPassword(req.body.password, owner.password_hash)) {
+      throw bad('Пароль не совпал — удаление не начато', 403);
+    }
+    q.requestDelete.run(owner.id);
+    const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
+    if (token) q.dropSession.run(token);
+    q.dropAllSessions.run(owner.id);
+    res.setHeader('Set-Cookie', A.clearCookie());
+    res.json({
+      ok: true,
+      text: 'Аккаунт удаляется. Данные стираются через 30 дней — до этого можно передумать и войти снова.',
+      delete_after_days: 30,
+    });
+  }));
+
+  r.post('/account/cancel-delete', h((req, res) => {
+    const owner = requireOwner(req);
+    q.cancelDelete.run(owner.id);
+    res.json({ ok: true, text: 'Удаление отменено, данные на месте' });
   }));
 
   /* Диагностика состояния (без персональных данных). */

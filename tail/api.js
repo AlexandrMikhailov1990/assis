@@ -16,6 +16,7 @@
   const DEMO_KEY = 'tail-demorelay-v1';
   const ZONE_DEG = 0.0022;
   const MAX_MESSAGE = 200;
+  const CONSENT_VERSION = '2026-12-10';
   const STICKERS = ['🐾', '👋', '🌳', '⏱', '🦴', '☀️', '📍', '😊'];
   const AVATARS = ['🐕', '🐩', '🦮', '🐕‍🦺', '🐶', '🦴'];
 
@@ -101,8 +102,57 @@
     const route = path.split('?')[0];
     const need = () => { if (!s.owner) throw bad('Нужно войти в аккаунт', 401); return s.owner; };
 
+    const accNow = () => (s.ownerId ? demo.accountById(s.ownerId) : null);
+
     if (route === '/me' && method === 'GET') {
-      return { owner: s.owner ? { id: 'me', email: s.owner.email } : null, pets: demo.mePets(), stickers: STICKERS, demo: true };
+      const acc = accNow();
+      return {
+        owner: s.owner ? { id: s.ownerId || 'me', email: s.owner.email } : null,
+        pets: demo.mePets(), stickers: STICKERS, demo: true,
+        consent_at: (acc && acc.consent_at) || null,
+        delete_requested_at: (acc && acc.delete_requested_at) || null,
+      };
+    }
+
+    if (route === '/auth/consent' && method === 'POST') {
+      const acc = need() && accNow();
+      if (!acc) throw bad('Нужно войти в аккаунт', 401);
+      acc.consent_at = new Date().toISOString();
+      acc.consent_ver = clean(body.version, 40) || CONSENT_VERSION;
+      demo.save();
+      return { ok: true, consent_at: acc.consent_at, version: acc.consent_ver, demo: true };
+    }
+
+    if (route === '/my-data' && method === 'GET') {
+      need();
+      const acc = accNow();
+      const mine = demo.myPets();
+      const threads = s.threads.filter(t => mine.some(p => p.id === t.pet_a || p.id === t.pet_b)).map(t => ({
+        id: t.id, peer: t.peer, my_pet: mine.find(p => p.id === t.pet_a || p.id === t.pet_b),
+        messages: s.messages.filter(m => m.thread_id === t.id).map(m => ({ id: m.id, text: m.text, from_me: m.from_pet !== 0, created_at: m.created_at })),
+      }));
+      return {
+        exported_at: new Date().toISOString(),
+        account: { email: acc.email, consent_at: acc.consent_at || null, consent_version: acc.consent_ver || null, delete_requested_at: acc.delete_requested_at || null },
+        pets: demo.mePets(), threads, reports: s.reports, demo: true,
+        note: 'Демо-режим: данные лежат в localStorage этого браузера.',
+      };
+    }
+
+    if (route === '/account/delete' && method === 'POST') {
+      const acc = need() && accNow();
+      if (!acc || acc.password !== String(body.password)) throw bad('Пароль не совпал — удаление не начато', 403);
+      acc.delete_requested_at = new Date().toISOString();
+      s.owner = null; s.ownerId = null;
+      demo.save();
+      return { ok: true, text: 'Аккаунт удаляется. Данные стираются через 30 дней — до этого можно передумать и войти снова.', delete_after_days: 30, demo: true };
+    }
+
+    if (route === '/account/cancel-delete' && method === 'POST') {
+      const acc = need() && accNow();
+      if (acc) acc.delete_requested_at = null;
+      demo.save();
+      return { ok: true, text: 'Удаление отменено, данные на месте', demo: true };
     }
 
     if (route === '/auth/register' && method === 'POST') {
@@ -115,6 +165,9 @@
       const account = {
         id: 'acc' + demo.next('owner'),
         email,
+        consent_at: body.consent ? new Date().toISOString() : null,
+        consent_ver: body.consent ? (clean(body.consent_version, 40) || CONSENT_VERSION) : null,
+        delete_requested_at: null,
         password: String(body.password), // демо: «сервер» живёт в браузере, это не настоящий пароль
         pets: [{
           id, owner_id: 'me', name: clean(pet.name, 24) || 'Собака', breed: clean(pet.breed, 30),
@@ -126,7 +179,7 @@
       s.ownerId = account.id;
       s.owner = { email };
       demo.save();
-      return { owner: { id: account.id, email }, pets: demo.mePets(), pet_id: id, demo: true };
+      return { owner: { id: account.id, email }, pets: demo.mePets(), pet_id: id, consent_at: account.consent_at, delete_requested_at: null, demo: true };
     }
 
     if (route === '/auth/login' && method === 'POST') {
@@ -141,7 +194,11 @@
       s.ownerId = account.id;
       s.owner = { email: account.email };
       demo.save();
-      return { owner: { id: account.id, email: account.email }, pets: demo.mePets(), demo: true };
+      return {
+        owner: { id: account.id, email: account.email }, pets: demo.mePets(), demo: true,
+        consent_at: account.consent_at || null,
+        delete_requested_at: account.delete_requested_at || null,
+      };
     }
 
     // выход закрывает только сессию: аккаунт, питомцы и переписка остаются в браузере
@@ -333,13 +390,13 @@
   }
 
   window.TailApi = {
-    STICKERS, AVATARS, ZONE_DEG, MAX_MESSAGE,
+    STICKERS, AVATARS, ZONE_DEG, MAX_MESSAGE, CONSENT_VERSION,
     toZone, zoneDistanceM,
     get mode() { return mode; },
     get isDemo() { return mode === 'demo'; },
     init() { ready = probe(); return ready; },
     me: () => call('GET', '/me'),
-    register: (email, password, pet) => call('POST', '/auth/register', { email, password, pet }),
+    register: (email, password, pet, consent) => call('POST', '/auth/register', { email, password, pet, consent: !!consent }),
     login: (email, password) => call('POST', '/auth/login', { email, password }),
     logout: () => call('POST', '/auth/logout'),
     addPet: pet => call('POST', '/pets', pet),
@@ -351,6 +408,10 @@
     startThread: (petId, peerPetId) => call('POST', '/threads', { pet_id: petId, peer_pet_id: peerPetId }),
     thread: (id, after) => call('GET', `/threads/${id}${after ? '?after=' + after : ''}`),
     send: (id, text, sticker) => call('POST', `/threads/${id}/messages`, { text, sticker: !!sticker }),
+    consent: version => call('POST', '/auth/consent', { version }),
+    myData: () => call('GET', '/my-data'),
+    deleteAccount: password => call('POST', '/account/delete', { password }),
+    cancelDelete: () => call('POST', '/account/cancel-delete'),
     report: (threadId, reason) => call('POST', '/report', { thread_id: threadId, reason }),
     block: petId => call('POST', '/block', { pet_id: petId }),
     resetDemo() { try { localStorage.removeItem(DEMO_KEY); } catch {} demo.state = null; },

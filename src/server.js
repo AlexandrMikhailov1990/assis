@@ -10,7 +10,9 @@ const { tailRouter } = require('./tail/api');
 const scheduler = require('./scheduler');
 
 const app = express();
-app.set('trust proxy', true);
+// За обратным прокси (Amvera, Render, nginx) один хоп: доверяем только ему,
+// иначе клиент подделает X-Forwarded-For и обойдёт лимит попыток входа.
+app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 app.use(express.json({ limit: '5mb' }));
 
 // Проверка работоспособности для хостинга (без авторизации)

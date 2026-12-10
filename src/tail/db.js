@@ -27,7 +27,12 @@ CREATE TABLE IF NOT EXISTS owners (
   email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  last_seen_at  TEXT
+  last_seen_at  TEXT,
+  -- согласие на обработку ПДн (152-ФЗ, ст. 9): когда дано и версия текста
+  consent_at    TEXT,
+  consent_ver   TEXT,
+  -- когда пользователь запросил удаление аккаунта (30 дней на отмену)
+  delete_requested_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -102,5 +107,14 @@ CREATE TABLE IF NOT EXISTS blocks (
   PRIMARY KEY (owner_id, blocked_pet)
 );
 `);
+
+/* Мягкая миграция: колонки, добавленные после первого запуска. */
+function ensureColumn(table, column, ddl) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+}
+ensureColumn('owners', 'consent_at', 'TEXT');
+ensureColumn('owners', 'consent_ver', 'TEXT');
+ensureColumn('owners', 'delete_requested_at', 'TEXT');
 
 module.exports = { db, dbPath };
