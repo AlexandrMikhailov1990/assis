@@ -17,6 +17,7 @@ require('dotenv').config({ quiet: true, path: require('path').join(__dirname, '.
 const path = require('path');
 const express = require('express');
 const { tailRouter } = require('./api');
+const { db: tailDb } = require('./db');
 
 const app = express();
 
@@ -46,7 +47,12 @@ const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || '0.0.0.0';
 
 app.listen(port, host, () => {
+  // Видно в «Логи → Лог приложения»: сразу понятно, попал ли файл базы
+  // на постоянное хранилище (/data) или в контейнер (пропадёт при рестарте).
+  let dbFile = '';
+  try { dbFile = tailDb.prepare('PRAGMA database_list').get().file || ''; } catch { /* не критично */ }
   console.log(`«Хвост Рядом» запущен: http://${host}:${port}`);
+  if (dbFile) console.log(`База данных: ${dbFile}`);
   if (process.env.TAIL_SECURE_COOKIE === '1' && process.env.NODE_ENV !== 'production') {
     console.warn('TAIL_SECURE_COOKIE=1 при NODE_ENV != production: cookie Secure не будет выставлена по http');
   }
