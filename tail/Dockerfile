@@ -18,6 +18,8 @@ COPY package.json ./
 COPY src ./src
 COPY index.html styles.css data.js map.js api.js app.js sw.js manifest.webmanifest ./
 COPY assets ./assets
+# модули интерфейса (аккаунт, друзья, поиск, пуши) подключаются как обычные script
+COPY js ./js
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD node -e "fetch('http://127.0.0.1:'+process.env.PORT+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"

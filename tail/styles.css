@@ -900,3 +900,157 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .recovery-note code { display: block; padding: 10px 12px; border-radius: 12px; background: #fff; border: 1px dashed #e0b877; font: 700 17px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1px; word-break: break-all; user-select: all; }
 .recovery-note span { font-size: 13px; color: var(--muted); line-height: 1.45; }
 .micro-tight { margin: -4px 0 10px; }
+
+/* ============ аккаунт в шапке, друзья, поиск людей, пуши ============ */
+
+/* Кнопка аккаунта: всегда справа сверху — вход и личный кабинет очевидны */
+.account-chip {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 7px;
+  height: 50px; padding: 0 13px 0 6px; border-radius: 17px;
+  background: linear-gradient(150deg, #fff 0%, #F0EADB 100%);
+  border: 1px solid rgba(255,255,255,.7); box-shadow: var(--shadow);
+  font: inherit; color: var(--ink); max-width: 160px;
+}
+.account-chip.signed-in { background: linear-gradient(150deg, #fff 0%, var(--green-soft) 100%); border-color: var(--green); }
+.account-chip-ava {
+  width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center;
+  font-size: 21px; background: rgba(255,255,255,.75); flex: 0 0 auto;
+}
+.account-chip-nick {
+  font-size: 12px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.account-chip::before {
+  content: 'Войти'; font-size: 12px; font-weight: 800; color: var(--green-deep);
+  display: none;
+}
+.account-chip:not(.signed-in) .account-chip-nick { color: var(--green-deep); }
+.nearby-head-right { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 400px) {
+  .account-chip { max-width: 118px; padding-right: 10px; }
+  .account-chip-nick { font-size: 11px; }
+}
+
+/* Кнопка «найти человека по нику» на экране «Рядом» */
+.people-search {
+  width: 100%; display: flex; align-items: center; gap: 10px; text-align: left;
+  padding: 13px 14px; margin: 0 0 12px; border-radius: 16px;
+  background: var(--card); border: 1.5px dashed var(--line); color: var(--ink-2);
+  font: inherit; font-size: 12px; font-weight: 700;
+}
+.people-search svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--green); }
+.people-search span { flex: 1 1 auto; }
+.people-search .ps-chev { color: var(--muted); width: 14px; height: 14px; }
+.people-search:active { background: var(--bg-soft); }
+
+/* Друзья: полоска на «Рядом» и полные списки в кабинете */
+.friends-strip { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: none; }
+.friends-strip::-webkit-scrollbar { display: none; }
+.friend-chip {
+  position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 6px;
+  padding: 7px 12px 7px 7px; border-radius: 999px; background: var(--bg-soft);
+  border: 1px solid var(--line); font: inherit; font-size: 12px; font-weight: 700; color: var(--ink);
+}
+.friend-chip .fc-ava { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #fff; font-size: 15px; }
+.friend-chip.walking { border-color: var(--green); background: var(--green-soft); }
+.friend-chip .fc-dot { width: 8px; height: 8px; border-radius: 50%; background: #2FAE6A; box-shadow: 0 0 0 3px rgba(47,174,106,.18); }
+.friend-add {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px;
+  border-radius: 999px; border: 1px dashed var(--green); background: transparent;
+  color: var(--green-deep); font: inherit; font-size: 12px; font-weight: 800;
+}
+.friend-add span { font-size: 15px; line-height: 1; }
+
+/* Кабинет «Люди» */
+#modal-people .modal-card { max-height: 92vh; overflow-y: auto; }
+.people-search-form {
+  display: flex; align-items: center; gap: 9px; padding: 10px 12px; margin: 4px 0 6px;
+  border-radius: 15px; background: var(--bg-soft); border: 1.5px solid var(--line);
+}
+.people-search-form:focus-within { border-color: var(--green); }
+.people-search-form svg { width: 18px; height: 18px; color: var(--muted); flex: 0 0 auto; }
+.people-search-form input { flex: 1 1 auto; border: 0; background: none; font: inherit; font-size: 14px; color: var(--ink); outline: none; }
+.people-results { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 4px; }
+.people-list { display: flex; flex-direction: column; gap: 8px; }
+.people-empty { font-size: 12px; line-height: 1.5; font-weight: 600; color: var(--muted); text-align: center; padding: 14px 6px; }
+.person-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--line); flex-wrap: wrap;
+}
+.person-ava {
+  width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center;
+  font-size: 22px; background: var(--bg-soft); flex: 0 0 auto;
+}
+.person-main { flex: 1 1 130px; min-width: 0; }
+.person-main b { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; }
+.person-main small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 2px; }
+.person-walk { color: var(--green); font-weight: 800; }
+.person-badge { font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em; padding: 2px 6px; border-radius: 999px; background: var(--green-soft); color: var(--green-deep); }
+.person-badge.muted { background: #F1EEE6; color: var(--muted); }
+.person-badge.hot { background: var(--amber-soft); color: #8A5A11; }
+.person-actions { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; margin-top: 6px; }
+.person-btn {
+  flex: 1 1 auto; padding: 8px 10px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--card); color: var(--ink); font: inherit; font-size: 11.5px; font-weight: 800;
+}
+.person-btn.primary { background: var(--green); border-color: var(--green); color: #fff; }
+.person-btn.danger-ghost { color: var(--red); border-color: rgba(179,38,30,.25); }
+.person-btn:active { transform: scale(.98); }
+
+/* Приватность: переключатель «ник виден / только друзья» */
+.privacy-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 12px; padding: 13px; border-radius: 15px; background: var(--bg-soft); border: 1px solid var(--line);
+}
+.privacy-toggle b { font-size: 13px; display: block; }
+.privacy-toggle small { font-size: 11px; color: var(--muted); font-weight: 600; display: block; margin-top: 2px; line-height: 1.4; }
+.switch { position: relative; flex: 0 0 auto; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+.switch i { position: relative; display: block; width: 44px; height: 26px; border-radius: 999px; background: #DAD5C9; transition: background .2s; }
+.switch i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); transition: transform .2s; }
+.switch input:checked + i { background: var(--green); }
+.switch input:checked + i::after { transform: translateX(18px); }
+
+/* Карточка аккаунта в настройках */
+.settings-account { margin: 12px 0 4px; padding: 13px; border-radius: 16px; background: var(--bg-soft); border: 1px solid var(--line); }
+.sa-head { display: flex; align-items: center; gap: 10px; }
+.sa-ava { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; font-size: 23px; background: #fff; border: 1px solid var(--line); }
+.sa-head b { font-size: 14px; display: block; }
+.sa-head small { font-size: 11px; color: var(--muted); font-weight: 600; }
+.sa-row { display: flex; gap: 7px; margin-top: 10px; }
+.sa-btn {
+  flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 10px; border-radius: 12px; border: 1px solid var(--line); background: var(--card);
+  font: inherit; font-size: 11.5px; font-weight: 800; color: var(--ink);
+}
+.sa-btn svg { width: 15px; height: 15px; }
+.sa-btn#btn-settings-logout { width: 100%; margin-top: 8px; color: var(--red); border-color: rgba(179,38,30,.25); }
+.switch-row.has-badge b::after { content: '•'; color: var(--red); margin-left: 5px; font-size: 16px; line-height: 0; }
+.push-state { margin: 6px 2px 0; font-size: 11px; line-height: 1.45; color: var(--muted); font-weight: 600; }
+#btn-enable-push.on { border-color: var(--green); background: var(--green-soft); color: var(--green-deep); }
+
+/* на карте шапка уже, поэтому кнопке аккаунта отдаём меньше ширины */
+.map-head .account-chip { max-width: 104px; height: 44px; padding: 0 10px 0 4px; gap: 5px; }
+.map-head .account-chip-ava { width: 34px; height: 34px; border-radius: 10px; font-size: 19px; }
+.map-head .account-chip-nick { font-size: 11px; }
+.map-head .avatar-btn { width: 44px; height: 44px; border-radius: 15px; font-size: 23px; }
+@media (max-width: 360px) { .map-head .account-chip { max-width: 88px; } }
+/* три элемента в шапке карты не должны вылезать за экран */
+.map-head .map-greet { flex: 1 1 auto; min-width: 0; max-width: none; }
+.map-head .account-chip, .map-head .avatar-btn { flex: 0 0 auto; }
+.map-head .account-chip-nick { max-width: 62px; }
+.map-head .map-greet strong { max-width: 100%; }
+/* друг в списке «Рядом» — отдельная метка, чтобы его видно было сразу */
+.dog-row.is-friend { border: 1px solid rgba(31,107,78,.28); background: rgba(226,240,231,.35); }
+.friend-tag {
+  font-style: normal; font-size: 9px; font-weight: 800; text-transform: uppercase;
+  letter-spacing: .06em; color: var(--green-deep); background: var(--green-soft);
+  padding: 1px 5px; border-radius: 999px; vertical-align: 1px;
+}
+
+/* точка на кнопке аккаунта: пришла заявка в друзья */
+.account-chip.has-requests::after {
+  content: ''; position: absolute; top: 6px; right: 7px; width: 9px; height: 9px;
+  border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2px #fff;
+}
+.account-chip { position: relative; }

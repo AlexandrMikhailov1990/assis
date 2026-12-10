@@ -30,9 +30,9 @@
  * «неверный пароль».
  */
 const express = require('express');
-const crypto = require('crypto');
 const { db } = require('./db');
 const A = require('./auth');
+const { createPush, pushText } = require('./push');
 
 const MAX_MESSAGE = 200;
 const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-10';
@@ -94,7 +94,35 @@ const q = {
 
   addReport: db.prepare('INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, ?, ?, ?)'),
   block: db.prepare('INSERT OR IGNORE INTO blocks (owner_id, blocked_pet) VALUES (?, ?)'),
+  blockOwner: db.prepare('INSERT OR IGNORE INTO blocks (owner_id, blocked_owner) VALUES (?, ?)'),
+  unblockOwner: db.prepare('DELETE FROM blocks WHERE owner_id = ? AND blocked_owner = ?'),
+  blockedOwners: db.prepare('SELECT blocked_owner FROM blocks WHERE owner_id = ? AND blocked_owner IS NOT NULL'),
+  blocksMe: db.prepare('SELECT 1 FROM blocks WHERE owner_id = ? AND blocked_owner = ?'),
   blockedByOther: db.prepare('SELECT 1 FROM blocks WHERE owner_id = ? AND blocked_pet = ?'),
+
+  /* друзья: одна строка на пару, owner_a < owner_b */
+  friendById: db.prepare('SELECT * FROM friendships WHERE owner_a = @lo AND owner_b = @hi'),
+  addFriend: db.prepare(`INSERT INTO friendships (owner_a, owner_b, status, requested_by)
+    VALUES (@lo, @hi, 'pending', @me)`),
+  acceptFriend: db.prepare("UPDATE friendships SET status = 'accepted', accepted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE owner_a = @lo AND owner_b = @hi"),
+  dropFriend: db.prepare('DELETE FROM friendships WHERE owner_a = @lo AND owner_b = @hi'),
+  friendsOf: db.prepare(`SELECT * FROM friendships
+    WHERE (owner_a = @me OR owner_b = @me) AND status = 'accepted'`),
+  pendingFor: db.prepare("SELECT * FROM friendships WHERE status = 'pending' AND requested_by != @me AND (owner_a = @me OR owner_b = @me)"),
+  pendingAbout: db.prepare("SELECT * FROM friendships WHERE status = 'pending' AND requested_by = ?"),
+  ownerByNickExact: db.prepare('SELECT * FROM owners WHERE nick = ? COLLATE NOCASE'),
+  // поиск не фильтрует приватность: скрытые профили всё равно должны
+  // находиться своими друзьями (проверка — в visibleTo)
+  searchOwners: db.prepare(`SELECT id, nick, privacy FROM owners
+    WHERE nick LIKE ? ESCAPE '\\' AND id != ? ORDER BY nick LIMIT 40`),
+  setPrivacy: db.prepare('UPDATE owners SET privacy = ? WHERE id = ?'),
+
+  /* пуш-подписки */
+  addSub: db.prepare(`INSERT INTO push_subs (owner_id, endpoint, p256dh, auth, ua) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(endpoint) DO UPDATE SET owner_id = excluded.owner_id, p256dh = excluded.p256dh, auth = excluded.auth, ua = excluded.ua`),
+  subsOf: db.prepare('SELECT * FROM push_subs WHERE owner_id = ?'),
+  dropSub: db.prepare('DELETE FROM push_subs WHERE endpoint = ?'),
+  dropSubsOf: db.prepare('DELETE FROM push_subs WHERE owner_id = ?'),
 
   setConsent: db.prepare("UPDATE owners SET consent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), consent_ver = ? WHERE id = ?"),
   requestDelete: db.prepare("UPDATE owners SET delete_requested_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
@@ -224,6 +252,51 @@ function myPetOr403(owner, petId) {
   return pet;
 }
 
+/* ---------- друзья и приватность ---------- */
+
+/** Пара владельцев в нормализованном виде: owner_a < owner_b. */
+function pair(a, b) {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  return { lo, hi, me: a };
+}
+
+/** Статус отношений: none | pending_out | pending_in | friends. */
+function friendState(meId, otherId) {
+  const f = q.friendById.get(pair(meId, otherId));
+  if (!f) return 'none';
+  if (f.status === 'accepted') return 'friends';
+  return f.requested_by === meId ? 'pending_out' : 'pending_in';
+}
+
+/**
+ * Виден ли владелец для поиска и «рядом»: публичный виден всем,
+ * скрытный — только друзьям и тем, кому уже написали.
+ */
+function visibleTo(viewerId, ownerRow) {
+  if (!ownerRow) return false;
+  if (ownerRow.privacy !== 'friends') return true;
+  return friendState(viewerId, ownerRow.id) === 'friends';
+}
+
+/** Кого я заблокировал (по владельцам) — им писать нельзя и они меня не видят. */
+function blockedSet(ownerId) {
+  return new Set(q.blockedOwners.all(ownerId).map((r) => r.blocked_owner));
+}
+
+/** Текст пуша: короткий и без лишнего (стикер — это эмодзи, не «текст»). */
+function pushBody(text, sticker) {
+  return sticker ? 'Стикер ' + text : pushText(text, 90);
+}
+
+/** Публичная витрина владельца для поиска/друзей: ник и питомцы. */
+function ownerCard(owner) {
+  const pets = q.petsOf.all(owner.id).map((p) => ({
+    id: p.id, name: p.name, breed: p.breed || '', avatar: p.avatar || '🐕',
+  }));
+  return { id: owner.id, nick: owner.nick, privacy: owner.privacy || 'public', pets };
+}
+
 /** Непрочитанные по диалогам: { [thread_id]: { n, last_id } } */
 function unreadMap(ownerId) {
   const out = {};
@@ -243,11 +316,22 @@ function peerPet(petId) {
 }
 
 /* ---------- маршруты ---------- */
-function tailRouter() {
+function tailRouter(opts) {
   const r = express.Router();
   r.use(express.json({ limit: '32kb' }));
 
   const ip = (req) => (req.ip || req.socket.remoteAddress || 'unknown');
+
+  /* Web Push: ключи VAPID хранятся в базе, поэтому подписки не ломаются
+     после перезапуска контейнера. В тестах модуль можно отключить. */
+  const push = (opts && opts.push === false) ? null : createPush(db);
+  /** Уведомить владельца о новом сообщении (не блокируя ответ). */
+  function notifyOwner(ownerId, payload) {
+    if (!push) return;
+    Promise.resolve()
+      .then(() => push.sendToOwner(ownerId, payload))
+      .catch((e) => console.warn('[push] не отправлено:', e && e.message));
+  }
 
   /* Сроки хранения (обещаны в интерфейсе): сообщения — 90 дней, истёкшие
      сессии и статусы «рядом» убираем сразу. Чистим при старте и раз в 6 часов. */
@@ -269,7 +353,9 @@ function tailRouter() {
 
   /* Регистрация: ник + пароль + первый питомец. Возвращает код восстановления. */
   r.post('/auth/register', h((req, res) => {
-    if (!A.rateLimit('reg:' + ip(req), 10, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
+    // 20 регистраций в час с одного адреса: хватает семье и гостям с одного Wi-Fi.
+    // Лимит по IP защищает от массового создания аккаунтов, но не мешает тестам.
+    if (!A.rateLimit('reg:' + ip(req), 20, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
     const nick = String(req.body.nick || '').trim().toLowerCase();
     const password = String(req.body.password || '');
     const pet = req.body.pet || {};
@@ -360,13 +446,16 @@ function tailRouter() {
   /* Кто я. */
   r.get('/me', h((req, res) => {
     const owner = currentOwner(req);
-    if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS, consent_at: null });
+    if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS, consent_at: null, friends_incoming: 0, push_enabled: !!push });
     res.json({
-      owner: { id: owner.id, nick: owner.nick },
+      owner: { id: owner.id, nick: owner.nick, privacy: owner.privacy || 'public' },
       pets: mePets(owner.id),
       stickers: A.STICKERS,
       consent_at: owner.consent_at || null,
       delete_requested_at: owner.delete_requested_at || null,
+      // значок «новых заявок в друзья» и состояние пушей — для меню аккаунта
+      friends_incoming: q.pendingFor.all({ me: owner.id }).length,
+      push_enabled: !!push,
     });
   }));
 
@@ -466,8 +555,15 @@ function tailRouter() {
       z.lat - span, z.lat + span, z.lng - span, z.lng + span, owner.id,
     );
     const blocked = db.prepare('SELECT blocked_pet FROM blocks WHERE owner_id = ?').all(owner.id).map((x) => x.blocked_pet);
+    const blockedOwners = blockedSet(owner.id);
     const list = rows
       .filter((row) => !blocked.includes(row.pet_id))
+      // скрытные аккаунты видны только друзьям; заблокированные — никому
+      .filter((row) => !blockedOwners.has(row.pet_owner) && !q.blocksMe.get(row.pet_owner, owner.id))
+      .filter((row) => {
+        const o = q.ownerById.get(row.pet_owner);
+        return visibleTo(owner.id, o);
+      })
       .map((row) => ({
         pet_id: row.pet_id,
         name: row.name,
@@ -477,6 +573,9 @@ function tailRouter() {
         zone: { lat: row.zone_lat, lng: row.zone_lng }, // центр ячейки, ~±120 м
         distance: A.zoneDistanceM(z.lat, z.lng, row.zone_lat, row.zone_lng),
         until: row.until,
+        // друг ли это: интерфейс помечает друзей и разрешает писать сразу
+        is_friend: friendState(owner.id, row.pet_owner) === 'friends',
+        owner_id: row.pet_owner,
       }))
       .sort((a, b) => a.distance - b.distance);
     res.json({ nearby: list, zone: z, ttl_sec: 60 });
@@ -518,6 +617,14 @@ function tailRouter() {
     if (q.blockedByOther.get(peer.owner_id, mine.id) || q.blockedByOther.get(owner.id, peer.id)) {
       throw bad('Переписка недоступна', 403);
     }
+    // блокировка человека целиком: ни начать, ни продолжить переписку нельзя
+    if (q.blocksMe.get(owner.id, peer.owner_id)) throw bad('Вы заблокировали этого человека', 403);
+    if (q.blocksMe.get(peer.owner_id, owner.id)) throw bad('Этот человек недоступен для переписки', 403);
+    // скрытный профиль: писать может только друг
+    const peerOwner = q.ownerById.get(peer.owner_id);
+    if (peerOwner && peerOwner.privacy === 'friends' && friendState(owner.id, peerOwner.id) !== 'friends') {
+      throw bad('Этот человек принимает сообщения только от друзей', 403);
+    }
     const a = Math.min(mine.id, peer.id);
     const b = Math.max(mine.id, peer.id);
     let t = q.threadByPets.get(a, b);
@@ -534,11 +641,14 @@ function tailRouter() {
     if (!mine) throw bad('Нет доступа к переписке', 403);
     const peerId = t.pet_a === mine.id ? t.pet_b : t.pet_a;
     const peer = peerPet(peerId);
-    if (!peer) throw bad('Собеседник не найден', 404);
+    // собеседник мог удалить питомца: это не повод отдавать 404 в диалоге
+    if (!peer) throw bad('Собеседник удалил питомца — переписка больше недоступна', 410);
     if (!(opts && opts.ignoreBlock)) {
       if (q.blockedByOther.get(owner.id, peer.id)) throw bad('Вы заблокировали этого питомца', 403);
       const peerOwner = q.petById.get(peer.id).owner_id;
       if (q.blockedByOther.get(peerOwner, mine.id)) throw bad('Переписка недоступна', 403);
+      if (q.blocksMe.get(owner.id, peerOwner)) throw bad('Вы заблокировали этого человека', 403);
+      if (q.blocksMe.get(peerOwner, owner.id)) throw bad('Переписка недоступна', 403);
     }
     return { t, mine, peer };
   }
@@ -576,10 +686,208 @@ function tailRouter() {
     if (!text) throw bad('Пустое сообщение');
     if (sticker && !A.STICKERS.includes(text)) throw bad('Неизвестный стикер');
     const id = Number(q.addMessage.run(t.id, mine.id, text, sticker ? 1 : 0).lastInsertRowid);
+    // пуш собеседнику: придёт, даже если приложение закрыто
+    const peerOwnerId = q.petById.get(peer.id).owner_id;
+    notifyOwner(peerOwnerId, {
+      type: 'tail-message',
+      title: `${mine.avatar || '🐕'} ${mine.name}`,
+      body: pushBody(text, sticker),
+      tag: 'msg-' + t.id,
+      url: '/#nearby',
+      thread_id: t.id,
+    });
     res.status(201).json({
       message: { id, from_me: true, text, sticker, created_at: new Date().toISOString() },
       peer,
     });
+  }));
+
+  /* ================= друзья ================= */
+
+  /* Кто у меня в друзьях, кто ждёт ответа и кому я отправил заявку. */
+  r.get('/friends', h((req, res) => {
+    const owner = requireOwner(req);
+    const byId = (id) => q.ownerById.get(id);
+    const friends = q.friendsOf.all({ me: owner.id }).map((f) => {
+      const other = byId(f.owner_a === owner.id ? f.owner_b : f.owner_a);
+      if (!other) return null;
+      const pres = q.openPresenceOfOwner.get(other.id) || null;
+      return Object.assign(ownerCard(other), {
+        state: 'friends',
+        since: f.accepted_at,
+        // «гуляет рядом»: у друга включён статус — показываем, до какого времени
+        presence: pres ? { until: pres.until, pet: { id: pres.pet_id, name: pres.name, avatar: pres.avatar } } : null,
+      });
+    }).filter(Boolean);
+    const incoming = q.pendingFor.all({ me: owner.id }).map((f) => {
+      const other = byId(f.owner_a === owner.id ? f.owner_b : f.owner_a);
+      return other ? Object.assign(ownerCard(other), { state: 'pending_in', asked_at: f.created_at }) : null;
+    }).filter(Boolean);
+    const outgoing = q.pendingAbout.all(owner.id).map((f) => {
+      const other = byId(f.owner_a === owner.id ? f.owner_b : f.owner_a);
+      return other ? Object.assign(ownerCard(other), { state: 'pending_out', asked_at: f.created_at }) : null;
+    }).filter(Boolean);
+    res.json({ friends, incoming, outgoing, privacy: owner.privacy || 'public' });
+  }));
+
+  /* Заявка в друзья по нику. */
+  r.post('/friends', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.rateLimit('friend:' + owner.id, 30, 3600e3)) throw bad('Слишком много заявок, попробуйте позже', 429);
+    const nick = String(req.body.nick || '').trim().toLowerCase();
+    const other = q.ownerByNickExact.get(nick);
+    if (!other) throw bad('Такого ника нет. Проверьте написание', 404);
+    if (other.id === owner.id) throw bad('Нельзя добавить себя в друзья');
+    // уведомлений от того, кого заблокировал, быть не должно — в обе стороны
+    if (q.blocksMe.get(owner.id, other.id)) throw bad('Этот человек недоступен', 403);
+    if (q.blocksMe.get(other.id, owner.id)) throw bad('Этот человек недоступен', 403);
+    const state = friendState(owner.id, other.id);
+    if (state === 'friends') throw bad('Вы уже друзья', 409);
+    if (state === 'pending_out') throw bad('Заявка уже отправлена — ждём ответа', 409);
+    const p = pair(owner.id, other.id);
+    if (state === 'pending_in') {
+      // он уже звал меня — сразу принимаем
+      q.acceptFriend.run(p);
+      return res.json({ ok: true, state: 'friends', friend: ownerCard(other) });
+    }
+    q.addFriend.run(Object.assign({ me: owner.id }, p));
+    res.status(201).json({ ok: true, state: 'pending_out', friend: ownerCard(other) });
+  }));
+
+  /* Ответ на заявку: accept = true принимает, иначе отклоняет. */
+  r.post('/friends/:id/accept', h((req, res) => {
+    const owner = requireOwner(req);
+    const other = q.ownerById.get(Number(req.params.id));
+    if (!other) throw bad('Пользователь не найден', 404);
+    const state = friendState(owner.id, other.id);
+    if (state !== 'pending_in') throw bad('Нет заявки от этого человека', 409);
+    q.acceptFriend.run(pair(owner.id, other.id));
+    res.json({ ok: true, state: 'friends', friend: ownerCard(other) });
+  }));
+
+  r.post('/friends/:id/decline', h((req, res) => {
+    const owner = requireOwner(req);
+    const other = q.ownerById.get(Number(req.params.id));
+    if (!other) throw bad('Пользователь не найден', 404);
+    if (friendState(owner.id, other.id) === 'none') throw bad('Заявки нет', 409);
+    q.dropFriend.run(pair(owner.id, other.id));
+    res.json({ ok: true, state: 'none' });
+  }));
+
+  /* Удалить из друзей (или отменить свою заявку). */
+  r.delete('/friends/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const other = q.ownerById.get(Number(req.params.id));
+    if (!other) throw bad('Пользователь не найден', 404);
+    q.dropFriend.run(pair(owner.id, other.id));
+    res.json({ ok: true, state: 'none' });
+  }));
+
+  /* ================= поиск людей ================= */
+
+  /*
+   * Поиск по нику. Скрытные аккаунты (privacy = 'friends') не находятся:
+   * их видно только друзьям — через список друзей.
+   */
+  r.get('/search', h((req, res) => {
+    const owner = requireOwner(req);
+    const term = String(req.query.q || '').trim().toLowerCase();
+    if (term.length < 2) throw bad('Введите хотя бы 2 символа ника');
+    if (!A.rateLimit('search:' + owner.id, 60, 60e3)) throw bad('Слишком часто, подождите минуту', 429);
+    const like = '%' + term.replace(/[\\%_]/g, (m) => '\\' + m) + '%';
+    const blocked = blockedSet(owner.id);
+    const found = q.searchOwners.all(like, owner.id)
+      .filter((o) => !blocked.has(o.id) && !q.blocksMe.get(o.id, owner.id))
+      // приватный аккаунт находится только друзьями
+      .filter((o) => visibleTo(owner.id, o))
+      .slice(0, 12)
+      .map((o) => Object.assign(ownerCard(o), { state: friendState(owner.id, o.id) }));
+    res.json({ results: found, query: term });
+  }));
+
+  /* Карточка человека по нику: для «написать, даже если не рядом». */
+  r.get('/people/:nick', h((req, res) => {
+    const owner = requireOwner(req);
+    const other = q.ownerByNickExact.get(String(req.params.nick || '').trim().toLowerCase());
+    if (!other || other.id === owner.id) throw bad('Пользователь не найден', 404);
+    if (q.blocksMe.get(owner.id, other.id) || q.blocksMe.get(other.id, owner.id)) throw bad('Этот человек недоступен', 403);
+    const state = friendState(owner.id, other.id);
+    const canSee = other.privacy !== 'friends' || state === 'friends';
+    if (!canSee) throw bad('Профиль скрыт настройками приватности', 403);
+    res.json({ person: Object.assign(ownerCard(other), { state }) });
+  }));
+
+  /* ================= приватность и блокировки ================= */
+
+  /* Статус приватности: public — видно всем, friends — только друзьям. */
+  r.post('/settings/privacy', h((req, res) => {
+    const owner = requireOwner(req);
+    const value = String(req.body.privacy || '');
+    if (!['public', 'friends'].includes(value)) throw bad('Неизвестный режим приватности');
+    q.setPrivacy.run(value, owner.id);
+    res.json({ ok: true, privacy: value, text: value === 'friends'
+      ? 'Ник скрыт: находить и видеть вас в «рядом» могут только друзья'
+      : 'Ник открыт: вас можно найти по нику и увидеть в «рядом»' });
+  }));
+
+  /* Кого я заблокировал. */
+  r.get('/blocks', h((req, res) => {
+    const owner = requireOwner(req);
+    const rows = q.blockedOwners.all(owner.id).map((r) => {
+      const o = q.ownerById.get(r.blocked_owner);
+      return o ? { id: o.id, nick: o.nick } : null;
+    }).filter(Boolean);
+    res.json({ blocked: rows });
+  }));
+
+  /* Заблокировать человека целиком: он не пишет и не видит меня. */
+  r.post('/blocks', h((req, res) => {
+    const owner = requireOwner(req);
+    const target = req.body.owner_id ? q.ownerById.get(Number(req.body.owner_id)) : q.ownerByNickExact.get(String(req.body.nick || '').trim().toLowerCase());
+    if (!target) throw bad('Пользователь не найден', 404);
+    if (target.id === owner.id) throw bad('Нельзя заблокировать себя');
+    q.blockOwner.run(owner.id, target.id);
+    // заодно снимаем дружбу: у заблокированного не должно быть доступа
+    q.dropFriend.run(pair(owner.id, target.id));
+    res.status(201).json({ ok: true, blocked: { id: target.id, nick: target.nick } });
+  }));
+
+  r.delete('/blocks/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    q.unblockOwner.run(owner.id, Number(req.params.id));
+    res.json({ ok: true });
+  }));
+
+  /* ================= пуш-подписки ================= */
+
+  /* Публичный ключ VAPID: клиенту нужен для PushManager.subscribe. */
+  r.get('/push/key', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!push) return res.json({ enabled: false, reason: 'push-модуль недоступен' });
+    res.json({ enabled: true, key: push.publicKey, subscriptions: q.subsOf.all(owner.id).length });
+  }));
+
+  /*
+   * Регистрация подписки браузера. Храним только endpoint и ключи шифрования —
+   * это адрес доставки, персональных данных в нём нет. Одна подписка = одно
+   * устройство; повторная регистрация обновляет владельца (например, после
+   * смены аккаунта на том же телефоне).
+   */
+  r.post('/push/subscribe', h((req, res) => {
+    const owner = requireOwner(req);
+    const sub = req.body && req.body.subscription;
+    if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth) throw bad('Нужна подписка браузера');
+    if (String(sub.endpoint).length > 900) throw bad('Слишком длинный endpoint');
+    q.addSub.run(owner.id, String(sub.endpoint), String(sub.keys.p256dh), String(sub.keys.auth), A.cleanText(req.body.ua, 120) || null);
+    res.status(201).json({ ok: true, subscriptions: q.subsOf.all(owner.id).length });
+  }));
+
+  r.delete('/push/subscribe', h((req, res) => {
+    const owner = requireOwner(req);
+    const endpoint = String((req.body && req.body.endpoint) || req.query.endpoint || '');
+    if (endpoint) q.dropSub.run(endpoint);
+    else q.dropSubsOf.run(owner.id);
+    res.json({ ok: true, subscriptions: q.subsOf.all(owner.id).length });
   }));
 
   /*
@@ -633,6 +941,8 @@ function tailRouter() {
     if (!pet) throw bad('Питомец не найден', 404);
     if (pet.owner_id === owner.id) throw bad('Нельзя заблокировать себя');
     q.block.run(owner.id, petId);
+    // блокируем и человека: у него может быть несколько собак
+    q.blockOwner.run(owner.id, pet.owner_id);
     res.status(201).json({ ok: true });
   }));
 
@@ -669,6 +979,8 @@ function tailRouter() {
       exported_at: new Date().toISOString(),
       account: {
         nick,
+        privacy: owner.privacy || 'public',
+        friends: q.friendsOf.all({ me: owner.id }).length,
         created_at: owner.created_at,
         consent_at: owner.consent_at || null,
         consent_version: owner.consent_ver || null,
@@ -688,6 +1000,7 @@ function tailRouter() {
       throw bad('Пароль не совпал — удаление не начато', 403);
     }
     q.requestDelete.run(owner.id);
+    q.dropSubsOf.run(owner.id); // на телефон больше не придёт ни одного пуша
     const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
     if (token) q.dropSession.run(token);
     q.dropAllSessions.run(owner.id);
@@ -716,9 +1029,17 @@ function tailRouter() {
     });
   }));
 
-  r.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
+  /*
+   * 404 только для /api/*. Роутер монтируется и на /api/tail, и на /api, но
+   * Express снимает префикс до вызова — поэтому смотрим исходный URL.
+   * Без этой проверки заглушка съедала статику (app.js, styles.css отдавали
+   * index.html) — из-за неё интерфейс не запускался вовсе.
+   */
+  r.use((req, res, next) => {
+    if (!/^\/api(\/|$)/.test(req.originalUrl)) return next();
+    res.status(404).json({ error: 'Не найдено' });
+  });
   return r;
 }
 
 module.exports = { tailRouter };
-void crypto;

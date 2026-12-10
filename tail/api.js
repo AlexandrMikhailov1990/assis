@@ -43,11 +43,14 @@
       if (this.state) return this.state;
       try { this.state = JSON.parse(localStorage.getItem(DEMO_KEY)); } catch { this.state = null; }
       if (!this.state) {
-        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10 }, owner: null, accounts: [], pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [] };
+        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10 }, owner: null, accounts: [], pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [], friends: [], blockedOwners: [], pushSubs: [] };
         this.save();
       }
       // старый формат (один аккаунт прямо в состоянии) — переносим в accounts
       if (!Array.isArray(this.state.accounts)) this.state.accounts = [];
+      // новые коллекции (друзья, блокировки людей, пуши) — для старых демо-данных
+      ['friends', 'blockedOwners', 'pushSubs'].forEach((k) => { if (!Array.isArray(this.state[k])) this.state[k] = []; });
+      this.state.accounts.forEach((a) => { if (!a.privacy) a.privacy = 'public'; });
       // старые демо-аккаунты заводились с email — переводим логин в ник и стираем почту
       this.state.accounts.forEach((a) => {
         if (!a.nick && a.email) a.nick = String(a.email).split('@')[0].toLowerCase().replace(/[^.a-z0-9_-]/g, '') || 'owner';
@@ -91,7 +94,54 @@
         });
       });
     },
+
+    /* ---- друзья и приватность (демо) ---- */
+    /** Демо-соседи как «люди»: у каждого ник и один питомец. */
+    neighbours() {
+      return demoNeighbours(55.7353, 37.5838).map((n, i) => ({
+        id: n.pet_id, nick: DEMO_NICKS[i], pet: { id: n.pet_id, name: n.name, breed: n.breed, avatar: n.avatar },
+        privacy: 'public',
+      }));
+    },
+    neighbourByNick(nick) { return this.neighbours().find(p => p.nick === String(nick || '').toLowerCase()) || null; },
+    neighbourById(id) { return this.neighbours().find(p => p.id === id) || null; },
+    personCard(p) { return { id: p.id, nick: p.nick, privacy: p.privacy, pets: [p.pet] }; },
+    /** Статус отношений с демо-соседом. */
+    friendState(id) {
+      const f = this.load().friends.find(x => x.with === id);
+      if (!f) return 'none';
+      if (f.status === 'accepted') return 'friends';
+      return f.by === 'me' ? 'pending_out' : 'pending_in';
+    },
+    acceptFriend(id) {
+      const s2 = this.load();
+      const f = s2.friends.find(x => x.with === id);
+      if (f) { f.status = 'accepted'; f.at = new Date().toISOString(); }
+      else s2.friends.push({ with: id, status: 'accepted', by: 'them', at: new Date().toISOString() });
+      this.save();
+    },
+    pendingIn() { return this.load().friends.filter(f => f.status === 'pending' && f.by !== 'me'); },
+    blocksMe() { return false; }, // демо-соседи не блокируют нас
+    friendLists() {
+      const st = this.load();
+      const card = (f) => {
+        const p = this.neighbourById(f.with);
+        if (!p) return null;
+        const c = Object.assign(this.personCard(p), { state: f.status === 'accepted' ? 'friends' : (f.by === 'me' ? 'pending_out' : 'pending_in') });
+        if (f.status === 'accepted') c.since = f.at;
+        return c;
+      };
+      return {
+        friends: st.friends.filter(f => f.status === 'accepted').map(card).filter(Boolean),
+        incoming: st.friends.filter(f => f.status === 'pending' && f.by !== 'me').map(card).filter(Boolean),
+        outgoing: st.friends.filter(f => f.status === 'pending' && f.by === 'me').map(card).filter(Boolean),
+        privacy: (this.accountById(st.ownerId) || {}).privacy || 'public', demo: true,
+      };
+    },
   };
+
+  /* ники демо-соседей: по ним работает поиск в демо-режиме */
+  const DEMO_NICKS = ['anya', 'lucky', 'tofu', 'matilda'];
 
   /* Демо-соседи: как в приложении «кто рядом», но с серверной семантикой. */
   function demoNeighbours(lat, lng) {
@@ -171,11 +221,111 @@
     if (route === '/me' && method === 'GET') {
       const acc = accNow();
       return {
-        owner: s.owner ? { id: s.ownerId || 'me', nick: s.owner.nick } : null,
+        owner: s.owner ? { id: s.ownerId || 'me', nick: s.owner.nick, privacy: (acc && acc.privacy) || 'public' } : null,
         pets: demo.mePets(), stickers: STICKERS, demo: true,
         consent_at: (acc && acc.consent_at) || null,
         delete_requested_at: (acc && acc.delete_requested_at) || null,
+        friends_incoming: demo.pendingIn().length,
+        push_enabled: false,
       };
+    }
+
+    /* ---------- друзья, поиск, приватность (демо-зеркало сервера) ---------- */
+    const demoFriendState = (id) => demo.friendState(id);
+    if (route === '/friends' && method === 'GET') {
+      need();
+      return demo.friendLists();
+    }
+    if (route === '/friends' && method === 'POST') {
+      need();
+      const nick = clean(body.nick, 20).toLowerCase();
+      if (!nick) throw bad('Введите ник');
+      if (nick === s.owner.nick) throw bad('Нельзя добавить себя в друзья');
+      const target = demo.neighbourByNick(nick);
+      if (!target) throw bad('Такого ника нет. Проверьте написание', 404);
+      if (s.blockedOwners.some(b => b.id === target.id) || demo.blocksMe(target.id)) throw bad('Этот человек недоступен', 403);
+      const st = demoFriendState(target.id);
+      if (st === 'friends') throw bad('Вы уже друзья', 409);
+      if (st === 'pending_out') throw bad('Заявка уже отправлена — ждём ответа', 409);
+      if (st === 'pending_in') demo.acceptFriend(target.id);
+      else s.friends.push({ with: target.id, status: 'pending', by: 'me', at: new Date().toISOString() });
+      demo.save();
+      return { ok: true, state: demoFriendState(target.id), friend: demo.personCard(target) };
+    }
+    if (/^\/friends\/[^/]+\/(accept|decline)$/.test(route) || (route.startsWith('/friends/') && method === 'DELETE')) {
+      need();
+      const id = decodeURIComponent(route.split('/')[2]);
+      const parts = route.split('/');
+      if (parts[3] === 'accept') demo.acceptFriend(id);
+      else if (s.friends.some(f => f.with === id)) s.friends = s.friends.filter(f => f.with !== id);
+      demo.save();
+      return { ok: true, state: demoFriendState(id) };
+    }
+    if (route === '/search' && method === 'GET') {
+      need();
+      const term = String(qs.get('q') || '').trim().toLowerCase();
+      if (term.length < 2) throw bad('Введите хотя бы 2 символа ника');
+      const found = demo.neighbours()
+        .filter(p => p.nick.includes(term) && (p.privacy !== 'friends' || demoFriendState(p.id) === 'friends'))
+        .filter(p => !s.blockedOwners.some(b => b.id === p.id))
+        .slice(0, 12)
+        .map(p => Object.assign(demo.personCard(p), { state: demoFriendState(p.id) }));
+      return { results: found, query: term, demo: true };
+    }
+    if (route.startsWith('/people/') && method === 'GET') {
+      need();
+      const p = demo.neighbourByNick(decodeURIComponent(route.slice(8)));
+      if (!p) throw bad('Пользователь не найден', 404);
+      const st = demoFriendState(p.id);
+      if (p.privacy === 'friends' && st !== 'friends') throw bad('Профиль скрыт настройками приватности', 403);
+      return { person: Object.assign(demo.personCard(p), { state: st }), demo: true };
+    }
+    if (route === '/settings/privacy' && method === 'POST') {
+      const acc = need() && accNow();
+      const value = String(body.privacy || '');
+      if (!['public', 'friends'].includes(value)) throw bad('Неизвестный режим приватности');
+      if (acc) { acc.privacy = value; demo.save(); }
+      return { ok: true, privacy: value, demo: true, text: value === 'friends'
+        ? 'Ник скрыт: находить и видеть вас в «рядом» могут только друзья'
+        : 'Ник открыт: вас можно найти по нику и увидеть в «рядом»' };
+    }
+    if (route === '/blocks' && method === 'GET') {
+      need();
+      return { blocked: s.blockedOwners.slice(), demo: true };
+    }
+    if (route === '/blocks' && method === 'POST') {
+      need();
+      const target = body.owner_id ? demo.neighbourById(String(body.owner_id)) : demo.neighbourByNick(String(body.nick || '').toLowerCase());
+      if (!target) throw bad('Пользователь не найден', 404);
+      if (!s.blockedOwners.some(b => b.id === target.id)) s.blockedOwners.push({ id: target.id, nick: target.nick });
+      s.friends = s.friends.filter(f => f.with !== target.id);
+      demo.save();
+      return { ok: true, blocked: { id: target.id, nick: target.nick }, demo: true };
+    }
+    if (route.startsWith('/blocks/') && method === 'DELETE') {
+      need();
+      const id = decodeURIComponent(route.slice(8));
+      s.blockedOwners = s.blockedOwners.filter(b => b.id !== id);
+      demo.save();
+      return { ok: true, demo: true };
+    }
+    if (route === '/push/key' && method === 'GET') {
+      need();
+      // в статической демо-версии пуши не отправляются: нет сервера
+      return { enabled: false, reason: 'демо-режим', demo: true };
+    }
+    if (route === '/push/subscribe' && method === 'POST') {
+      need();
+      if (!body.subscription) throw bad('Нужна подписка браузера');
+      s.pushSubs.push({ endpoint: body.subscription.endpoint, at: new Date().toISOString() });
+      demo.save();
+      return { ok: true, subscriptions: s.pushSubs.length, demo: true };
+    }
+    if (route === '/push/subscribe' && method === 'DELETE') {
+      need();
+      s.pushSubs = [];
+      demo.save();
+      return { ok: true, subscriptions: 0, demo: true };
     }
 
     if (route === '/auth/consent' && method === 'POST') {
@@ -557,6 +707,24 @@
     cancelDelete: () => call('POST', '/account/cancel-delete'),
     report: (threadId, reason) => call('POST', '/report', { thread_id: threadId, reason }),
     block: petId => call('POST', '/block', { pet_id: petId }),
+    /* друзья */
+    friends: () => call('GET', '/friends'),
+    addFriend: nick => call('POST', '/friends', { nick }),
+    acceptFriend: id => call('POST', `/friends/${id}/accept`),
+    declineFriend: id => call('POST', `/friends/${id}/decline`),
+    removeFriend: id => call('DELETE', `/friends/${id}`),
+    /* поиск людей и приватность */
+    search: q => call('GET', '/search?q=' + encodeURIComponent(q)),
+    person: nick => call('GET', '/people/' + encodeURIComponent(nick)),
+    setPrivacy: privacy => call('POST', '/settings/privacy', { privacy }),
+    /* блокировки по людям */
+    blocks: () => call('GET', '/blocks'),
+    blockPerson: id => call('POST', '/blocks', { owner_id: id }),
+    unblockPerson: id => call('DELETE', '/blocks/' + id),
+    /* пуши */
+    pushKey: () => call('GET', '/push/key'),
+    pushSubscribe: subscription => call('POST', '/push/subscribe', { subscription, ua: navigator.userAgent.slice(0, 120) }),
+    pushUnsubscribe: endpoint => call('DELETE', '/push/subscribe', endpoint ? { endpoint } : {}),
     resetDemo() { try { localStorage.removeItem(DEMO_KEY); } catch {} demo.state = null; },
   };
 })();

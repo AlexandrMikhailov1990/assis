@@ -84,6 +84,10 @@
         <span class="map-greet-line" id="map-greeting">Доброе утро</span>
         <strong id="map-location">Определяем местоположение…</strong>
       </div>
+      <button class="account-chip" id="btn-account-top" aria-label="Мой аккаунт">
+        <span class="account-chip-ava" id="account-chip-ava">🐕</span>
+        <span class="account-chip-nick" id="account-chip-nick">Вход</span>
+      </button>
       <button class="avatar-btn" id="btn-settings" aria-label="Профиль и настройки">
         <span id="map-dog-avatar">🐕</span>
         <span class="dot-online" id="net-dot"></span>
@@ -233,10 +237,20 @@
     <header class="page-head">
       <div><span class="eyebrow">Социализация</span><h1>Рядом гуляют</h1></div>
       <div class="nearby-head-right">
+        <button class="account-chip" id="nearby-account" aria-label="Мой аккаунт">
+          <span class="account-chip-ava" id="nearby-account-ava">🐕</span>
+          <span class="account-chip-nick" id="nearby-account-nick">Войти</span>
+        </button>
         <button class="icon-btn" id="btn-threads" aria-label="Переписки"><svg><use href="#i-send"/></svg><i class="thread-badge hidden" id="thread-badge"></i></button>
         <span class="privacy-chip" title="Точное местоположение не показывается другим"><svg><use href="#i-eyeoff"/></svg> только зона ~200 м</span>
       </div>
     </header>
+
+    <button class="people-search" id="btn-people-search">
+      <svg><use href="#i-search"/></svg>
+      <span>Найти человека по нику — и написать, даже если он не рядом</span>
+      <svg class="ps-chev"><use href="#i-chevron"/></svg>
+    </button>
 
     <div class="nearby-status" id="nearby-status">
       <div class="ns-copy">
@@ -260,6 +274,14 @@
     <div class="block tight">
       <div class="block-head"><h2>Кто рядом</h2><span class="muted">~500 м вокруг</span></div>
       <div class="nearby-list" id="nearby-list"></div>
+    </div>
+
+    <div class="block" id="friends-block">
+      <div class="block-head">
+        <h2>Друзья</h2>
+        <button class="link-btn" id="btn-friends-all">все <svg><use href="#i-chevron"/></svg></button>
+      </div>
+      <div class="friends-strip" id="friends-strip"></div>
     </div>
 
     <div class="privacy-card">
@@ -585,11 +607,17 @@
           <div><b>Мои переписки</b><small id="acc-threads-sub">диалоги с соседями</small></div>
           <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-send"/></svg>
         </button>
+        <button class="switch-row" id="acc-people" style="width:100%;text-align:left">
+          <div><b>Друзья и поиск по нику</b><small id="acc-people-sub">найти человека, заявки, приватность</small></div>
+          <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-search"/></svg>
+        </button>
         <button class="switch-row" id="acc-data" style="width:100%;text-align:left">
           <div><b>Мои данные и приватность</b><small id="acc-data-sub">выгрузка и удаление аккаунта</small></div>
           <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-shield"/></svg>
         </button>
       </div>
+      <button class="btn-ghost wide" id="btn-acc-push"><svg><use href="#i-bell"/></svg> <span id="btn-acc-push-text">Уведомления о сообщениях</span></button>
+      <p class="micro push-state" id="acc-push-state"></p>
       <button class="btn-ghost wide" id="btn-acc-logout"><svg><use href="#i-close"/></svg> Выйти из аккаунта</button>
       <p class="micro">Сообщения хранятся на сервере 90 дней. Пожаловаться можно из меню чата в 3 тапа.</p>
     </div>
@@ -676,6 +704,52 @@
   </div>
 </div>
 
+<!-- ================== ЛЮДИ: поиск, друзья, приватность ================== -->
+<div class="modal" id="modal-people" role="dialog" aria-modal="true" aria-labelledby="people-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Знакомства</span><h2 id="people-title">Люди рядом и по нику</h2></div>
+      <button class="icon-btn" data-close="modal-people" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+
+    <form class="people-search-form" id="people-search-form" autocomplete="off">
+      <svg><use href="#i-search"/></svg>
+      <input id="people-q" name="q" placeholder="Ник, например anya" maxlength="20" inputmode="search" aria-label="Поиск по нику">
+      <button class="link-btn" type="submit">Найти</button>
+    </form>
+    <p class="micro" id="people-hint">Ищите по нику: писать можно сразу, дружба для этого не нужна. Скрытые аккаунты находятся только друзьями.</p>
+    <div class="people-results" id="people-results"></div>
+
+    <div class="block tight">
+      <div class="block-head"><h2>Заявки в друзья</h2><span class="muted" id="friends-incoming-count"></span></div>
+      <div class="people-list" id="friends-incoming"></div>
+    </div>
+    <div class="block tight">
+      <div class="block-head"><h2>Мои друзья</h2><span class="muted" id="friends-count"></span></div>
+      <div class="people-list" id="friends-all"></div>
+    </div>
+    <div class="block tight hidden" id="friends-outgoing-block">
+      <div class="block-head"><h2>Ждут ответа</h2></div>
+      <div class="people-list" id="friends-outgoing"></div>
+    </div>
+
+    <div class="block tight hidden" id="people-blocked-block">
+      <div class="block-head"><h2>Заблокированные</h2><span class="muted">не видят и не пишут</span></div>
+      <div class="people-list" id="people-blocked"></div>
+    </div>
+
+    <div class="privacy-toggle" id="privacy-row">
+      <div>
+        <b>Приватность: <span id="privacy-state">ник открыт</span></b>
+        <small id="privacy-desc">Вас можно найти по нику и увидеть в «Рядом»</small>
+      </div>
+      <label class="switch" aria-label="Скрыть ник из поиска и «Рядом»"><input type="checkbox" id="set-privacy"><i></i></label>
+    </div>
+    <p class="micro">В приватном режиме ник не показывается в поиске и в «Рядом». Видеть вас, находить и писать смогут только друзья.</p>
+  </div>
+</div>
+
+<!-- ================== НАСТРОЙКИ: аккаунт и уведомления ================== -->
 <div class="modal" id="modal-settings" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
@@ -701,12 +775,26 @@
       </button>
     </div>
     <div class="settings-note"><svg><use href="#i-eyeoff"/></svg><p>Точное местоположение никогда не отображается другим пользователям. Данные меток анонимны. Хранение — на серверах в РФ (152-ФЗ).</p></div>
-    <button class="switch-row" id="set-account-row" style="width:100%;text-align:left">
-      <div><b>Аккаунт и переписка</b><small id="set-account-name">войти, чтобы общаться с соседями</small></div>
-      <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-lock"/></svg>
+    <div class="settings-account" id="set-account-card">
+      <div class="sa-head">
+        <span class="sa-ava" id="set-account-ava">🐕</span>
+        <div>
+          <b id="set-account-nick">Вы не вошли</b>
+          <small id="set-account-sub">Войдите, чтобы писать соседям и друзьям</small>
+        </div>
+      </div>
+      <div class="sa-row">
+        <button class="sa-btn" id="set-account-row"><svg><use href="#i-lock"/></svg><span>Войти или создать аккаунт</span></button>
+        <button class="sa-btn" id="set-account-cabinet"><svg><use href="#i-settings"/></svg><span>Личный кабинет</span></button>
+      </div>
+      <button class="sa-btn hidden" id="btn-settings-logout"><svg><use href="#i-close"/></svg><span>Выйти из аккаунта</span></button>
+    </div>
+    <button class="switch-row" id="set-people-row" style="width:100%;text-align:left">
+      <div><b>Поиск людей и друзья</b><small id="set-people-name">найти по нику, заявки, приватность</small></div>
+      <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-search"/></svg>
     </button>
-    <button class="btn-ghost wide hidden" id="btn-settings-logout"><svg><use href="#i-close"/></svg> Выйти из аккаунта</button>
-    <button class="btn-ghost wide" id="btn-enable-push"><svg><use href="#i-bell"/></svg> Разрешить уведомления</button>
+    <button class="btn-ghost wide" id="btn-enable-push"><svg><use href="#i-bell"/></svg> <span id="btn-enable-push-text">Включить уведомления о сообщениях</span></button>
+    <p class="micro push-state" id="push-state"></p>
     <button class="btn-ghost wide" id="btn-clear-cache"><svg><use href="#i-share"/></svg> Сбросить кэш и обновить</button>
     <button class="btn-ghost wide danger-text" id="btn-reset"><svg><use href="#i-trash"/></svg> Сбросить демо-данные</button>
     <p class="micro">Демо-версия MVP · «Хвост Рядом» 0.9.0</p>
@@ -814,5 +902,7 @@
 <script src="api.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>
+<script src="js/people.js"></script>
+<script src="js/push.js"></script>
 </body>
 </html>

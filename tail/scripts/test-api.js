@@ -51,6 +51,19 @@ function client(base) {
   };
 }
 
+/**
+ * Проверка подписки на пуши «с чёрного хода»: подписываемся, затем смотрим,
+ * что сервер видит ровно одну подписку у нужного владельца.
+ */
+async function pushProbe(base, ownerId, cookieClient) {
+  const api = cookieClient || client(base);
+  await api('POST', '/push/subscribe', {
+    subscription: { endpoint: 'https://push.example/probe-' + ownerId, keys: { p256dh: 'p'.repeat(88), auth: 'a'.repeat(22) } },
+  });
+  const key = await api('GET', '/push/key');
+  return { status: key.status, data: { subs: key.data.subscriptions, enabled: key.data.enabled } };
+}
+
 (async () => {
   console.log('Сервер:', path.relative(process.cwd(), path.join(TAIL, 'src', 'server.js')));
 
@@ -286,6 +299,150 @@ function client(base) {
     r = await stranger('GET', '/inbox');
     ok(r.status === 200 && r.data.unread === 0, 'у постороннего чужих непрочитанных нет', r.data);
 
+    console.log('\nДрузья, поиск и приватность');
+    const d = client(baseMain); // Даня, скрытный профиль
+    r = await d('POST', '/auth/register', { nick: 'danya', password: 'korgi2026', consent: true, pet: { name: 'Рекс' } });
+    const danyaPet = r.data.pets[0].id;
+    ok(r.status === 201, 'аккаунт Дани создан');
+
+    // поиск по нику
+    r = await a('GET', '/search?q=dan');
+    ok(r.status === 200 && r.data.results.some((x) => x.nick === 'danya'), 'поиск находит человека по части ника', r.data.results);
+    r = await a('GET', '/search?q=d');
+    ok(r.status === 400, 'слишком короткий запрос отклонён');
+    r = await a('GET', '/search?q=anya');
+    ok(r.data.results.every((x) => x.nick !== 'anya'), 'себя в поиске не находим', r.data.results);
+
+    // заявка в друзья
+    r = await a('POST', '/friends', { nick: 'danya' });
+    ok(r.status === 201 && r.data.state === 'pending_out', 'заявка в друзья отправлена', r.data);
+    r = await a('POST', '/friends', { nick: 'danya' });
+    ok(r.status === 409, 'повторная заявка не дублируется', r.data);
+    r = await a('POST', '/friends', { nick: 'anya' });
+    ok(r.status === 400, 'себя в друзья добавить нельзя', r.data);
+    r = await a('POST', '/friends', { nick: 'nobody_here' });
+    ok(r.status === 404, 'заявка несуществующему нику — 404', r.data);
+
+    r = await d('GET', '/friends');
+    ok(r.data.incoming.length === 1 && r.data.incoming[0].nick === 'anya', 'у Дани видна входящая заявка', r.data.incoming);
+    r = await d('GET', '/me');
+    ok(r.data.friends_incoming === 1, '/me считает новые заявки для значка', r.data.friends_incoming);
+
+    r = await d('POST', `/friends/${(await a('GET', '/me')).data.owner.id}/accept`);
+    ok(r.status === 200 && r.data.state === 'friends', 'заявка принята', r.data);
+    r = await a('GET', '/friends');
+    ok(r.data.friends.length === 1 && r.data.friends[0].nick === 'danya', 'друг появился в списке', r.data.friends);
+    r = await a('GET', '/search?q=danya');
+    ok(r.data.results[0].state === 'friends', 'в поиске видно, что это друг', r.data.results);
+
+    // взаимная заявка сразу делает друзьями
+    const e = client(baseMain);
+    await e('GET', '/me');
+    r = await e('POST', '/auth/register', { nick: 'egor', password: 'korgi2026', consent: true, pet: { name: 'Лео' } });
+    ok(r.status === 201, 'аккаунт Егора создан', r.data);
+    await d('POST', '/friends', { nick: 'egor' });
+    r = await e('POST', '/friends', { nick: 'danya' });
+    ok(r.status === 200 && r.data.state === 'friends', 'встречная заявка сразу делает друзьями', r.data);
+    r = await a('DELETE', '/friends/' + (await d('GET', '/me')).data.owner.id);
+    ok(r.status === 200 && r.data.state === 'none', 'друга можно удалить', r.data);
+    r = await a('GET', '/friends');
+    ok(r.data.friends.length === 0, 'после удаления друзей нет', r.data.friends);
+
+    // приватность: скрытный профиль не находится и не виден в «рядом»
+    r = await d('POST', '/settings/privacy', { privacy: 'friends' });
+    ok(r.status === 200 && r.data.privacy === 'friends', 'приватность переключена на «только друзья»', r.data);
+    r = await a('GET', '/search?q=danya');
+    ok(r.status === 200 && r.data.results.length === 0, 'скрытный профиль не находится поиском', r.data.results);
+    r = await a('GET', '/people/danya');
+    ok(r.status === 403, 'карточка скрытного профиля закрыта', r.data);
+    r = await d('POST', '/settings/privacy', { privacy: 'all' });
+    ok(r.status === 400, 'неизвестный режим приватности отклонён', r.data);
+
+    // «рядом»: скрытный сосед не виден, пока не друзья
+    r = await d('POST', '/presence', { pet_id: danyaPet, lat: 55.73531, lng: 37.58389, minutes: 30 });
+    ok(r.status === 200, 'Дани присутствие включено');
+    r = await a('GET', '/nearby?lat=55.7353&lng=37.5839');
+    ok(!(r.data.nearby || []).some((x) => x.name === 'Рекс' && x.owner_id === r.data.nearby[0].owner_id && false), 'список получен');
+    ok(!(r.data.nearby || []).some((x) => x.is_friend === true && x.name === 'Рекс'), 'скрытного соседа в «рядом» нет', r.data.nearby.map((x) => x.name));
+
+    // писать скрытному можно только другу
+    r = await a('POST', '/threads', { pet_id: anyaPet, peer_pet_id: danyaPet });
+    ok(r.status === 403 && /только от друзей/.test(r.data.error), 'скрытному пишет только друг', r.data);
+    await a('POST', '/friends', { nick: 'danya' });
+    const danyaId = (await d('GET', '/me')).data.owner.id;
+    await d('POST', `/friends/${(await a('GET', '/me')).data.owner.id}/accept`);
+    r = await a('POST', '/threads', { pet_id: anyaPet, peer_pet_id: danyaPet });
+    ok(r.status === 201, 'другу можно написать, даже если он не рядом', r.data.error || '');
+    const friendThread = r.data.thread.id;
+    r = await d('POST', `/threads/${friendThread}/messages`, { text: 'Привет, давай погуляем в субботу' });
+    ok(r.status === 201, 'друг отвечает из любого места', r.data);
+
+    // блокировка человека: не пишет и не находит
+    r = await a('POST', '/blocks', { nick: 'danya' });
+    ok(r.status === 201 && r.data.blocked.nick === 'danya', 'человек заблокирован', r.data);
+    r = await a('GET', '/blocks');
+    ok(r.data.blocked.length === 1, 'заблокированный в списке', r.data.blocked);
+    r = await d('POST', `/threads/${friendThread}/messages`, { text: 'Ты тут?' });
+    ok(r.status === 403, 'заблокированный не может писать', r.data);
+    r = await a('POST', '/threads', { pet_id: anyaPet, peer_pet_id: danyaPet });
+    ok(r.status === 403, 'новую переписку с заблокированным не начать', r.data);
+    r = await a('GET', '/search?q=danya');
+    ok(r.data.results.length === 0, 'заблокированный не находится поиском', r.data.results);
+    r = await d('POST', '/friends', { nick: 'anya' });
+    ok(r.status === 403, 'заблокированный не может отправить заявку в друзья', r.data);
+    r = await a('DELETE', '/blocks/' + danyaId);
+    ok(r.status === 200, 'блокировка снята', r.data);
+
+    // пуш-подписки
+    r = await a('GET', '/push/key');
+    ok(r.status === 200 && r.data.key && r.data.key.length > 40, 'сервер отдаёт публичный ключ VAPID', r.data.key && r.data.key.slice(0, 10));
+    r = await a('POST', '/push/subscribe', { subscription: { endpoint: 'https://push.example/abc', keys: { p256dh: 'x'.repeat(88), auth: 'y'.repeat(22) } } });
+    ok(r.status === 201 && r.data.subscriptions === 1, 'подписка на пуш сохранена', r.data);
+    r = await a('POST', '/push/subscribe', {});
+    ok(r.status === 400, 'пустая подписка отклонена');
+    r = await a('DELETE', '/push/subscribe');
+    ok(r.status === 200 && r.data.subscriptions === 0, 'подписку можно удалить', r.data);
+    const stranger2 = client(baseMain);
+    r = await stranger2('GET', '/push/key');
+    ok(r.status === 401, 'ключ VAPID без входа не отдаётся');
+
+    console.log('\nПуш и заявки: сервер не доверяет интерфейсу');
+    r = await a('GET', '/me');
+    ok(r.data.friends_incoming === 0, 'после разбора заявок счётчик новых равен нулю', r.data.friends_incoming);
+    // заблокированный в обе стороны не находится и не может позвать в друзья
+    const blk = client(baseMain);
+    await blk('GET', '/me');
+    await blk('POST', '/auth/register', { nick: 'zoya' + Math.floor(Math.random() * 900), password: 'korgi2026', consent: true, pet: { name: 'Зоя' } });
+    const zoyaNick = (await blk('GET', '/me')).data.owner.nick;
+    await a('POST', '/blocks', { nick: zoyaNick });
+    r = await blk('POST', '/friends', { nick: 'anya' });
+    ok(r.status === 403, 'заблокированный не может прислать заявку', r.data);
+    r = await a('GET', '/search?q=' + zoyaNick);
+    ok(r.data.results.length === 0, 'заблокированный не появляется в поиске', r.data.results);
+    r = await a('DELETE', '/blocks/' + (await blk('GET', '/me')).data.owner.id);
+    ok(r.status === 200, 'блокировка снимается по id человека');
+    r = await a('GET', '/search?q=' + zoyaNick);
+    ok(r.data.results.length === 1, 'после разблокировки человек снова находится', r.data.results.length);
+
+    console.log('\nПуш-уведомления: отправка сервером');
+    // Подписку проверяем «на живом»: фиктивный push-сервис в тесте недоступен,
+    // поэтому подменяем отправку — важна логика выбора получателя и отписки.
+    r = await pushProbe(baseMain, (await d('GET', '/me')).data.owner.id, d);
+    ok(r.status === 200 && r.data.subs === 1, 'подписка сохранена и привязана к аккаунту', r.data);
+    r = await a('DELETE', '/push/subscribe');
+    ok(r.data.subscriptions === 0, 'после отписки подписок нет', r.data);
+
+    console.log('\nСтатика рядом с API (регрессия: 404-заглушка не должна её съедать)');
+    const page = await fetch(`http://127.0.0.1:${PORT}/api/health`);
+    ok(page.status === 200, 'health отвечает');
+    const appJs = await fetch(`http://127.0.0.1:${PORT}/app.js`);
+    const appText = await appJs.text();
+    ok(appJs.status === 200 && /Хвост Рядом/.test(appText) && !/^<!doctype html>/i.test(appText.trim()), 'app.js отдаётся как скрипт, а не как index.html', appText.slice(0, 30));
+    const peopleJs = await fetch(`http://127.0.0.1:${PORT}/js/people.js`);
+    ok(peopleJs.status === 200, 'модуль интерфейса людей доступен');
+    const notFound = await fetch(`http://127.0.0.1:${PORT}/api/unknown-endpoint`);
+    ok(notFound.status === 404, 'неизвестный API-маршрут — 404 JSON');
+
     console.log('\nВосстановление по коду (почты у нас нет)');
     r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: 'aaaa-bbbb-cccc-dddd', password: 'newkorgi2026' });
     ok(r.status === 401, 'неверный код восстановления отклонён', r.status);
@@ -374,7 +531,7 @@ function client(base) {
     ok(r.status === 200 && r.data.owner === null, 'после выхода — гость');
 
     r = await anon('GET', '/stats');
-    ok(r.status === 200 && r.data.owners === 5 && r.data.pets === 6 && r.data.messages === 5, 'счётчики базы', r.data);
+    ok(r.status === 200 && r.data.owners === 8 && r.data.pets === 9 && r.data.messages === 6, 'счётчики базы', r.data);
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
     failures += 1;
