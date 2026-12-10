@@ -97,6 +97,18 @@ git push amvera HEAD:master
 
 Права на добавление вебхука есть только у владельца репозитория: токены ботов и интеграций GitHub это действие запрещают (API вернёт `403 Resource not accessible by integration`).
 
+### Ошибка `Token does not have access` при подключении GitHub
+
+Amvera читает код по личному токену GitHub. Для **fine-grained** токена (`github_pat_...`) недостаточно того, что репозиторий публичный — доступ выдаётся явно:
+
+- **Resource owner** — владелец репозитория (не организация);
+- **Repository access** → `Only select repositories` → добавить `AlexandrMikhailov1990/assis`;
+- **Permissions → Repository permissions → Contents** — `Read-only`.
+
+Проще взять **classic**-токен (`ghp_...`) с единственной галочкой `repo`: без выбора репозиториев и разрешений.
+
+Токен — это пароль от аккаунта: не пересылайте его никому, вставляйте только в Amvera. После настройки вебхука токен можно отозвать (GitHub → Settings → Developer settings → Personal access tokens) — сборки продолжат работать.
+
 ### Вариант Б: «Через интерфейс» (без git)
 
 Экран «Загрузка данных» → вкладка **«Через интерфейс»**.
