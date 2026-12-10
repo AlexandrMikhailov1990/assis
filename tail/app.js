@@ -65,7 +65,7 @@
     ],
     chats: {},
     reports: 0,
-    settings: { push: true, offline: false, balanced: true }
+    settings: { push: true, offline: false, balanced: true, basemap: 'demo', basemapKey: '' }
   });
   const store = {
     state: null,
@@ -137,7 +137,7 @@
 
   /* ---------------- тосты ---------------- */
   function toastIcon(kind) {
-    const name = { ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-eyeoff', plus: 'i-plus' }[kind] || 'i-paw';
+    const name = { layers: 'i-layers', ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-eyeoff', plus: 'i-plus' }[kind] || 'i-paw';
     return `<svg><use href="#${name}"/></svg>`;
   }
   function toast(msg, opts) {
@@ -208,6 +208,10 @@
 
   /* ---------------- карта ---------------- */
   const map = new M.MapView($('#map-canvas'), { interactive: true, pins: true, scale: 'top' });
+  map.onTileError = () => {
+    $('#map-canvas').classList.add('tile-fail');
+    toast('Тайлы не загрузились — включите демо-схему района', { icon: 'warn', kind: 'warn', stack: '#toast-stack', time: 4200 });
+  };
   map.onBackground = () => { map.selectedId = null; map.draw(); };
   map.onMarker = mk => {
     if (mk.kind === 'hazard') openHazardDetail(mk.ref);
@@ -215,6 +219,97 @@
     else if (mk.kind === 'vet') toast(`✚ <b>${mk.ref.name}</b> · ${mk.ref.phone}`, { icon: 'cross', time: 4200 });
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
+  const BASE_OPTIONS = [
+    { id: 'demo', name: 'Демо-карта', desc: 'Схема района, работает офлайн и без ключей' },
+    { id: 'yandex', name: 'Яндекс Карты', desc: 'Нужен ключ JavaScript API и карт из Кабинета разработчика' },
+    { id: 'gis', name: '2ГИС', desc: 'Тайлы 2ГИС, для коммерческого использования — договор с 2GIS' },
+    { id: 'osm', name: 'OpenStreetMap', desc: 'Открытые данные, без ключа — удобно для проверки' }
+  ];
+
+  function updateAttrib() {
+    const prov = M.TILES.providers[S.settings.basemap || 'demo'];
+    const box = $('#map-attrib');
+    if (!box) return;
+    const has = prov && prov.attribution;
+    box.classList.toggle('hidden', !has);
+    if (has) box.textContent = prov.attribution;
+  }
+
+  function tileStatus() {
+    const cache = map._tileCache;
+    if (!cache) return { ok: 0, err: 0, total: 0 };
+    const vals = [...cache.values()];
+    return { ok: vals.filter(e => e.ok).length, err: vals.filter(e => e.err).length, total: vals.length };
+  }
+
+  function applyBasemap(silent) {
+    document.querySelectorAll('.map-canvas').forEach(c => c.classList.remove('tile-fail'));
+    const id = S.settings.basemap || 'demo';
+    const provider = M.TILES.providers[id] || M.TILES.providers.demo;
+    const key = S.settings.basemapKey || '';
+    const ok = map.setTiles(provider, key);
+    if (walkMap) walkMap.setTiles(provider, key);
+    if (nearbyMap) nearbyMap.setTiles(provider, key);
+    if (wdMap) wdMap.setTiles(provider, key);
+    updateAttrib();
+    if (!silent) {
+      const label = provider.id === 'demo' ? 'Демо-схема района' : provider.name;
+      toast(`Подложка: ${label}`, { icon: provider.id === 'demo' ? 'route' : 'layers', kind: 'ok', stack: '#toast-stack' });
+    }
+    return ok;
+  }
+
+  function openBasemap() {
+    const list = $('#basemap-list');
+    const current = S.settings.basemap || 'demo';
+    list.innerHTML = BASE_OPTIONS.map(o => {
+      const badge = o.id === 'yandex' ? 'Я' : o.id === 'gis' ? '2Г' : o.id === 'osm' ? 'OSM' : 'ДЕМО';
+      return `<button class="basemap-opt ${o.id === current ? 'sel' : ''}" data-basemap="${o.id}">
+        <span class="bm-badge ${o.id}">${badge}</span>
+        <span><b>${o.name}</b><small>${o.desc}</small></span>
+        <span class="bm-check"><svg><use href="#i-check"/></svg></span>
+      </button>`;
+    }).join('');
+    $('#basemap-key').value = S.settings.basemapKey || '';
+    $('#basemap-key-field').classList.toggle('hidden', current === 'demo' || current === 'osm');
+    $('#basemap-hint').textContent = current === 'gis'
+      ? 'Для продакшена 2GIS подключается через MapGL: ключ выдаётся в кабинете разработчика 2GIS.'
+      : 'Ключ хранится только на устройстве (демо-режим).';
+    // индикатор реальной загрузки для выбранного провайдера
+    const statusBox = document.getElementById('basemap-status');
+    if (statusBox) {
+      const st = tileStatus();
+      if (current === 'demo') statusBox.innerHTML = '';
+      else if (!st.total) statusBox.innerHTML = '<span class="bm-status">Загрузка тайлов…</span>';
+      else if (st.ok) statusBox.innerHTML = `<span class="bm-status ok">Тайлы загружаются: ${st.ok} из ${st.total}</span>`;
+      else statusBox.innerHTML = '<span class="bm-status err">Тайлы не пришли — проверьте сеть или ключ. Метки при этом работают.</span>';
+    }
+    list.querySelectorAll('[data-basemap]').forEach(b => b.addEventListener('click', () => {
+      S.settings.basemap = b.dataset.basemap;
+      store.save();
+      list.querySelectorAll('[data-basemap]').forEach(x => x.classList.toggle('sel', x === b));
+      $('#basemap-key-field').classList.toggle('hidden', ['demo', 'osm'].includes(b.dataset.basemap));
+      applyBasemap(true);
+      closeModal('modal-basemap');
+      const o = BASE_OPTIONS.find(x => x.id === b.dataset.basemap);
+      toast(`Карта: ${o.name}`, { icon: 'route', kind: 'ok', stack: '#toast-stack', time: 2600 });
+    }));
+    setTimeout(() => {
+      const el = document.getElementById('basemap-status');
+      if (!el) return;
+      const st = tileStatus();
+      if (current !== 'demo' && st.total) el.innerHTML = st.ok ? `<span class="bm-status ok">Загружено тайлов: ${st.ok}</span>` : '<span class="bm-status err">Тайлы не пришли — проверьте сеть или ключ</span>';
+    }, 1600);
+    $('#basemap-save-key').onclick = () => {
+      S.settings.basemapKey = $('#basemap-key').value.trim();
+      store.save();
+      applyBasemap(true);
+      closeModal('modal-basemap');
+      toast(S.settings.basemapKey ? 'Ключ сохранён · карта обновляется' : 'Ключ очищен', { icon: 'layers', kind: 'ok', stack: '#toast-stack' });
+    };
+    openModal('modal-basemap');
+  }
+
   function syncSheetMetrics() {
     const sheet = $('#map-sheet');
     if (!sheet) return;
@@ -282,6 +377,7 @@
     }
   }));
 
+  $('#btn-basemap').addEventListener('click', openBasemap);
   $('#btn-locate').addEventListener('click', () => {
     map.flyTo(USER.lat, USER.lng, 2.0);
     spawnLivePoint();
@@ -1112,6 +1208,7 @@ nearbyMap.layers.dogs = true;
     renderHealth();
     renderGuide();
     updateOfflineUI();
+    if (S.settings.basemap && S.settings.basemap !== 'demo') setTimeout(() => applyBasemap(true), 300);
     if (!S.onboarded) openModal('modal-onboard');
     window.addEventListener('resize', () => { map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize(); });
     document.addEventListener('visibilitychange', () => {
