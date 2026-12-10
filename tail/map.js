@@ -235,8 +235,11 @@
       const entry = cached || { img: null, host: this.tilesHost || 0 };
       if (entry.img && entry.img.complete && entry.img.naturalWidth) { paint(entry.img); return; }
       if (entry.err) return;
-      if (entry.ok || entry.loading) return;
+      if (entry.loading) return;
       const img = new Image();
+      entry.img = img;                 // важно: картинка должна лежать в кэше, иначе перерисовка рисует пустоту
+      entry.loading = true;
+      this._tileCache.set(key, entry);
       img.decoding = 'async';
       img.onload = () => {
         entry.ok = true;
@@ -278,9 +281,7 @@
       let url;
       try { url = provider.url(z, tx, ty, provider.hosts ? provider.hosts[hostIdx] : provider.apiKey); } catch { url = null; }
       if (!url) { this._tileCache.set(key, { err: true }); return; }
-      entry.loading = true;
       img.src = url;
-      this._tileCache.set(key, entry);
       // ограничим кэш
       if (this._tileCache.size > 420) {
         const first = this._tileCache.keys().next().value;
