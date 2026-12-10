@@ -526,6 +526,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .place-tag.shop { background: #F6EADF; color: #8A5A2B; }
 .place-tag.grooming { background: #EFEAF9; color: #8A6CC7; }
 .place-tag.park { background: var(--green-soft); color: var(--green); }
+.place-tag.dogpark { background: #E0F2EF; color: #0E7C6B; }
 .place-tag.water { background: #E4EFF7; color: #2C6E9B; }
 .clinic-actions .call.muted { background: #F2EFE7; color: var(--ink-2); }
 .list-title { padding: 10px 18px 2px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
@@ -770,3 +771,49 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .map-pin-label.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
+
+/* ---------- ПИТОМЦЫ ---------- */
+.pet-switch { display: flex; gap: 8px; overflow-x: auto; padding: 12px 14px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.pet-switch::-webkit-scrollbar { display: none; }
+.pet-switch .pet-pill {
+  display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto;
+  padding: 7px 13px 7px 7px; border-radius: 999px; background: var(--card);
+  border: 1.5px solid var(--line); font-size: 12.5px; font-weight: 800; color: var(--ink-2);
+  transition: all .15s;
+}
+.pet-switch .pet-pill i { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 17px; font-style: normal; background: #F1EEE6; }
+.pet-switch .pet-pill.active { border-color: var(--green); background: var(--green-soft); color: var(--green-deep); }
+.pet-switch .pet-pill.active i { background: #fff; }
+.pet-switch .pet-pill small { display: block; font-size: 9.5px; font-weight: 700; color: var(--muted); }
+.pet-switch .pet-pill.active small { color: var(--green); }
+.pet-switch .pet-pill.add { padding: 7px 13px; color: var(--green); border-style: dashed; }
+.pet-switch .pet-pill.add svg { width: 15px; height: 15px; }
+
+.walk-pet {
+  display: inline-flex; align-items: center; gap: 7px; margin-top: 8px;
+  padding: 5px 11px 5px 5px; border-radius: 999px; background: var(--card);
+  border: 1px solid var(--line); font-size: 12px; font-weight: 800; color: var(--ink);
+}
+.walk-pet span { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; background: #FBE7C7; }
+.walk-pet svg { width: 13px; height: 13px; color: var(--muted); }
+.walk-pet:active { transform: scale(.97); }
+
+.pet-totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 0 0 10px; }
+.pet-totals div { padding: 10px 8px; border-radius: 15px; background: var(--card); border: 1px solid var(--line); text-align: center; }
+.pet-totals b { display: block; font-size: 17px; font-weight: 800; letter-spacing: -.03em; }
+.pet-totals small { font-size: 10px; font-weight: 700; color: var(--muted); }
+.pet-totals .wide2 { grid-column: span 3; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11.5px; font-weight: 700; color: var(--green-deep); background: var(--green-soft); border-color: transparent; }
+.pet-totals .wide2 svg { width: 13px; height: 13px; }
+.btn-ghost.danger { color: var(--red); margin-top: 10px; }
+.pet-totals:empty { display: none; }
+
+.pet-list { display: flex; flex-direction: column; gap: 8px; }
+.pet-list .pet-row { display: flex; align-items: center; gap: 11px; padding: 10px 11px; border-radius: 16px; background: var(--card); border: 1.5px solid var(--line); text-align: left; width: 100%; }
+.pet-list .pet-row.active { border-color: var(--green); background: var(--green-soft); }
+.pet-list .pet-row .i-ava { width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; font-size: 22px; background: #FBE7C7; flex: 0 0 auto; }
+.pet-list .pet-row .i-main { flex: 1; min-width: 0; }
+.pet-list .pet-row b { display: block; font-size: 14px; font-weight: 800; }
+.pet-list .pet-row small { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-top: 1px; }
+.pet-list .pet-row .i-check { width: 18px; height: 18px; color: var(--green); flex: 0 0 auto; }
+.pet-list .pet-row .i-edit-pet { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: rgba(255,255,255,.85); color: var(--muted); flex: 0 0 auto; }
+.pet-list .pet-row .i-edit-pet svg { width: 14px; height: 14px; }
