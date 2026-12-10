@@ -60,7 +60,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .app {
   position: relative;
   touch-action: manipulation;
+  /* Ширина — не больше видимой части экрана: если браузер всё же оставил
+     масштаб (Safari это умеет), интерфейс не расползается вбок и не
+     «съезжает» на пол-иконки. 100% — фолбэк для старых движков. */
   width: 100%;
+  width: min(100%, var(--vvw, 100%));
   max-width: 460px;
   margin: 0 auto;
   height: 100vh;            /* фолбэк: iOS 14/15.3, старый Chrome */
@@ -101,7 +105,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .screen.active { display: flex; animation: screen-in .34s cubic-bezier(.2,.8,.25,1); }
 /* в скролл-колонке дети не должны сжиматься: иначе шапка/переключатель наезжают друг на друга */
 .screen > * { flex: 0 0 auto; }
-@keyframes screen-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+/* Появление только прозрачностью: сдвиг на 8px при переключении вкладок
+   читался как «вёрстка поехала», особенно поверх таббара. */
+@keyframes screen-in { from { opacity: 0; } to { opacity: 1; } }
 .screen-map.active { display: block; padding-bottom: 0; overflow: hidden; }
 
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: calc(var(--safe-top) + 20px) 20px 12px; }
@@ -545,16 +551,25 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .fa-card .warn-text { margin-top: 8px; font-size: 11px; font-weight: 800; color: var(--red); background: var(--red-soft); padding: 7px 9px; border-radius: 9px; }
 
 /* ---------- ТАББАР ---------- */
+/* Таббар — отдельным слоем поверх контента: анимация смены экрана
+   (transform) не задевает навигацию, и она не «плывёт» вместе с лентой. */
 .tabbar {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 20;
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; will-change: transform;
   height: calc(var(--tabbar-h) + var(--safe-bottom)); padding-bottom: var(--safe-bottom);
-  display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
+  /* minmax(0,1fr): колонки не раздуваются под самую длинную подпись, поэтому
+     пять вкладок всегда влезают в экран, а подпись при нехватке места
+     обрезается многоточием, а не вылезает за край */
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center;
   background: rgba(252,250,245,.94); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   border-top: 1px solid var(--line);
 }
-.tab { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: #93A096; transition: color .18s; }
+.tab { position: relative; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: #93A096; transition: color .18s; }
 .tab svg { width: 22px; height: 22px; stroke-width: 1.85; }
-.tab span { font-size: 10px; font-weight: 800; letter-spacing: -.01em; }
+/* Подпись вкладки не должна вылезать за колонку: у «Справочник» длина
+   впритык к 5-колоночной сетке, поэтому текст ужимается по ширине
+   (scale вниз на пару процентов), а не обрезается и не наезжает на соседа. */
+.tab-label { display: block; font-size: 10px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; transform-origin: center; }
+.tab-label.fit { transform: scale(var(--fit, 1)); }
 .tab.active { color: var(--green); }
 .tab.active svg { stroke-width: 2.2; }
 .tab:active svg { transform: scale(.92); }
@@ -856,6 +871,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 @media (max-width: 340px) {
   #screen-nearby .page-head h1 { font-size: 23px; }
+  /* на узких экранах подписи вкладок чуть мельче — «Справочник» влезает целиком */
+  .tab-label { font-size: 9.5px; letter-spacing: -.02em; }
 }
 .nearby-head-right .privacy-chip { white-space: nowrap; }
 

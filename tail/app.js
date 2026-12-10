@@ -3137,6 +3137,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const m = viewportMetrics();
     if (!m) return false;
     const root = document.documentElement;
+    // масштаб вернулся к 1 — снимаем страховочное сужение каркаса
+    if (root.style.getPropertyValue('--vvw')) {
+      root.style.setProperty('--vvw', '');
+      if (typeof fitTabLabels === 'function') fitTabLabels();
+    }
     root.style.setProperty('--vvh', m.h + 'px');
     root.style.setProperty('--vv-top', m.top + 'px');
     root.style.setProperty('--app-h', m.h + 'px');
@@ -3152,31 +3157,65 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 250));
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', () => {
-      if (window.visualViewport.scale > 1.02) return;   // масштаб — не повод переверстывать
+      if (window.visualViewport.scale > 1.02) { guardZoom(); return; }  // зумились — вернём масштаб
       const moved = applyViewport();
       try { map.resize(); map.drawTiles(); } catch (e) {}
       if (moved) { setTimeout(applyViewport, 120); setTimeout(applyViewport, 380); }
     });
-    // Safari сдвигает страницу вслед за полем ввода — пересчитываем, но не дёргаем scroll
-    window.visualViewport.addEventListener('scroll', () => { applyViewport(); }, { passive: true });
+    // Safari сдвигает страницу вслед за полем ввода или жестом — держим на месте
+    window.visualViewport.addEventListener('scroll', () => {
+      if (window.visualViewport.scale > 1.02) { guardZoom(); return; }
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+      applyViewport();
+    }, { passive: true });
     // Safari: сброс масштаба после жеста
     window.visualViewport.addEventListener('scroll', () => {
       if (window.visualViewport.scale > 1.02) resetZoom();
     }, { passive: true });
   }
-  /* вернуть страницу к масштабу 1 (iOS не даёт API — трогаем meta viewport) */
+  /*
+   * Вернуть страницу к масштабу 1.
+   * iOS не даёт API для этого, а запись в meta viewport той же самой строки
+   * Safari игнорирует — поэтому сначала ставим заведомо другой viewport, а
+   * через кадр возвращаем рабочий. Дальше держим масштаб под контролем:
+   * любой resize со scale > 1 — повод сбросить (клавиатура и поворот
+   * устройства отсекаются отдельно, они не меняют scale).
+   */
+  const VIEWPORT_META = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
+  const VIEWPORT_META_RESET = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
   let zoomTimer = 0;
+  let zoomGuard = 0;
   function resetZoom() {
     clearTimeout(zoomTimer);
     zoomTimer = setTimeout(() => {
       const vp = document.querySelector('meta[name="viewport"]');
       if (!vp) return;
-      /* maximum-scale=1 дополнительно не даёт iOS зумить страницу при фокусе
-         в поле ввода (меньше 16px) — иначе вся вёрстка «уезжает» вбок */
-      const base = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover';
-      vp.setAttribute('content', base);
-      setTimeout(() => { vp.setAttribute('content', base); syncViewportHeight(); try { map.resize(); map.draw(); map.drawTiles(); } catch (e) {} }, 60);
+      vp.setAttribute('content', VIEWPORT_META_RESET);
+      setTimeout(() => {
+        vp.setAttribute('content', VIEWPORT_META);
+        syncViewportHeight();
+        try { map.resize(); map.draw(); map.drawTiles(); } catch (e) {}
+      }, 60);
     }, 30);
+  }
+  /* Если масштаб всё же уехал — возвращаем его сами, не дожидаясь жеста */
+  function guardZoom() {
+    if (!window.visualViewport || window.visualViewport.scale <= 1.02) return;
+    const now = Date.now();
+    if (now - zoomGuard < 800) return;      // не чаще раза в 0.8 с
+    zoomGuard = now;
+    resetZoom();
+    /* Safari не всегда даёт сбросить масштаб («увеличенная страница»).
+       Тогда через секунду ужимаем каркас по видимой ширине: интерфейс
+       останется внутри экрана, а не уедет на пол-иконки вбок. */
+    clearTimeout(guardZoom._t);
+    guardZoom._t = setTimeout(() => {
+      const vv = window.visualViewport;
+      if (!vv) return;
+      const w = Math.round(vv.width);
+      document.documentElement.style.setProperty('--vvw', vv.scale > 1.02 && w > 200 ? w + 'px' : '');
+      fitTabLabels();
+    }, 1000);
   }
   document.addEventListener('gesturestart', e => { e.preventDefault(); resetZoom(); });
   document.addEventListener('gesturechange', e => e.preventDefault());
@@ -3204,10 +3243,31 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     lastTap = { t: now, x: p.x, y: p.y };
   }, { passive: false });
   window.addEventListener('blur', resetZoom);
-  document.addEventListener('DOMContentLoaded', syncViewportHeight);
+  /*
+   * Подписи вкладок. Пять колонок на узком экране — «Справочник» длиннее
+   * своей колонки на пару пикселей, и раньше он либо обрезался, либо вылезал
+   * за экран. Ужимаем подпись по ширине колонки (не больше 10%), чтобы
+   * ничего не обрезалось и не наезжало друг на друга.
+   */
+  function fitTabLabels() {
+    $$('.tab-label').forEach((el) => {
+      el.classList.remove('fit');
+      el.style.removeProperty('--fit');
+      const avail = el.parentElement.clientWidth - 2;
+      const width = el.getBoundingClientRect().width;
+      if (!avail || !width || width <= avail) return;
+      const scale = Math.max(0.9, Math.round((avail / width) * 1000) / 1000);
+      el.style.setProperty('--fit', scale);
+      el.classList.add('fit');
+    });
+  }
+  window.addEventListener('resize', fitTabLabels);
+  document.addEventListener('DOMContentLoaded', () => { fitTabLabels(); syncViewportHeight(); });
+  document.fonts && document.fonts.ready && document.fonts.ready.then(fitTabLabels);
 
   function init() {
     syncViewportHeight();
+    fitTabLabels();
     $('#map-greeting').textContent = greeting();
     $('#map-dog-avatar').textContent = S.pet.avatar;
     map.setData({ hazards: liveHazards().filter(h => !h.queued), places: mapPlaces(), vets: mapVets(), dogs: [], user: USER });
