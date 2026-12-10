@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-10.8';
+  const BUILD = '2026-12-10.9';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -67,7 +67,7 @@
     if ($('#map-location')) $('#map-location').textContent = place;
     const acc = GEO.accuracy ? `±${GEO.accuracy} м` : '';
     setGeoStatus(`Геолокация включена · ${acc}${source === 'watch' ? ' · слежение' : ''}`, 'ok');
-    map.setData({ user: { lat, lng } });
+    map.setData({ user: { lat, lng }, places: mapPlaces(), vets: mapVets() });
     map.draw();
     if (firstFix) {
       // первый реальный фикс — показываем пользователя, а не демо-район
@@ -80,6 +80,7 @@
       document.querySelectorAll('.map-canvas').forEach(c => c.classList.remove('tile-fail'));
       if (S.settings.basemap === 'osm') map.drawTiles();
       try { syncMap(); } catch (e) {}
+      try { fitPlaces('all'); } catch (e) {}
       try { renderNearby(); } catch (e) {}
     }
     syncGeoRow();
@@ -376,10 +377,14 @@
   };
   map.onBackground = () => { map.selectedId = null; map.draw(); };
   /* клиники + сервисные точки в одном списке */
-  function allPlaces() {
-    return D.CLINICS.map(c => ({ type: 'vet', ...c }))
-      .concat(D.PLACES.map(p => ({ ...p, type: p.type || p.kind })));
-  }
+  /* все точки: клиники Хамовников + локальный сервис + сети и клиники по всей Москве */
+  function localClinics() { return D.CLINICS.map(c => ({ type: 'vet', ...c })); }
+  function localPlaces() { return D.PLACES.map(p => ({ ...p, type: p.type || p.kind })); }
+  function chainVets() { return (D.CHAIN_PLACES || []).filter(p => p.type === 'vet'); }
+  function chainShops() { return (D.CORE_SHOPS || []).concat((D.CHAIN_PLACES || []).filter(p => p.type !== 'vet')); }
+  function allPlaces() { return localClinics().concat(localPlaces(), D.CHAIN_PLACES || []); }
+  function mapPlaces() { return localPlaces().concat(chainShops()); }
+  function mapVets() { return localClinics().concat(chainVets()); }
   const PLACE_LABEL = {
     vet: 'Ветклиника', shop: 'Зоомагазин', grooming: 'Груминг', park: 'Прогулка',
     water: 'Вода', metro: 'Метро'
@@ -390,47 +395,52 @@
      Для тайлов zoom = 2^z/65536 (так его считает drawTiles), для демо-схемы zoom — px на метр.
      Карточка снизу занимает треть экрана, поэтому точки опускаем в верхнюю часть. */
   function centerOn(lat, lng, tileZoom) {
-    const z = Math.max(13, Math.min(18, tileZoom || 16));
+    const z = Math.max(12, Math.min(18, tileZoom || 16));
     if (map.tiles) {
       map.tilesZoom = z;
-      map.zoom = Math.pow(2, z) / 65536;
+      map.zoom = Math.pow(2, z) / 65536;          // так масштаб считает drawTiles
     } else {
       map.zoom = Math.max(0.18, Math.min(2.6, 0.95 * Math.pow(2, z - 15)));
     }
-    map.center = { lat, lng };
+    // точка должна попасть в середину видимой полосы: сверху чипы, снизу карточка
     const sheet = $('#map-sheet');
     const sh = sheet ? Math.min(sheet.getBoundingClientRect().height, map.h * 0.45) : 0;
     const top = 200, bottom = Math.max(top + 160, map.h - sh - 12);
-    const u = map.unproject(map.w / 2, (top + bottom) / 2);
-    map.center = { lat: 2 * lat - u.lat, lng: 2 * lng - u.lng };
+    const mid = (top + bottom) / 2;
+    const pxPerM = map.tiles
+      ? 256 * Math.pow(2, z) / (40075016 * Math.cos(lat * Math.PI / 180))
+      : map.zoom;
+    const dLat = (map.h / 2 - mid) / pxPerM / 110540;   // > 0: центр южнее, точка выше
+    map.center = { lat: lat - dLat, lng };
     map.draw();
   }
 
-  /* места рядом: подбираем масштаб, при котором в кадре видно больше всего значков,
-     но не мельче «улицы» (z14 для тайлов). */
+  /* места рядом: подбираем масштаб так, чтобы в кадре было 4+ значка, но не мельче города */
   function fitPlaces(filter) {
     const from = (GEO.real && USER) ? USER : DEMO_USER;
     const list = allPlaces().filter(p => !filter || filter === 'all' || p.type === filter);
     const sheet = $('#map-sheet');
     const sh = sheet ? Math.min(sheet.getBoundingClientRect().height, map.h * 0.45) : 0;
     const top = 200, bottom = Math.max(top + 160, map.h - sh - 12);
-    let best = { z: 15, n: -1 };
-    for (let z = 17; z >= (map.tiles ? 14 : 13); z--) {
-      const pxPerM = map.tiles
+    let chosen = 15;
+    for (let z = 17; z >= 12; z--) {
+      centerOn(from.lat, from.lng, z);
+      const halfW = (map.w / 2 - 26) / (map.tiles
         ? 256 * Math.pow(2, z) / (40075016 * Math.cos(from.lat * Math.PI / 180))
-        : 0.95 * Math.pow(2, z - 15);
-      const halfW = (map.w / 2 - 34) / pxPerM, halfH = (bottom - top) / 2 / pxPerM;
-      let n = 0;
-      list.forEach(p => {
-        const dy = Math.abs(p.lat - from.lat) * 110540;
-        const dx = Math.abs(p.lng - from.lng) * 111320 * Math.cos(from.lat * Math.PI / 180);
-        if (dx <= halfW * 0.94 && dy <= halfH * 0.9) n++;
-      });
-      if (n > best.n) best = { z, n };
-      if (n >= 6) break;
+        : map.zoom);
+      const halfH = (bottom - top) / 2 / (map.tiles
+        ? 256 * Math.pow(2, z) / (40075016 * Math.cos(from.lat * Math.PI / 180))
+        : map.zoom);
+      const n = list.filter(p => {
+        const q = map.project(p.lat, p.lng);
+        return q.x > 14 && q.x < map.w - 14 && q.y > top && q.y < bottom;
+      }).length;
+      chosen = z;
+      if (n >= 4) break;
     }
-    centerOn(from.lat, from.lng, best.z);
+    centerOn(from.lat, from.lng, chosen);
   }
+
   function openPlaceById(id) {
     const p = allPlaces().find(x => x.id === id);
     if (p) openPlace(p);
@@ -574,7 +584,7 @@
     const live = liveHazards();
     map.setData({
       hazards: live.filter(h => !h.queued).slice(0, 40),
-      places: D.PLACES, vets: D.CLINICS,
+      places: mapPlaces(), vets: mapVets(),
       dogs: isNearbyOn() ? nearbyDogs() : [],
       selected: map.selectedId, user: USER
     });
@@ -907,7 +917,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const pts = walk.points();
     const lastPt = S.walk ? ptObj(S.walk.points[S.walk.points.length - 1]) : { lat: USER.lat, lng: USER.lng };
     walkMap.setData({
-      hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS,
+      hazards: liveHazards().filter(h => !h.queued), places: mapPlaces(), vets: mapVets(),
       user: lastPt || { lat: USER.lat, lng: USER.lng },
       route: pts && pts.length > 1 ? { points: pts } : null, follow: true
     });
@@ -1458,7 +1468,7 @@ nearbyMap.layers.dogs = true;
         <div class="clinic-top">
           <div>
             <b>${p.name}</b>
-            <p>${p.address}${p.metro ? ' · ' + p.metro : ''}</p>
+            <p>${p.address}${p.metro ? ' · ' + p.metro : ''}${p._d != null ? ' · ' + distLabel(p._d) : ''}</p>
             <p class="clinic-note">${p.note || ''}</p>
           </div>
           <span class="place-tag ${kind}">${p.round ? '24/7' : (p.open || '')}</span>
@@ -1484,17 +1494,36 @@ nearbyMap.layers.dogs = true;
       if (p) openPlace(p);
     }));
   }
+  function byDistance(list) {
+    const from = (GEO.real && USER) ? USER : DEMO_USER;
+    return list
+      .map(p => ({ ...p, _d: M.metersBetween(from.lat, from.lng, p.lat, p.lng) }))
+      .sort((a, b) => a._d - b._d);
+  }
+  function distLabel(m) {
+    if (!isFinite(m)) return '';
+    return m < 950 ? Math.round(m / 10) * 10 + ' м' : (Math.round(m / 100) / 10).toString().replace('.', ',') + ' км';
+  }
   function renderClinics() {
-    $('#clinic-list').innerHTML = D.CLINICS.map(c => placeCard(c)).join('');
+    const near = byDistance(localClinics());
+    const net = byDistance(chainVets());
+    $('#clinic-list').innerHTML =
+      near.map(c => placeCard(c)).join('') +
+      (net.length ? '<p class="list-title">Сети и клиники по Москве · ' + net.length + '</p>' : '') +
+      net.map(c => placeCard(c)).join('');
     bindPlaceCards('#clinic-list');
     $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
   }
   let placeTab = 'all';
   function renderPlaces() {
-    const list = allPlaces().filter(p => p.type !== 'vet')
-      .filter(p => placeTab === 'all' || p.type === placeTab);
+    const all = localPlaces().concat(chainShops()).filter(p => placeTab === 'all' || p.type === placeTab);
+    const near = byDistance(all.filter(p => (p.chain ? 1 : 0) === 0));
+    const net = byDistance(all.filter(p => !!p.chain));
+    const list = near.concat(net);
     $('#place-list').innerHTML = list.length
-      ? list.map(p => placeCard(p)).join('')
+      ? near.map(p => placeCard(p)).join('') +
+        (net.length ? '<p class="list-title">Сети по Москве · ' + net.length + '</p>' : '') +
+        net.map(p => placeCard(p)).join('')
       : '<p class="empty-note">Пока нет мест в этой категории.</p>';
     bindPlaceCards('#place-list');
   }
@@ -1678,7 +1707,7 @@ nearbyMap.layers.dogs = true;
     syncViewportHeight();
     $('#map-greeting').textContent = greeting();
     $('#map-dog-avatar').textContent = S.pet.avatar;
-    map.setData({ hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS, dogs: [], user: USER });
+    map.setData({ hazards: liveHazards().filter(h => !h.queued), places: mapPlaces(), vets: mapVets(), dogs: [], user: USER });
     if (!S.settings.geoAsked || !GEO.real) setTimeout(() => fitPlaces('all'), 260);
     map.centerOn(USER.lat - 0.0011, USER.lng, 0.95);
     map.start();
