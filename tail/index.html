@@ -113,6 +113,14 @@
       <span id="offline-queue"></span>
     </div>
 
+    <div class="map-diag hidden" id="map-diag">
+      <div class="diag-row"><span>Тайлы</span><b data-diag="tiles">—</b></div>
+      <div class="diag-row"><span>Сервер</span><b data-diag="host">—</b></div>
+      <div class="diag-row"><span>Сеть</span><b data-diag="net">—</b></div>
+      <button class="btn-ghost wide" id="diag-retry"><svg><use href="#i-share"/></svg> Проверить карту заново</button>
+      <p class="micro">Если ни один сервер не отвечает, провайдер блокирует запросы в вашей сети. Тогда включите демо-схему — она работает без интернета.</p>
+    </div>
+
     <div class="map-attrib hidden" id="map-attrib"></div>
     <div class="map-legend" id="map-legend" hidden>
       <span><i style="background:#B3261E"></i>приманка</span>
@@ -446,6 +454,10 @@
       <label class="switch-row"><div><b>Push о метках в 50 м</b><small>во время прогулки</small></div><input type="checkbox" id="set-push" checked><i></i></label>
       <label class="switch-row"><div><b>Демо-офлайн</b><small>проверить работу без сети</small></div><input type="checkbox" id="set-offline"><i></i></label>
       <label class="switch-row"><div><b>Точность GPS в фоне</b><small>balanced — экономия заряда</small></div><input type="checkbox" id="set-balanced" checked><i></i></label>
+      <button class="switch-row" id="set-diag-row" style="width:100%;text-align:left">
+        <div><b>Диагностика карты</b><small>какие тайлы грузятся и с какого сервера</small></div>
+        <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-warn"/></svg>
+      </button>
       <button class="switch-row" id="set-geo-row" style="width:100%;text-align:left">
         <div><b>Моё местоположение</b><small id="set-geo-name">запрашиваем GPS…</small></div>
         <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-crosshair"/></svg>

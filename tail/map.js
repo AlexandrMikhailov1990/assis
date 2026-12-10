@@ -80,7 +80,9 @@
     return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
   }
 
-  /* Провайдеры подложки. Ключ можно ввести в настройках приложения. */
+  /* Провайдеры подложки.
+     hosts — несколько независимых серверов тайлов: если один недоступен (оператор,
+     блокировка, лимит), берём следующий. url принимает индекс хоста. */
   const TILES = {
     MAX_ZOOM: 18,
     MIN_ZOOM: 3,
@@ -90,7 +92,12 @@
         id: 'osm', name: 'OpenStreetMap', free: true,
         attribution: '© OpenStreetMap contributors',
         note: 'открытые данные OSM, без ключа и регистрации',
-        url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+        hosts: [
+          'https://tile.openstreetmap.org',
+          'https://a.tile.openstreetmap.fr/osmfr',
+          'https://tile.openstreetmap.de'
+        ],
+        url: (z, x, y, host) => `${host || 'https://tile.openstreetmap.org'}/${z}/${x}/${y}.png`
       }
     }
   };
@@ -140,6 +147,10 @@
         }
         if (!this._tileRO) this._tileRO = true;
         this._tileCache = new Map();
+        this.tilesHost = 0;
+        this.tileStats = { ok: 0, err: 0, host: 0 };
+        this._tileFailShown = false;
+        clearTimeout(this._retryTimer);
         this.tilesScale = 1;
         const lat0 = this.center.lat * Math.PI / 180;
         // стартовый зум: чтобы район ~ 1.4 км занимал экран
@@ -213,14 +224,15 @@
     }
 
     loadTile(ctx, provider, z, tx, ty, left, top, sizeArg) {
-      const key = `${provider.id}/${z}/${tx}/${ty}`;
+      const hostIdx = provider.hosts ? (this.tilesHost || 0) : 0;
+      const key = `${provider.id}/${hostIdx}/${z}/${tx}/${ty}`;
       const size = sizeArg || 256 * (this.tilesScale || 1);
       const paint = img => {
         ctx.imageSmoothingEnabled = true;
         ctx.drawImage(img, left, top, size, size);
       };
       const cached = this._tileCache.get(key);
-      const entry = cached || { img: null };
+      const entry = cached || { img: null, host: this.tilesHost || 0 };
       if (entry.img && entry.img.complete && entry.img.naturalWidth) { paint(entry.img); return; }
       if (entry.err) return;
       if (entry.ok || entry.loading) return;
@@ -230,6 +242,7 @@
         entry.ok = true;
         entry.loading = false;
         if (this._tileFailShown) { this._tileFailShown = false; if (this.onTileOk) this.onTileOk(); }
+        this.reportTile(provider, true, entry.host);
         if (this._pendingTileDraw) return;
         this._pendingTileDraw = true;
         // пачка догрузок → одна перерисовка кадра
@@ -241,12 +254,29 @@
       };
       img.onerror = () => {
         entry.err = true; entry.loading = false;
-        // сеть могла моргнуть: дадим шанс перезапросить через 20 секунд
-        setTimeout(() => { if (entry.err) this._tileCache && this._tileCache.delete(key); }, 20000);
-        if (!this._tileFailShown) { this._tileFailShown = true; if (this.onTileError) this.onTileError(provider); }
+        this.reportTile(provider, false);
+        // этот сервер не отвечает — переключаемся на следующий и перерисовываем один раз
+        const hosts = provider.hosts || [];
+        const next = (this.tilesHost || 0) + 1;
+        if (next < hosts.length) {
+          this.tilesHost = next;
+          this._tileCache = new Map();
+          this._tileSig = '';
+          this.drawTiles();
+        } else if (!this._tileFailShown) {
+          this._tileFailShown = true;
+          if (this.onTileError) this.onTileError(provider);
+        }
+        // сеть могла моргнуть: раз в 20 секунд пробуем снова с первого сервера
+        clearTimeout(this._retryTimer);
+        this._retryTimer = setTimeout(() => {
+          this.tilesHost = 0; this._tileCache = new Map(); this._tileSig = '';
+          this._tileFailShown = false;
+          this.drawTiles();
+        }, 20000);
       };
       let url;
-      try { url = provider.url(z, tx, ty, provider.apiKey); } catch { url = null; }
+      try { url = provider.url(z, tx, ty, provider.hosts ? provider.hosts[hostIdx] : provider.apiKey); } catch { url = null; }
       if (!url) { this._tileCache.set(key, { err: true }); return; }
       entry.loading = true;
       img.src = url;
@@ -258,16 +288,26 @@
       }
     }
 
+    /* счётчики для панели «состояние карты» */
+    reportTile(provider, ok, host) {
+      if (!this.tileStats) this.tileStats = { ok: 0, err: 0, host: 0, last: '' };
+      const st = this.tileStats;
+      if (ok) { st.ok++; st.host = this.tilesHost || 0; }
+      else st.err++;
+      if (this.onTileStats) this.onTileStats(st);
+    }
+
     prefetchTile(provider, z, tx, ty) {
-      const key = `${provider.id}/${z}/${tx}/${ty}`;
+      const hostIdx = provider.hosts ? (this.tilesHost || 0) : 0;
+      const key = `${provider.id}/${hostIdx}/${z}/${tx}/${ty}`;
       if (this._tileCache.has(key)) return;
       let url = null;
-      try { url = provider.url(z, tx, ty, provider.apiKey); } catch (e) { return; }
-      if (!url) return;
       const img = new Image();
-      const entry = { img, loading: true };
+      const entry = { img, loading: true, host: 0 };
       img.onload = () => { entry.ok = true; entry.loading = false; };
       img.onerror = () => { entry.err = true; entry.loading = false; };
+      try { url = provider.url(z, tx, ty, provider.hosts ? provider.hosts[hostIdx] : provider.apiKey); } catch (e) { return; }
+      if (!url) return;
       img.src = url;
       this._tileCache.set(key, entry);
       if (this._tileCache.size > 700) this._tileCache.delete(this._tileCache.keys().next().value);
