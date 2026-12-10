@@ -716,7 +716,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .toast-stack { position: absolute; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .screen-map .toast-stack { top: calc(var(--safe-top) + 166px); bottom: auto; z-index: 30; }
 .toast-global {
-  position: absolute; top: calc(var(--safe-top) + 154px); bottom: auto; z-index: 80;
+  /* Ниже модальных карточек (50): тост не закрывает настройки и меню профиля.
+     Выше затемнения (40), чтобы оставаться читаемым над подложкой. */
+  position: absolute; top: calc(var(--safe-top) + 154px); bottom: auto; z-index: 45;
   left: 12px; right: 66px; max-width: calc(100% - 90px);
 }
 .toast-global .toast { padding: 10px 12px; font-size: 12px; border-radius: 14px; }
@@ -1143,3 +1145,82 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
    низ карточки уезжал на несколько пикселей за экран. */
 .modal { overflow: hidden; }
 .modal-card { max-height: calc(var(--app-h, 100dvh) - var(--safe-top, 0px) - 6px); }
+
+/* ==================== Меню «Моё»: профиль + настройки одной кнопкой ==================== */
+/* Одна кнопка в шапке карты вместо аккаунта и шестерёнки */
+.profile-btn { flex: 0 0 auto; }
+.profile-btn .account-chip-nick { max-width: 64px; }
+
+.me-head { display: flex; align-items: center; gap: 12px; margin: 2px 0 12px; }
+.me-ava {
+  width: 52px; height: 52px; flex: 0 0 auto; border-radius: 17px;
+  display: grid; place-items: center; font-size: 27px;
+  background: var(--green-soft); border: 1px solid var(--line);
+}
+.me-copy { min-width: 0; }
+.me-copy b { display: block; font-size: 16px; font-weight: 800; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-copy small { display: block; font-size: 12px; color: var(--muted); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+
+.me-list { display: flex; flex-direction: column; gap: 8px; }
+.me-row {
+  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+  padding: 11px 12px; border-radius: 16px; background: var(--bg-soft);
+  border: 1px solid var(--line); transition: background .15s, border-color .15s;
+}
+.me-row:active { background: var(--green-soft); border-color: var(--green); }
+.me-ico {
+  width: 36px; height: 36px; flex: 0 0 auto; border-radius: 12px;
+  display: grid; place-items: center; background: #fff; border: 1px solid var(--line);
+}
+.me-ico svg { width: 18px; height: 18px; color: var(--green); }
+.me-main { min-width: 0; flex: 1 1 auto; }
+.me-main b { display: flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 800; }
+.me-main small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-chev { width: 16px; height: 16px; flex: 0 0 auto; color: var(--muted); }
+.me-badge {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--red);
+  display: inline-block; flex: 0 0 auto;
+}
+
+/* Настройки: компактные группы вместо простыни переключателей */
+.set-group { margin-bottom: 14px; }
+.set-label {
+  display: block; font-size: 10px; font-weight: 800; letter-spacing: .1em;
+  text-transform: uppercase; color: var(--muted); margin: 0 2px 6px;
+}
+.set-row {
+  display: flex; align-items: center; gap: 11px; width: 100%; text-align: left;
+  padding: 11px 2px; border-bottom: 1px solid var(--line); position: relative;
+}
+.set-row:last-of-type { border-bottom: 0; }
+.set-row.danger .set-main b { color: var(--red); }
+.set-ico {
+  width: 34px; height: 34px; flex: 0 0 auto; border-radius: 11px;
+  display: grid; place-items: center; background: var(--bg-soft); border: 1px solid var(--line);
+}
+.set-ico svg { width: 17px; height: 17px; color: var(--green-deep); }
+.set-main { min-width: 0; flex: 1 1 auto; }
+.set-main b { display: block; font-size: 13px; font-weight: 800; }
+.set-main small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; margin-top: 1px; }
+.set-chev { width: 15px; height: 15px; flex: 0 0 auto; color: var(--muted); }
+.set-row input.set-switch { position: absolute; opacity: 0; pointer-events: none; }
+.set-toggle {
+  position: relative; width: 42px; height: 25px; flex: 0 0 auto;
+  border-radius: 999px; background: #DAD5C9; transition: background .2s;
+}
+.set-toggle::after {
+  content: ''; position: absolute; top: 3px; left: 3px; width: 19px; height: 19px;
+  border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.2); transition: transform .2s;
+}
+.set-row input.set-switch:checked ~ .set-toggle { background: var(--green); }
+.set-row input.set-switch:checked ~ .set-toggle::after { transform: translateX(17px); }
+.set-toggle.on { background: var(--green); }
+.set-toggle.on::after { transform: translateX(17px); }
+#modal-settings .micro { margin-top: 8px; }
+/* Переключатель уведомлений: состояние — зелёный фон и подпись «выключить» */
+.set-row.on .set-toggle { background: var(--green); }
+.set-row.on .set-toggle::after { transform: translateX(17px); }
+.set-row .set-main small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Состояние геолокации в настройках — короткое: 2–3 строки вместо простыни */
+#modal-settings .geo-status { font-size: 11px; line-height: 1.45; margin: 0 2px 8px; max-width: 100%; }
+.set-row .set-main b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

@@ -171,11 +171,11 @@
     const app = T();
     const st = support();
     if (!st.ok) return st.reason;
-    if (!app.relay.owner) return 'Войдите в аккаунт — и включите уведомления о сообщениях';
+    if (!app.relay.owner) return 'нужен вход в аккаунт';
     const perm = app.pushPermission();
-    if (perm === 'denied') return 'Уведомления запрещены в настройках браузера';
-    if (perm !== 'granted') return 'Разрешение ещё не выдано — нажмите кнопку выше';
-    return 'Уведомления включены: сообщения придут, даже когда приложение закрыто';
+    if (perm === 'denied') return 'запрещены в настройках браузера';
+    if (perm !== 'granted') return 'разрешение ещё не выдано — нажмите';
+    return 'включены: сообщения придут и при закрытом приложении';
   }
 
   async function render() {
@@ -190,7 +190,7 @@
       const btn = document.getElementById(btnId);
       const text = document.getElementById(textId);
       const state = document.getElementById(stateId);
-      if (text) text.textContent = has ? 'Выключить уведомления о сообщениях' : 'Включить уведомления о сообщениях';
+      if (text) text.textContent = has ? 'Выключить уведомления' : 'Включить уведомления';
       if (btn) btn.classList.toggle('on', has);
       if (state) state.textContent = stateText();
     });

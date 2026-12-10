@@ -16,7 +16,6 @@
   const D = window.TAIL_DATA;
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
-  const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
   const BUILD = '2026-12-12.1';
 
@@ -34,12 +33,42 @@
 
   const geoFmt = (v) => v.toFixed(5).replace('.', ',');
 
-  function directionName(lat, lng) {
-    // без обратного геокодера: координаты + удаление от демо-района (коротко, чтобы влезало в шапку)
+  /*
+   * Подпись места в шапке карты. Ждёт район с сервера (он спрашивает
+   * OpenStreetMap и кэширует ответ), пока ответа нет — честно показывает
+   * координаты. Никаких «зашитых» Хамовников, кроме демо-режима.
+   */
+  const PLACE = { district: '', at: 0, asked: false, cell: '', pending: null };
+
+  function placeFallback(lat, lng) {
     const km = M.metersBetween(DEMO_USER.lat, DEMO_USER.lng, lat, lng) / 1000;
-    if (km < 0.6) return 'Хамовники · вы здесь';
-    if (km < 100) return (Math.round(km * 10) / 10).toString().replace('.', ',') + ' км от Хамовников';
+    if (km < 0.6) return 'Хамовники · демо-район';
     return geoFmt(lat) + ', ' + geoFmt(lng);
+  }
+
+  /** Район по координатам: кэш на ~1 км ячейку, не чаще раза в 15 минут. */
+  function refreshPlace(lat, lng, opts) {
+    const o = Object.assign({ force: false }, opts || {});
+    const cell = lat.toFixed(2) + ',' + lng.toFixed(2);
+    // «пустой» ответ не кэшируем как успех: при следующем фиксе спросим снова
+    if (!o.force && PLACE.district && cell === PLACE.cell && Date.now() - PLACE.at < 15 * 60e3) return Promise.resolve(PLACE.district);
+    // второй фикс, пока первый запрос в пути, не должен дублировать сеть
+    if (!o.force && PLACE.pending && cell === PLACE.cell) return PLACE.pending;
+    PLACE.cell = cell;
+    PLACE.at = Date.now();
+    const written = () => {
+      if (PLACE.district && $('#map-location')) $('#map-location').textContent = PLACE.district;
+    };
+    if (!window.TailApi || !window.TailApi.district) { PLACE.district = ''; return Promise.resolve(''); }
+    PLACE.pending = window.TailApi.district(lat, lng)
+      .then(res => {
+        PLACE.district = res && res.district ? res.district : '';
+        if (PLACE.district) written();
+        return PLACE.district;
+      })
+      .catch(() => { PLACE.district = ''; return ''; })
+      .then((d) => { PLACE.pending = null; return d; });
+    return PLACE.pending;
   }
 
   function setGeoStatus(text, kind) {
@@ -47,6 +76,13 @@
     if (!box) return;
     box.textContent = text;
     box.className = 'geo-status' + (kind ? ' ' + kind : '');
+  }
+
+  /** Единая подпись места: район, если он уже известен, иначе координаты. */
+  function renderPlace() {
+    const el = $('#map-location');
+    if (!el) return;
+    el.textContent = PLACE.district || placeFallback(USER.lat, USER.lng);
   }
 
   function applyPosition(pos, source) {
@@ -76,11 +112,11 @@
       }
       fetchNearby(true);
     }
-    const label = ($('#map-location') || {}).textContent;
-    const place = directionName(lat, lng);
-    if ($('#map-location')) $('#map-location').textContent = place;
-    const acc = GEO.accuracy ? `±${GEO.accuracy} м` : '';
-    setGeoStatus(`Геолокация включена · ${acc}${source === 'watch' ? ' · слежение' : ''}`, 'ok');
+    // сначала координаты (мгновенно), затем район с сервера — как только придёт
+    renderPlace();
+    refreshPlace(lat, lng).then(renderPlace);
+    const acc = GEO.accuracy ? ` ±${GEO.accuracy} м` : '';
+    setGeoStatus(`Геолокация включена${acc}${source === 'watch' ? ' · слежение' : ''}`, 'ok');
     map.setData({ user: { lat, lng }, places: mapPlaces(), vets: mapVets() });
     map.draw();
     if (firstFix) {
@@ -107,13 +143,15 @@
     GEO.status = 'error';
     GEO.error = err && err.code === 1 ? 'denied' : 'unavailable';
     const msg = err && err.code === 1
-      ? 'Доступ к геолокации выключен. Включите его в настройках браузера: адресная строка → значок замка → «Местоположение» → «Разрешить». Пока показываем демо-район.'
+      ? 'Геолокация выключена — показываем демо-район. Разрешите её в браузере: замок у адреса → «Местоположение».'
       : err && err.code === 3
-        ? 'GPS не отвечает — попробуйте выйти на улицу или включить его в настройках телефона.'
-        : 'Не удалось определить местоположение. Пока показываем демо-район.';
+        ? 'GPS не отвечает — попробуйте на улице или включите его в настройках телефона.'
+        : 'Не удалось определить местоположение. Показываем демо-район.';
     setGeoStatus(msg, 'err');
     syncGeoRow();
     try { renderNearby(); } catch (e) {} // экран «Рядом» объясняет, что нужна геолокация
+    // без геолокации показываем именно демо-район, без выдуманного адреса
+    PLACE.district = ''; PLACE.cell = '';
     if ($('#map-location')) $('#map-location').textContent = 'Демо-район · Хамовники';
     if (err && err.code === 1 && !S.settings.geoAsked) {
       S.settings.geoAsked = true; store.save();
@@ -326,7 +364,8 @@
       return now - h.createdAt < ttl * HOUR;
     });
   }
-  function isOffline() { return !!localStorage.getItem(OFFLINE); }
+  /* Офлайн — это реальное отсутствие сети, а не ручной переключатель. */
+  function isOffline() { return !navigator.onLine; }
 
   /* ---------------- тосты ---------------- */
   function toastIcon(kind) {
@@ -772,15 +811,19 @@
     }
   }
 
+  /* Строка в настройках: всегда запрашивает GPS заново и закрывает окно —
+     так видно, что действие сработало (карта, метка района, статус). */
   $('#set-geo-row').addEventListener('click', () => {
-    if (GEO.status === 'error' || GEO.status === 'idle') { askGeo(); startGeoWatch(); return; }
     askGeo();
+    startGeoWatch();
+    closeModal('modal-settings');
+    toast('Запрашиваем GPS — разрешите доступ в браузере', { icon: 'loc', stack: '#toast-stack', time: 2600 });
   });
   function syncGeoRow() {
     const row = $('#set-geo-name');
     if (!row) return;
     row.textContent = GEO.real
-      ? `${geoFmt(USER.lat)}, ${geoFmt(USER.lng)} ±${GEO.accuracy || 0} м — нажмите, чтобы обновить`
+      ? `${geoFmt(USER.lat)}, ${geoFmt(USER.lng)} · точность ±${GEO.accuracy || 0} м`
       : GEO.status === 'error'
         ? 'выключена — нажмите, чтобы запросить снова'
         : 'определяем…';
@@ -812,6 +855,8 @@
     map.centerOn(USER.lat, USER.lng, 2.0);
     map.follow = true;
     map.draw();
+    // район мог не ответить при первом фиксе — пробуем ещё раз по нажатию
+    refreshPlace(USER.lat, USER.lng).then(renderPlace);
     spawnLivePoint();
     setTimeout(() => btn.classList.remove('pulse'), 900);
     toast(GEO.accuracy ? `Вы здесь · точность ±${GEO.accuracy} м` : 'Вы здесь', { icon: 'loc', stack: '#toast-stack', time: 2200 });
@@ -824,12 +869,41 @@
     $('#map-sheet').classList.toggle('down');
     syncSheetMetrics();
   });
-  $('#btn-settings').addEventListener('click', openSettings);
+  /* Одна кнопка в правом верхнем углу: профиль, аккаунт и настройки.
+     Раньше их было две (аватар + настройки) — человек не понимал разницы. */
+  function openMe() {
+    const who = $('#me-who');
+    if (who) who.textContent = relay.owner ? '@' + relay.owner.nick : 'Гость';
+    const loginBtn = $('#me-login');
+    const cabBtn = $('#me-cabinet');
+    if (loginBtn) loginBtn.classList.toggle('hidden', !!relay.owner);
+    if (cabBtn) cabBtn.classList.toggle('hidden', !relay.owner);
+    const ava = $('#me-ava');
+    if (ava) ava.textContent = (relay.pets[0] && relay.pets[0].avatar) || (S.pet && S.pet.avatar) || '🐕';
+    const pet = $('#me-pet');
+    if (pet) {
+      pet.textContent = relay.owner
+        ? ((relay.pets[0] && relay.pets[0].name) || (S.pet && S.pet.name) || 'питомец не добавлен')
+        : 'войдите, чтобы писать соседям';
+    }
+    const badge = $('#me-friends-badge');
+    if (badge) badge.classList.toggle('hidden', !(relay.friendsIncoming > 0));
+    openModal('modal-me');
+  }
+  const profileBtn = $('#btn-profile');
+  if (profileBtn) profileBtn.addEventListener('click', openMe);
+  /* Из меню профиля — в аккаунт, настройки и к друзьям (без дублей в шапке). */
+  const meThen = (id, fn) => { const b = $(id); if (b) b.addEventListener('click', () => { closeModal('modal-me'); fn(); }); };
+  meThen('#me-settings', openSettings);
+  meThen('#me-account', openAccount);
+  meThen('#me-login', openAccount);
+  meThen('#me-people', () => { if (window.TailUi) window.TailUi.openPeople(); });
+  meThen('#me-nearby', () => { goto('nearby'); });
 
   /* ---------- аккаунт и личный кабинет в шапке ---------- */
   /** «Аккаунт» в шапке: вошли — личный кабинет, нет — форма входа (это одно окно). */
   function openCabinet() { openAccount(); }
-  ['#btn-account-top', '#nearby-account'].forEach(sel => {
+  ['#nearby-account'].forEach(sel => {
     const el = $(sel);
     if (el) el.addEventListener('click', openCabinet);
   });
@@ -837,10 +911,6 @@
   if (accPeople) accPeople.addEventListener('click', () => { closeModal('modal-account'); if (window.TailUi) window.TailUi.openPeople(); });
   const accPush = $('#btn-acc-push');
   if (accPush) accPush.addEventListener('click', () => { if (window.TailPush) window.TailPush.toggle(); });
-  const cab = $('#set-account-cabinet');
-  if (cab) cab.addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
-  const accRow = $('#set-account-row');
-  if (accRow) accRow.addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
   $('#btn-goto-walk').addEventListener('click', () => goto('walk'));
 
   function spawnLivePoint() {
@@ -1706,33 +1776,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     [['#account-chip-nick', '#account-chip-ava'], ['#nearby-account-nick', '#nearby-account-ava']].forEach(pair => {
       const n = $(pair[0]); const a = $(pair[1]);
       if (n) n.textContent = relay.owner ? nick : (pair[0] === '#account-chip-nick' ? 'Вход' : 'Войти');
-      if (a) a.textContent = ava;
+      // без аккаунта показываем аватар питомца с устройства — кнопка не выглядит пустой
+      if (a) a.textContent = relay.owner ? ava : ((S.pet && S.pet.avatar) || ava);
     });
-    const chip = $('#btn-account-top');
-    if (chip) chip.classList.remove('hidden');
-    const accountBtn = $('#btn-account-top');
-    if (accountBtn) accountBtn.classList.toggle('signed-in', !!relay.owner);
-    if ($('#nearby-account')) $('#nearby-account').classList.toggle('signed-in', !!relay.owner);
-    // карточка в настройках
-    const nickEl = $('#set-account-nick');
-    if (nickEl) nickEl.textContent = relay.owner ? '@' + relay.owner.nick : 'Вы не вошли';
-    const subEl = $('#set-account-sub');
-    if (subEl) {
-      subEl.textContent = relay.owner
-        ? (relay.pets.length ? relay.pets.map(p => p.name).slice(0, 2).join(', ') : 'питомец не добавлен') + ' · аккаунт по нику'
-        : 'Войдите, чтобы писать соседям и друзьям';
+    // точка на кнопке профиля: есть новые заявки в друзья
+    const chipTop = $('#btn-profile');
+    if (chipTop) {
+      chipTop.classList.toggle('signed-in', !!relay.owner);
+      chipTop.classList.toggle('has-requests', relay.friendsIncoming > 0);
     }
-    const avaEl = $('#set-account-ava');
-    if (avaEl) avaEl.textContent = ava;
-    const inBtn = $('#set-account-row');
-    if (inBtn) inBtn.classList.toggle('hidden', !!relay.owner);
-    const cabBtn = $('#set-account-cabinet');
-    if (cabBtn) cabBtn.classList.toggle('hidden', !relay.owner);
-    const out = $('#btn-settings-logout');
-    if (out) out.classList.toggle('hidden', !relay.owner);
-    // точка на кнопке аккаунта: есть новые заявки в друзья
-    const chipTop = $('#btn-account-top');
-    if (chipTop) chipTop.classList.toggle('has-requests', relay.friendsIncoming > 0);
     if ($('#nearby-account')) $('#nearby-account').classList.toggle('has-requests', relay.friendsIncoming > 0);
     if (window.TailUi && window.TailUi.syncAccountBadge) window.TailUi.syncAccountBadge();
     if (window.TailPush) window.TailPush.render();
@@ -1978,9 +2030,6 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       setTimeout(() => toggleNearby(isNearbyOn() ? 0 : 30), 260);
     });
     $('#acc-threads').addEventListener('click', () => { closeModal('modal-account'); openThreads(); });
-    $('#set-account-row').addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
-    const setOut = $('#btn-settings-logout');
-    if (setOut) setOut.addEventListener('click', () => { closeModal('modal-settings'); logoutAccount(); });
   })();
 
   /* ================= данные и приватность (152-ФЗ) ================= */
@@ -3023,7 +3072,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const tel = (p.phone || '').replace(/[^+\d]/g, '');
     $('#place-body').innerHTML = `
       <div class="place-rows">
-        <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || 'Москва, Хамовники'}</small></div></div>
+        <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || (PLACE.district || 'район рядом')}</small></div></div>
         <div class="place-row"><svg><use href="#i-clock"/></svg><div><b>${p.open || 'уточняется'}</b><small>часы работы</small></div></div>
         ${p.phone ? `<div class="place-row"><svg><use href="#i-phone"/></svg><div><b>${p.phone}</b><small>телефон</small></div></div>` : ''}
         ${kind === 'dogpark' ? `<div class="place-row"><svg><use href="#i-shield"/></svg><div><b>${p.fenced ? 'Огороженная площадка' : 'Открытая зона'}</b><small>${p.lighting ? 'есть освещение' : 'без освещения'}${p.size ? ' · ' + p.size : ''}</small></div></div>` : ''}
@@ -3059,21 +3108,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const ver = $('#set-version');
     if (ver) ver.textContent = BUILD;
     syncGeoRow();
-    $('#set-push').checked = S.settings.push;
-    $('#set-offline').checked = isOffline();
-    $('#set-balanced').checked = S.settings.balanced;
+    $('#set-balanced').checked = !!S.settings.balanced;
     openModal('modal-settings');
   }
-  $('#set-push').addEventListener('change', e => { S.settings.push = e.target.checked; store.save(); });
   $('#set-balanced').addEventListener('change', e => {
     S.settings.balanced = e.target.checked; store.save();
     toast(e.target.checked ? 'Фон: balanced — экономия заряда' : 'Фон: high accuracy — точнее, но больше расход', { icon: 'battery', stack: '#toast-stack', time: 2600 });
   });
-  $('#set-offline').addEventListener('change', e => {
-    if (e.target.checked) { localStorage.setItem(OFFLINE, '1'); }
-    else { localStorage.removeItem(OFFLINE); flushQueue(); }
-    updateOfflineUI();
-  });
+  /* Реальная сеть: чип «Офлайн» и точка в кнопке профиля едут за navigator.onLine.
+     Ручной «демо-офлайн» убран из настроек — он показывал офлайн, которого нет. */
   function updateOfflineUI() {
     const off = isOffline();
     $('#offline-chip').classList.toggle('hidden', !off);
@@ -3092,26 +3135,17 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     store.save(); syncMap();
     toast(`Синхронизировано меток: ${q.length}`, { icon: 'cloud', kind: 'ok', stack: '#toast-stack', time: 3400 });
   }
-  $('#btn-enable-push').addEventListener('click', async () => {
-    if (!('Notification' in window)) { toast('Уведомления недоступны в этом браузере', { icon: 'warn' }); return; }
-    const res = await Notification.requestPermission();
-    if (res === 'granted') {
-      S.settings.push = true; store.save();
-      const bg = await enableBackgroundChecks();
-      toast(bg
-        ? 'Уведомления включены, включая проверку в фоне — сообщение придёт, даже если приложение свёрнуто'
-        : 'Уведомления включены. Пока приложение закрыто, показываем значок на вкладке «Рядом»', { icon: 'bell', kind: 'ok', time: 5200 });
-      pollInbox({ full: true });
-    } else {
-      toast('Уведомления не разрешены — новое сообщение будет видно значком в приложении', { icon: 'warn', kind: 'warn', time: 4200 });
-    }
-  });
+  /* Кнопку уведомлений ведёт tail/js/push.js (там же подписка и текст состояния):
+     второй обработчик здесь приводил к двойному запросу разрешения. */
   $('#btn-reset').addEventListener('click', () => {
-    localStorage.removeItem(KEY); localStorage.removeItem(OFFLINE);
+    localStorage.removeItem(KEY);
     location.reload();
   });
-  window.addEventListener('online', () => { if (!isOffline()) { updateOfflineUI(); flushQueue(); } });
-  window.addEventListener('offline', () => toast('Сеть пропала · метки сохранятся и отправятся позже', { icon: 'off', kind: 'warn' }));
+  window.addEventListener('online', () => { updateOfflineUI(); flushQueue(); });
+  window.addEventListener('offline', () => {
+    updateOfflineUI();
+    toast('Сеть пропала · метки сохранятся и отправятся позже', { icon: 'off', kind: 'warn' });
+  });
 
   /* ---------------- старт ---------------- */
   $('#btn-onboard-start').addEventListener('click', () => {
@@ -3290,7 +3324,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   /* Публичный интерфейс для модулей интерфейса (js/*.js): они не должны
      лезть во внутренности, а пользуются этим набором. */
   window.TailApp = {
-    openSettings,
+    openSettings, openMe,
     S, map, walkMap, nearbyMap, syncMap, goto, toast, relay, API,
     openAccount, openThreads, openThread, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
     // модалки и экраны

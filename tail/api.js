@@ -309,6 +309,13 @@
       demo.save();
       return { ok: true, demo: true };
     }
+    if (route === '/geo/district' && method === 'GET') {
+      // в демо-режиме внешнего геокодера нет: узнаём только демо-район
+      const lat = Number(qs.get('lat')), lng = Number(qs.get('lng'));
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+      const km = zoneDistanceM(55.7353, 37.5838, lat, lng) / 1000;
+      return { district: km < 3 ? 'Хамовники' : null, available: false, demo: true };
+    }
     if (route === '/push/key' && method === 'GET') {
       need();
       // в статической демо-версии пуши не отправляются: нет сервера
@@ -721,6 +728,8 @@
     blocks: () => call('GET', '/blocks'),
     blockPerson: id => call('POST', '/blocks', { owner_id: id }),
     unblockPerson: id => call('DELETE', '/blocks/' + id),
+    /* район по координатам: только название, точный адрес не спрашиваем */
+    district: (lat, lng) => call('GET', `/geo/district?lat=${lat}&lng=${lng}`),
     /* пуши */
     pushKey: () => call('GET', '/push/key'),
     pushSubscribe: subscription => call('POST', '/push/subscribe', { subscription, ua: navigator.userAgent.slice(0, 120) }),
