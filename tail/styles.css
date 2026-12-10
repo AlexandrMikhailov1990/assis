@@ -82,7 +82,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .screen::-webkit-scrollbar { display: none; }
 .screen.active { display: flex; animation: screen-in .34s cubic-bezier(.2,.8,.25,1); }
 @keyframes screen-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.screen-map { background: #EFEBE0; }
 .screen-map.active { display: block; padding-bottom: 0; overflow: hidden; }
 
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: calc(var(--safe-top) + 20px) 20px 12px; }
@@ -98,13 +97,51 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .icon-btn:active { transform: scale(.94); }
 
 /* ---------- КАРТА ---------- */
+.tile-layer { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.map-attrib {
+  position: absolute; left: 14px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--sheet-h, 200px) + 4px);
+  z-index: 3; font-size: 9.5px; font-weight: 700; color: #55605a;
+  background: rgba(255,255,255,.82); padding: 3px 7px; border-radius: 6px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.12);
+}
+.basemap-opt .bm-status { font-size: 10px; font-weight: 700; margin-top: 4px; display: block; }
+.basemap-opt .bm-status.ok { color: var(--green); }
+.basemap-opt .bm-status.err { color: var(--red); }
+.basemap-list { display: flex; flex-direction: column; gap: 8px; }
+.basemap-opt {
+  display: flex; align-items: center; gap: 12px; padding: 13px; border-radius: 16px;
+  background: var(--card); border: 1.5px solid var(--line); text-align: left; width: 100%;
+  transition: border-color .16s, background .16s;
+}
+.basemap-opt.sel { border-color: var(--green); background: var(--green-soft); }
+.basemap-opt .bm-badge {
+  width: 44px; height: 44px; border-radius: 13px; flex: 0 0 auto; display: grid; place-items: center;
+  font-size: 13px; font-weight: 800; letter-spacing: -.02em; color: #fff;
+}
+.basemap-opt .bm-badge.yandex { background: linear-gradient(140deg, #FF4433, #C22A1E); }
+.basemap-opt .bm-badge.gis { background: linear-gradient(140deg, #2BB673, #16874F); }
+.basemap-opt .bm-badge.osm { background: linear-gradient(140deg, #7EBC6F, #4F8F42); }
+.basemap-opt .bm-badge.demo { background: linear-gradient(140deg, #8C8775, #5C584B); }
+.basemap-opt b { font-size: 13.5px; font-weight: 800; display: block; }
+.basemap-opt small { font-size: 11px; color: var(--muted); font-weight: 600; display: block; margin-top: 2px; line-height: 1.35; }
+.basemap-opt .bm-check { margin-left: auto; color: var(--green); flex: 0 0 auto; opacity: 0; }
+.basemap-opt.sel .bm-check { opacity: 1; }
 .map-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none;
-  /* подложка на случай, если canvas ещё не отрисован */
+  background: transparent;   /* фон лежит на экране, чтобы был виден слой тайлов */
+}
+.screen-map {
   background:
     linear-gradient(90deg, rgba(255,255,255,.5) 1px, transparent 1px) 0 0 / 74px 74px,
     linear-gradient(180deg, rgba(255,255,255,.5) 1px, transparent 1px) 0 0 / 74px 74px,
     #EFEBE0;
+}
+.map-canvas.tile-fail { background: #EFEBE0; }
+.map-canvas.tile-fail::after {
+  content: 'Тайлы не загрузились · включите демо-схему';
+  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
+  padding: 10px 14px; border-radius: 12px; background: rgba(21,36,29,.86); color: #fff;
+  font-size: 12px; font-weight: 700; white-space: nowrap;
 }
 .map-fallback {
   position: absolute; inset: 0; z-index: 2; display: none; align-items: center; justify-content: center;
@@ -598,7 +635,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 /* ---------- ТОСТЫ ---------- */
 .toast-stack { position: absolute; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 14px); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .screen-map .toast-stack { top: calc(var(--safe-top) + 132px); bottom: auto; }
-.toast-global { position: absolute; top: calc(var(--safe-top) + 76px); bottom: auto; z-index: 80; }
+.toast-global { position: absolute; top: calc(var(--safe-top) + 74px); bottom: auto; z-index: 80; }
 .toast {
   display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-radius: 15px;
   background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 700; line-height: 1.35;

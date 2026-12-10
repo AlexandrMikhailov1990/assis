@@ -69,6 +69,43 @@
     return { blocks, parks, latStep, lngStep };
   })();
 
+  function lngToWorldX(lng) { return (lng + 180) / 360; }
+  function latToWorldY(lat) {
+    const s = Math.sin(Math.max(-85.05, Math.min(85.05, lat)) * Math.PI / 180);
+    return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
+  }
+  function worldXToLng(x) { return x * 360 - 180; }
+  function worldYToLat(y) {
+    const n = Math.PI - 2 * Math.PI * y;
+    return 180 / Math.PI * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+  }
+
+  /* Провайдеры подложки. Ключ можно ввести в настройках приложения. */
+  const TILES = {
+    MAX_ZOOM: 18,
+    providers: {
+      demo: { id: 'demo', name: 'Демо-карта', note: 'собственная схема района, работает без ключа' },
+      yandex: {
+        id: 'yandex', name: 'Яндекс Карты', keyName: 'apiKey',
+        attribution: '© Яндекс',
+        note: 'ключ JavaScript API и карт из Кабинета разработчика Яндекса',
+        url: (z, x, y, key) => `https://core-renderer-tiles.maps.yandex.net/tiles?l=map&scale=1&x=${x}&y=${y}&z=${z}&lang=ru_RU&style=light${key ? '&apikey=' + encodeURIComponent(key) : ''}`
+      },
+      gis: {
+        id: 'gis', name: '2ГИС',
+        attribution: '© 2ГИС',
+        note: 'тайлы 2ГИС; для коммерческого использования нужен договор/ключ 2GIS MapGL',
+        url: (z, x, y, key) => `https://tile${(x + y + z) % 4}.maps.2gis.com/tiles?x=${x}&y=${y}&z=${z}&v=1&ts=online_sd${key ? '&key=' + encodeURIComponent(key) : ''}`
+      },
+      osm: {
+        id: 'osm', name: 'OpenStreetMap',
+        attribution: '© OpenStreetMap contributors',
+        note: 'открытые данные, без ключа, хорошо для теста',
+        url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`
+      }
+    }
+  };
+
   const TONES = ['#E5DFCE', '#E0D9C6', '#EAE4D4', '#DDD5C1'];
   const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 
@@ -91,9 +128,123 @@
       this.hazards = []; this.places = []; this.vets = []; this.dogs = []; this.selectedId = null;
       this._raf = null;
       this._t = 0;
+      this.tileCanvas = this.opts.tilesCanvas || null;
+      this.tiles = null;
       this._bindInteraction();
       this.resize();
       this.fit();
+    }
+
+    /* подключить/отключить слой реальной карты */
+    setTiles(provider, apiKey) {
+      this.tiles = provider && provider.id !== 'demo' ? Object.assign({ apiKey: apiKey || '' }, provider) : null;
+      if (this.tiles) {
+        if (!this.tileCanvas) {
+          this.tileCanvas = document.createElement('canvas');
+          this.tileCanvas.className = 'tile-layer';
+          this.tileCanvas.style.zIndex = '0';
+          this.canvas.style.position = this.canvas.style.position || 'absolute';
+          this.canvas.style.zIndex = '1';
+          this.canvas.parentElement.insertBefore(this.tileCanvas, this.canvas);
+          new ResizeObserver(() => this.resizeTiles()).observe(this.canvas.parentElement);
+          this.canvas.parentElement.appendChild(this.canvas); // canvas поверх тайлов
+        }
+        if (!this._tileRO) this._tileRO = true;
+        this._tileCache = new Map();
+        this.tilesScale = 1;
+        const lat0 = this.center.lat * Math.PI / 180;
+        // стартовый зум: чтобы район ~ 1.4 км занимал экран
+        // зум подбирается так, чтобы картинка совпадала по масштабу с демо-схемой при zoom = 0.95
+        this.tilesZoom = Math.max(11, Math.min(17, Math.round(Math.log2(65536 * 0.95))));
+        if (this.tiles.id === 'yandex') this.tilesZoom = Math.min(this.tilesZoom, 17);
+        this.resizeTiles();
+      } else if (this.tileCanvas) {
+        this.tileCanvas.style.display = 'none';
+        this._tileCache = new Map();
+      }
+      this.draw();
+      return !!this.tiles;
+    }
+
+    resizeTiles() {
+      if (!this.tileCanvas) return;
+      const r = this.canvas.parentElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.tileW = Math.max(1, Math.round(r.width));
+      this.tileH = Math.max(1, Math.round(r.height));
+      this.tileCanvas.width = Math.round(this.tileW * dpr);
+      this.tileCanvas.height = Math.round(this.tileH * dpr);
+      this.tileCanvas.style.cssText = `position:absolute;inset:0;width:100%;height:100%;display:block;`;
+      this._tileDpr = dpr;
+      this._tileSig = '';
+      this.drawTiles();
+    }
+
+    drawTiles() {
+      if (!this.tiles || !this.tileCanvas || !this.tileW) return;
+      const target = Math.max(3, Math.min(18, Math.round(Math.log2(Math.max(0.05, this.zoom) * 65536))));
+      if (target !== this.tilesZoom) { this.tilesZoom = target; this._tileSig = ''; }
+      const z = this.tileZoom();
+      const sig = [z, this.center.lat.toFixed(6), this.center.lng.toFixed(6), this.tileW, this.tileH, this.tiles.id].join('|');
+      if (sig === this._tileSig) return;
+      this._tileSig = sig;
+      const ctx = this.tileCanvas.getContext('2d');
+      const dpr = this._tileDpr || 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, this.tileW, this.tileH);
+      ctx.fillStyle = this.tiles.id === 'yandex' ? '#f2efe9' : '#eef1f4';
+      ctx.fillRect(0, 0, this.tileW, this.tileH);
+      const n = Math.pow(2, z);
+      const wx = lngToWorldX(this.center.lng) * n, wy = latToWorldY(this.center.lat) * n;
+      const halfW = this.tileW / 256, halfH = this.tileH / 256; // в тайлах
+      const x0 = Math.floor(wx - halfW), x1 = Math.floor(wx + halfW);
+      const y0 = Math.floor(wy - halfH), y1 = Math.floor(wy + halfH);
+      for (let tx = x0; tx <= x1; tx++) {
+        for (let ty = y0; ty <= y1; ty++) {
+          if (ty < 0 || ty >= n) continue;
+          const X = ((tx % n) + n) % n;
+          const left = this.tileW / 2 + (tx - wx) * 256 * (this.tilesScale || 1);
+          const top = this.tileH / 2 + (ty - wy) * 256 * (this.tilesScale || 1);
+          this.loadTile(ctx, this.tiles, z, X, ty, left, top);
+        }
+      }
+    }
+
+    loadTile(ctx, provider, z, tx, ty, left, top) {
+      const key = `${provider.id}/${z}/${tx}/${ty}`;
+      const size = 256 * (this.tilesScale || 1);
+      const paint = img => {
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(img, left, top, size, size);
+      };
+      const cached = this._tileCache.get(key);
+      const entry = cached || { img: null };
+      if (entry.img && entry.img.complete && entry.img.naturalWidth) { paint(entry.img); return; }
+      if (entry.ok || entry.loading) return;
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        entry.ok = true;
+        entry.loading = false;
+        const c = this.tileCanvas;
+        if (c) {
+          const cx = c.getContext('2d');
+          cx.setTransform(this._tileDpr || 1, 0, 0, this._tileDpr || 1, 0, 0);
+          cx.drawImage(img, left, top, size, size);
+        }
+      };
+      img.onerror = () => { entry.err = true; if (!this._tileFailShown) { this._tileFailShown = true; if (this.onTileError) this.onTileError(provider); } };
+      let url;
+      try { url = provider.url(z, tx, ty, provider.apiKey); } catch { url = null; }
+      if (!url) { this._tileCache.set(key, { err: true }); return; }
+      entry.loading = true;
+      img.src = url;
+      this._tileCache.set(key, entry);
+      // ограничим кэш
+      if (this._tileCache.size > 420) {
+        const first = this._tileCache.keys().next().value;
+        this._tileCache.delete(first);
+      }
     }
 
     resize() {
@@ -120,20 +271,56 @@
     }
 
     project(lat, lng) {
+      if (this.tiles) {
+        const z = this.tileZoom(), s = 256 * Math.pow(2, z);
+        return {
+          x: this.w / 2 + (lngToWorldX(lng) - lngToWorldX(this.center.lng)) * s,
+          y: this.h / 2 + (latToWorldY(lat) - latToWorldY(this.center.lat)) * s
+        };
+      }
       const dx = (lng - this.center.lng) * 111320 * Math.cos(this.center.lat * Math.PI / 180);
       const dy = (lat - this.center.lat) * 110540;
       return { x: this.w / 2 + dx * this.zoom, y: this.h / 2 - dy * this.zoom };
     }
     unproject(x, y) {
+      if (this.tiles) {
+        const z = this.tileZoom(), s = 256 * Math.pow(2, z);
+        return {
+          lng: worldXToLng(lngToWorldX(this.center.lng) + (x - this.w / 2) / s),
+          lat: worldYToLat(latToWorldY(this.center.lat) + (y - this.h / 2) / s)
+        };
+      }
       const dx = (x - this.w / 2) / this.zoom, dy = -(y - this.h / 2) / this.zoom;
       return {
         lng: this.center.lng + dx / (111320 * Math.cos(this.center.lat * Math.PI / 180)),
         lat: this.center.lat + dy / 110540
       };
     }
+    /* целочисленный зум тайлов; плавный зум даёт пиксельный масштаб слоя */
+    tileZoom() {
+      if (!this.tiles) return 16;
+      return Math.max(2, Math.min(TILES.MAX_ZOOM, Number(this.tilesZoom) || 16));
+    }
+    setTilesZoom(z) {
+      if (!this.tiles) return;
+      this.tilesZoom = Math.max(2, Math.min(TILES.MAX_ZOOM, Math.round(z)));
+      this.tilesScale = 1;
+      this._tileSig = '';
+      if (this.tileCanvas) {
+        this.tileCanvas.style.transform = 'none';
+        this.tileCanvas.style.display = 'block';
+      }
+      this.drawTiles();
+      this.draw();
+    }
+    metersPerPixel() {
+      if (!this.tiles) return 1 / this.zoom;
+      const lat = this.center.lat * Math.PI / 180;
+      return 156543.03392 * Math.cos(lat) / Math.pow(2, this.tileZoom());
+    }
     zoomAt(px, py, factor) {
       const before = this.unproject(px, py);
-      this.zoom = Math.max(0.45, Math.min(14, this.zoom * factor));
+      this.zoom = Math.max(0.45, Math.min(this.tiles ? Math.pow(2, TILES.MAX_ZOOM - 16.2) : 14, this.zoom * factor));
       const after = this.unproject(px, py);
       this.center.lat += before.lat - after.lat;
       this.center.lng += before.lng - after.lng;
@@ -152,7 +339,22 @@
       const wM = Math.max(60, metersBetween(this.center.lat, minLng, this.center.lat, maxLng));
       const hM = Math.max(60, metersBetween(minLat, this.center.lng, maxLat, this.center.lng));
       const p = pad || 26;
-      this.zoom = Math.min((this.w - p * 2) / wM, (this.h - p * 2) / hM);
+      if (this.tiles) {
+        // подбираем «зум» тайлов, при котором трек помещается в кадр
+        let z = TILES.MAX_ZOOM;
+        while (z > 3) {
+          const s = 256 * Math.pow(2, z);
+          const px = Math.abs(lngToWorldX(maxLng) - lngToWorldX(minLng)) * s;
+          const py = Math.abs(latToWorldY(maxLat) - latToWorldY(minLat)) * s;
+          if (px <= this.w - p * 2 && py <= this.h - p * 2) break;
+          z--;
+        }
+        this.zoom = Math.pow(2, z) / 65536;
+        this.tilesZoom = z;
+        this._tileZoomInit = true;
+      } else {
+        this.zoom = Math.min((this.w - p * 2) / wM, (this.h - p * 2) / hM);
+      }
       this.follow = false;
       this.draw();
     }
@@ -200,15 +402,14 @@
           const [a, b] = [...pts.values()];
           const d = Math.hypot(a.x - b.x, a.y - b.y);
           const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-          const target = Math.max(0.45, Math.min(14, pinchStart.z * (d / (pinchStart.d || 1))));
+          const target = Math.max(0.45, Math.min(this.tiles ? Math.pow(2, TILES.MAX_ZOOM - 16.2) : 14, pinchStart.z * (d / (pinchStart.d || 1))));
           this.zoomAt(mid.x, mid.y, target / this.zoom);
           this.draw();
         } else if (last) {
           const dx = e.offsetX - last.x, dy = e.offsetY - last.y;
           moved += Math.abs(dx) + Math.abs(dy);
-          const dxM = dx / this.zoom, dyM = -dy / this.zoom;
-          this.center.lng -= dxM / (111320 * Math.cos(this.center.lat * Math.PI / 180));
-          this.center.lat -= dyM / 110540;
+          const a = this.unproject(this.w / 2 - dx, this.h / 2 - dy);
+          this.center = { lat: a.lat, lng: a.lng };
           this.follow = false;
           last = { x: e.offsetX, y: e.offsetY };
           this.draw();
@@ -261,7 +462,11 @@
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       this.markers = [];
-      drawBase(ctx, w, h, this);
+      if (this.tiles) {
+        if (this.tileCanvas) this.drawTiles();
+      } else {
+        drawBase(ctx, w, h, this);
+      }
       if (this.route) this._drawRoute();
       if (this.layers.dogs && this.dogs.length) this._drawDogs();
       if (this.opts.pins) {
@@ -401,8 +606,9 @@
     _drawScale() {
       const { ctx } = this;
       let meters = 20;
-      for (const m of [20, 50, 100, 200, 300, 500, 1000]) { if (m * this.zoom <= 76) meters = m; }
-      const len = meters * this.zoom;
+      const mpp = this.metersPerPixel();
+      for (const m of [20, 50, 100, 200, 300, 500, 1000, 2000]) { if (m / mpp <= 76) meters = m; }
+      const len = meters / mpp;
       const top = this.opts.scale === 'top';
       const x = top ? 16 : this.w - 16 - len;
       const y = top ? 176 : this.h - 16;
@@ -485,6 +691,11 @@
 
   /* ---------------- базовая отрисовка района ---------------- */
   function drawBase(ctx, w, h, view) {
+    if (view.tiles) {
+      // реальная подложка: canvas прозрачный, поверх только наши слои
+      ctx.clearRect(0, 0, w, h);
+      return;
+    }
     ctx.fillStyle = '#EFEBE0';
     ctx.fillRect(0, 0, w, h);
 
@@ -563,15 +774,6 @@
     // подписи
     ctx.save();
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const park = CITY.parks[0];
-    if (park) {
-      const p = view.project(park.lat, park.lng);
-      if (p.x > 0 && p.x < w && p.y > 0 && p.y < h) {
-        ctx.font = '700 10px -apple-system, Roboto, sans-serif';
-        ctx.fillStyle = 'rgba(31,107,78,.75)';
-        ctx.fillText('ПАРК ТРУБЕЦКИХ', p.x, p.y + Math.max(28, park.r * view.zoom * .55));
-      }
-    }
     const c = view.project(55.7386, 37.5872);
     if (c.x > 20 && c.x < w - 20 && c.y > 20 && c.y < h - 20) {
       ctx.font = '700 13px -apple-system, Roboto, sans-serif';
@@ -591,5 +793,5 @@
     ctx.restore();
   }
 
-  window.TailMap = { MapView, metersBetween, hexA, roundRect, drawBase, CITY };
+  window.TailMap = { MapView, metersBetween, hexA, roundRect, drawBase, CITY, TILES, lngToWorldX, latToWorldY };
 })();
