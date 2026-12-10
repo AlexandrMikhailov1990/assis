@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#F7F4EE">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Хвост Рядом">
+  <meta name="description" content="Хвост Рядом — карта безопасности, трекер прогулок и дневник здоровья собаки.">
+  <title>Хвост Рядом — безопасные прогулки</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<svg class="svg-defs" aria-hidden="true">
+  <defs>
+    <symbol id="i-paw" viewBox="0 0 24 24"><ellipse cx="7" cy="8" rx="2.1" ry="2.8"/><ellipse cx="12" cy="6" rx="2.1" ry="2.9"/><ellipse cx="17" cy="8" rx="2.1" ry="2.8"/><path d="M12 10c3.4 0 6 2.5 6 5.2 0 2-1.7 3.4-3.5 2.9-1.6-.4-3.4-.4-5 0C7.7 18.6 6 17.2 6 15.2 6 12.5 8.6 10 12 10Z"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="m9 4 6 2 6-2v14l-6 2-6-2-6 2V6l6-2Z"/><path d="M9 4v14M15 6v14"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 6h5a4 4 0 0 1 0 8H9a4 4 0 0 0 0 8h6"/></symbol>
+    <symbol id="i-nearby" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 4"/></symbol>
+    <symbol id="i-health" viewBox="0 0 24 24"><path d="M12 20s-8-4.6-8-10a4.6 4.6 0 0 1 8-3 4.6 4.6 0 0 1 8 3c0 5.4-8 10-8 10Z"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 4h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4V4Z"/><path d="M20 4h-4a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h4V4Z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.4-7-11a7 7 0 1 1 14 0c0 4.6-7 11-7 11Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
+    <symbol id="i-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="2"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M21 10v4"/><path d="M5 10v4m4-4v4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 4 12 8-12 8V4Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4h9l1 3h4v8h-6l-1-3H5"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 8h4l2-2h6l2 2h4v11H3V8Z"/><circle cx="12" cy="13" r="3.4"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4l2-2Z"/><path d="M10 20a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="i-pill" viewBox="0 0 24 24"><rect x="2.8" y="8.6" width="18.4" height="6.8" rx="3.4" transform="rotate(-45 12 12)"/><path d="m9 9 6 6"/></symbol>
+    <symbol id="i-syringe" viewBox="0 0 24 24"><path d="m14 4 6 6M17 7l-9 9-3 1-1 3 3-1 9-9M8 14l2 2"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><path d="M5 3h4l2 5-3 2a12 12 0 0 0 6 6l2-3 5 2v4c0 1-1 2-2 2C10 21 3 14 3 5c0-1 1-2 2-2Z"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="m12 3 9 17H3L12 3Z"/><path d="M12 9v5M12 17h.01"/></symbol>
+    <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3 21 21"/><path d="M10 5.2A9 9 0 0 1 21 12a16 16 0 0 1-3.2 4M6.6 6.7A16 16 0 0 0 3 12c2 3.6 5.2 6 9 6a9 9 0 0 0 4.2-1"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4"/><path d="M5 12v8h14v-8"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 3 10l7 3 3 8 8-18Z"/><path d="m10 13 5-5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16v4Z"/><path d="m14 6 4 4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7v14h12V7M10 11v6m4-6v6"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 3l18 18M9 17a4 4 0 0 1 6 0M5.5 12.5a11 11 0 0 1 3-1.8M14 10.3a11 11 0 0 1 4.5 2.2M2.5 8.5A16 16 0 0 1 7 6.2M17.5 6.5a16 16 0 0 1 4 2"/><circle cx="12" cy="20" r="1"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 19h16"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.9 6.2.8-4.6 4.4 1.2 6.4L12 17.4 6.4 20.5l1.2-6.4L3 9.7l6.2-.8L12 3Z"/></symbol>
+  </defs>
+</svg>
+
+<div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
+
+<div class="app" id="app">
+  <!-- ================== КАРТА ================== -->
+  <section class="screen screen-map active" id="screen-map" data-screen="map">
+    <canvas id="map-canvas" class="map-canvas" aria-label="Карта безопасности района"></canvas>
+
+    <header class="map-head">
+      <div class="map-greet">
+        <span class="map-greet-line" id="map-greeting">Добрый вечер</span>
+        <strong id="map-location">Хамовники · Москва</strong>
+      </div>
+      <button class="avatar-btn" id="btn-settings" aria-label="Профиль и настройки">
+        <span id="map-dog-avatar">🐕</span>
+        <span class="dot-online" id="net-dot"></span>
+      </button>
+    </header>
+
+    <div class="chips-row" id="layer-chips">
+      <button class="chip active" data-layer="hazards"><span>⚠️</span> Опасности</button>
+      <button class="chip active" data-layer="places"><span>🌳</span> Dog-friendly</button>
+      <button class="chip active" data-layer="vets"><span>✚</span> Вет 24/7</button>
+      <button class="chip" data-layer="dogs"><span>🐾</span> Рядом гуляют</button>
+    </div>
+
+    <div class="map-tools">
+      <div class="zoom-group">
+        <button class="tool-btn zoom" id="btn-zoom-in" aria-label="Приблизить">+</button>
+        <button class="tool-btn zoom" id="btn-zoom-out" aria-label="Отдалить">−</button>
+      </div>
+      <button class="tool-btn" id="btn-locate" aria-label="Моё местоположение"><svg><use href="#i-crosshair"/></svg></button>
+      <button class="tool-btn" id="btn-route" aria-label="Безопасные маршруты"><svg><use href="#i-route"/></svg></button>
+      <button class="tool-btn tool-primary" id="btn-add-hazard" aria-label="Отметить опасность"><svg><use href="#i-plus"/></svg><em>Опасность</em></button>
+    </div>
+
+    <div class="offline-chip hidden" id="offline-chip">
+      <svg><use href="#i-wifi-off"/></svg> Офлайн · карта из кэша
+      <span id="offline-queue"></span>
+    </div>
+
+    <div class="map-legend" id="map-legend" hidden>
+      <span><i style="background:#B3261E"></i>приманка</span>
+      <span><i style="background:#B26A00"></i>стекло</span>
+      <span><i style="background:#5B4B8A"></i>собака</span>
+      <span><i style="background:#1F6B4E"></i>люк</span>
+      <span><i style="background:#8A5A2B"></i>стройка</span>
+    </div>
+
+    <div class="sheet map-sheet" id="map-sheet">
+      <button class="sheet-grab" id="map-sheet-grab" aria-label="Свернуть панель"></button>
+      <div class="safety-banner" id="safety-banner">
+        <div class="safety-icon"><svg><use href="#i-shield"/></svg></div>
+        <div>
+          <strong id="safety-title">На маршруте 3 метки</strong>
+          <p id="safety-text">Приманка у 2-го подъезда · стекло на площадке</p>
+        </div>
+      </div>
+      <div class="sheet-actions">
+        <button class="btn-primary" id="btn-goto-walk"><svg><use href="#i-paw"/></svg> Начать прогулку</button>
+        <button class="btn-ghost round" id="btn-walk-flag" aria-label="Безопасные маршруты"><svg><use href="#i-route"/></svg></button>
+      </div>
+      <div class="sheet-sub">
+        <span><b id="stat-hazards">0</b> опасностей в 500 м</span>
+        <span><b id="stat-dogs">0</b> собак рядом</span>
+        <span><b>72 ч</b> срок жизни метки</span>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toast-stack"></div>
+  </section>
+
+  <!-- ================== ПРОГУЛКА ================== -->
+  <section class="screen screen-walk" id="screen-walk" data-screen="walk">
+    <header class="page-head">
+      <div>
+        <span class="eyebrow">Трекер прогулки</span>
+        <h1 id="walk-title">Готовы гулять?</h1>
+      </div>
+      <button class="icon-btn" id="btn-walk-settings" aria-label="Настройки трекинга"><svg><use href="#i-battery"/></svg></button>
+    </header>
+
+    <div class="walk-stage" id="walk-stage">
+      <canvas id="walk-map" class="walk-map"></canvas>
+      <div class="walk-map-fade"></div>
+      <div class="rec-badge hidden" id="rec-badge"><span class="rec-dot"></span> запись идёт</div>
+      <div class="walk-stats">
+        <div class="stat-main"><b id="walk-distance">0,00</b><span>км</span></div>
+        <div class="stat-pair">
+          <div><b id="walk-time">00:00</b><span>время</span></div>
+          <div><b id="walk-pace">—</b><span>темп, мин/км</span></div>
+          <div><b id="walk-battery">4%</b><span>батарея / час</span></div>
+        </div>
+      </div>
+      <div class="walk-actions">
+        <button class="walk-start" id="btn-walk-toggle" aria-label="Старт прогулки">
+          <svg id="walk-toggle-icon"><use href="#i-play"/></svg>
+          <span id="walk-toggle-label">Старт</span>
+        </button>
+        <div class="walk-hints" id="walk-hints">
+          <span class="hint-pill" id="walk-accuracy"><svg><use href="#i-battery"/></svg> balanced в фоне</span>
+          <span class="hint-pill"><svg><use href="#i-bell"/></svg> метки в 50 м</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="quick-grid">
+      <button class="quick-card" id="btn-walk-hazard"><span class="q-ico warn">⚠️</span><b>Отметить опасность</b><small>за 3 тапа</small></button>
+      <button class="quick-card" id="btn-walk-open"><span class="q-ico green">🐾</span><b>Открыт к компании</b><small id="walk-open-sub">на 60 минут</small></button>
+      <button class="quick-card" id="btn-walk-photo"><span class="q-ico amber">📷</span><b>Фото прогулки</b><small>1–3 снимка</small></button>
+    </div>
+
+    <div class="block">
+      <div class="block-head">
+        <h2>Безопасные маршруты</h2>
+        <span class="muted" id="routes-count"></span>
+      </div>
+      <div class="route-list" id="route-list"></div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>Дневник прогулок</h2><span class="muted" id="diary-total"></span></div>
+      <div class="diary" id="diary-list"></div>
+    </div>
+    <div class="toast-stack" id="toast-stack-walk"></div>
+  </section>
+
+  <!-- ================== РЯДОМ ================== -->
+  <section class="screen screen-nearby" id="screen-nearby" data-screen="nearby">
+    <header class="page-head">
+      <div><span class="eyebrow">Социализация</span><h1>Рядом гуляют</h1></div>
+      <span class="privacy-chip" title="Точное местоположение не показывается другим"><svg><use href="#i-eyeoff"/></svg> только зона 200 м</span>
+    </header>
+
+    <div class="nearby-status" id="nearby-status">
+      <div class="ns-copy">
+        <strong id="nearby-title">Статус выключен</strong>
+        <p id="nearby-text">Включите «Открыт к компании», чтобы увидеть собак поблизости. Точный адрес не виден никому.</p>
+      </div>
+      <div class="ns-timer hidden" id="nearby-timer">59:00</div>
+    </div>
+
+    <div class="seg-row" id="nearby-durations">
+      <button class="seg active" data-min="30">30 минут</button>
+      <button class="seg" data-min="60">60 минут</button>
+      <button class="seg" data-min="0">Выключено</button>
+    </div>
+
+    <div class="mini-map-wrap">
+      <canvas id="nearby-map" class="mini-map"></canvas>
+      <div class="mini-map-note"><svg><use href="#i-eyeoff"/></svg> аватары без точных адресов</div>
+    </div>
+
+    <div class="block tight">
+      <div class="block-head"><h2>Кто рядом</h2><span class="muted">радиус 500 м</span></div>
+      <div class="nearby-list" id="nearby-list"></div>
+    </div>
+
+    <div class="privacy-card">
+      <svg><use href="#i-shield"/></svg>
+      <p><b>Приватность.</b> Другие видят только приблизительную зону радиусом 200 м и аватар собаки. Метки опасностей анонимны, точное местоположение не передаётся.</p>
+    </div>
+    <div class="toast-stack" id="toast-stack-nearby"></div>
+  </section>
+
+  <!-- ================== ЗДОРОВЬЕ ================== -->
+  <section class="screen screen-health" id="screen-health" data-screen="health">
+    <header class="page-head">
+      <div><span class="eyebrow">Профиль и уход</span><h1>Здоровье</h1></div>
+      <button class="icon-btn" id="btn-export" aria-label="Экспорт PDF"><svg><use href="#i-doc"/></svg></button>
+    </header>
+
+    <div class="pet-card" id="pet-card">
+      <div class="pet-photo" id="pet-photo">🐕</div>
+      <div class="pet-info">
+        <div class="pet-name-row"><h2 id="pet-name">Бублик</h2><button class="mini-edit" id="btn-edit-pet" aria-label="Редактировать профиль"><svg><use href="#i-edit"/></svg></button></div>
+        <p id="pet-breed">Корги · 2 года · 12 кг</p>
+        <div class="pet-tags" id="pet-tags"></div>
+      </div>
+      <button class="pet-note-btn" id="btn-pet-note" aria-label="Заметка об особенностях"><svg><use href="#i-eyeoff"/></svg><span>заметка</span></button>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>Напоминания</h2><button class="link-btn" id="btn-add-reminder"><svg><use href="#i-plus"/></svg> Добавить</button></div>
+      <div class="reminders" id="reminder-list"></div>
+    </div>
+
+    <div class="block">
+      <div class="block-head"><h2>Прививки</h2><button class="link-btn" id="btn-export-2"><svg><use href="#i-download"/></svg> PDF</button></div>
+      <div class="vaccine-list" id="vaccine-list"></div>
+    </div>
+
+    <div class="cp-card">
+      <div class="cp-head"><svg><use href="#i-doc"/></svg><div><b>Справка о прививках</b><p>PDF для отеля, передержки и перевозки</p></div></div>
+      <button class="btn-dark" id="btn-export-3">Сформировать PDF</button>
+    </div>
+    <div class="toast-stack" id="toast-stack-health"></div>
+  </section>
+
+  <!-- ================== СПРАВОЧНИК ================== -->
+  <section class="screen screen-guide" id="screen-guide" data-screen="guide">
+    <header class="page-head">
+      <div><span class="eyebrow">Проверено ветеринаром</span><h1>Справочник</h1></div>
+      <span class="offline-badge"><svg><use href="#i-download"/></svg> офлайн</span>
+    </header>
+
+    <div class="search-box">
+      <svg><use href="#i-search"/></svg>
+      <input id="toxin-search" type="search" placeholder="Виноград, шоколад, ксилит…" autocomplete="off">
+      <button class="search-clear hidden" id="search-clear" aria-label="Очистить"><svg><use href="#i-close"/></svg></button>
+    </div>
+
+    <div class="seg-row tabs" id="guide-tabs">
+      <button class="seg active" data-gtab="toxins">Токсины</button>
+      <button class="seg" data-gtab="clinics">Клиники 24/7</button>
+      <button class="seg" data-gtab="firstaid">Первая помощь</button>
+    </div>
+
+    <div class="guide-panel" id="panel-toxins">
+      <div class="legend-inline">
+        <span><i class="lvl l3"></i>смертельно</span><span><i class="lvl l2"></i>высокая опасность</span><span><i class="lvl l1"></i>умеренно</span>
+      </div>
+      <div class="toxin-list" id="toxin-list"></div>
+      <p class="empty hidden" id="toxin-empty">Ничего не нашли. Попробуйте «шоколад» или «ксилит».</p>
+    </div>
+
+    <div class="guide-panel hidden" id="panel-clinics">
+      <div class="emergency-call">
+        <div><b>Экстренная линия</b><p>Круглосуточная консультация ветеринара</p></div>
+        <a class="btn-danger" href="tel:+74951234567"><svg><use href="#i-phone"/></svg> Позвонить</a>
+      </div>
+      <div class="clinic-list" id="clinic-list"></div>
+      <button class="btn-ghost wide" id="btn-suggest-clinic"><svg><use href="#i-plus"/></svg> Предложить клинику (модерация)</button>
+    </div>
+
+    <div class="guide-panel hidden" id="panel-firstaid">
+      <div class="firstaid" id="firstaid-list"></div>
+    </div>
+    <div class="toast-stack" id="toast-stack-guide"></div>
+  </section>
+
+  <!-- ================== НИЖНЯЯ НАВИГАЦИЯ ================== -->
+  <nav class="tabbar" id="tabbar" aria-label="Основная навигация">
+    <button class="tab active" data-tab="map"><svg><use href="#i-map"/></svg><span>Карта</span></button>
+    <button class="tab" data-tab="walk"><svg><use href="#i-route"/></svg><span>Прогулка</span><i class="tab-live hidden" id="tab-walk-live"></i></button>
+    <button class="tab" data-tab="nearby"><svg><use href="#i-nearby"/></svg><span>Рядом</span></button>
+    <button class="tab" data-tab="health"><svg><use href="#i-health"/></svg><span>Здоровье</span><i class="tab-badge hidden" id="tab-health-badge"></i></button>
+    <button class="tab" data-tab="guide"><svg><use href="#i-book"/></svg><span>Справочник</span></button>
+  </nav>
+
+  <!-- ================== ОБЩИЕ ОВЕРЛЕИ ================== -->
+  <div class="scrim" id="scrim"></div>
+
+  <!-- Локальная карта района -->
+  <div class="toast-float" id="toast-float"></div>
+</div>
+
+<!-- ================== МОДАЛЬНЫЕ ОКНА ================== -->
+<div class="modal" id="modal-hazard" role="dialog" aria-modal="true" aria-labelledby="hazard-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Анонимно · без привязки к аккаунту</span><h2 id="hazard-title">Что случилось?</h2></div>
+      <button class="icon-btn" data-close="modal-hazard" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="hazard-grid" id="hazard-grid"></div>
+    <div class="field">
+      <label for="hazard-comment">Комментарий <span class="muted">(необязательно)</span></label>
+      <input id="hazard-comment" maxlength="90" placeholder="Например: у 2-го подъезда, куски колбасы">
+    </div>
+    <div class="pin-note"><svg><use href="#i-pin"/></svg><span id="hazard-coords">Точка: текущее местоположение</span></div>
+    <button class="btn-primary wide" id="hazard-submit"><svg><use href="#i-flag"/></svg> Поставить метку</button>
+    <p class="micro">Метка видна всем 72 часа. Другие могут продлить её, если опасность осталась.</p>
+  </div>
+</div>
+
+<div class="modal sheet-modal" id="modal-hazard-detail" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="detail-top" id="hd-top"></div>
+    <h2 id="hd-name">Метка</h2>
+    <p class="muted" id="hd-meta"></p>
+    <p id="hd-hint" class="detail-hint"></p>
+    <div class="ttl-bar"><span id="hd-ttl-label"></span><div class="ttl-track"><i id="hd-ttl-fill"></i></div></div>
+    <div class="detail-actions">
+      <button class="btn-primary" id="hd-confirm"><svg><use href="#i-check"/></svg> Всё ещё актуально</button>
+      <button class="btn-ghost" id="hd-report"><svg><use href="#i-warn"/></svg> Жалоба</button>
+    </div>
+    <div class="report-box hidden" id="hd-report-box">
+      <p class="micro">Выберите причину. Жалоба анонимна.</p>
+      <div class="reason-row" id="hd-reasons"></div>
+      <p class="micro" id="hd-report-note"></p>
+    </div>
+    <p class="micro" id="hd-confirms"></p>
+  </div>
+</div>
+
+<div class="modal" id="modal-profile" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Профиль собаки</span><h2>Редактировать</h2></div>
+      <button class="icon-btn" data-close="modal-profile" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="avatar-picker" id="avatar-picker"></div>
+    <div class="field"><label for="p-name">Кличка</label><input id="p-name" maxlength="24"></div>
+    <div class="field-row">
+      <div class="field"><label for="p-breed">Порода</label><input id="p-breed" maxlength="30"></div>
+      <div class="field"><label for="p-age">Возраст</label><input id="p-age" maxlength="10" placeholder="2 года"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label for="p-weight">Вес, кг</label><input id="p-weight" inputmode="decimal" maxlength="5"></div>
+      <div class="field"><label for="p-gender">Пол</label><select id="p-gender"><option>Мальчик</option><option>Девочка</option></select></div>
+    </div>
+    <div class="field"><label for="p-note">Особенности: агрессия, страхи <span class="muted">— видно только вам</span></label><textarea id="p-note" rows="3" maxlength="220" placeholder="Боится салютов, не ладит с крупными кобелями"></textarea></div>
+    <button class="btn-primary wide" id="btn-save-profile"><svg><use href="#i-check"/></svg> Сохранить</button>
+  </div>
+</div>
+
+<div class="modal" id="modal-reminder" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Уход</span><h2>Новое напоминание</h2></div>
+      <button class="icon-btn" data-close="modal-reminder" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="seg-row" id="reminder-types">
+      <button class="seg active" data-rt="ticks">Клещи/блохи</button>
+      <button class="seg" data-rt="vaccine">Вакцинация</button>
+      <button class="seg" data-rt="meds">Лекарства</button>
+    </div>
+    <div class="field"><label for="r-title">Название</label><input id="r-title" maxlength="40" placeholder="Обработка от клещей"></div>
+    <div class="field"><label for="r-interval">Повтор каждые, дней <span class="muted">(0 — курс без повтора)</span></label><input id="r-interval" inputmode="numeric" value="30"></div>
+    <div class="field"><label for="r-start">Ближайшая дата</label><input id="r-start" type="date"></div>
+    <button class="btn-primary wide" id="btn-save-reminder"><svg><use href="#i-check"/></svg> Добавить</button>
+  </div>
+</div>
+
+<div class="modal" id="modal-chat" role="dialog" aria-modal="true">
+  <div class="modal-card chat-card">
+    <div class="modal-head chat-head">
+      <div class="chat-who"><span class="dog-avatar" id="chat-avatar">🐕</span><div><h2 id="chat-name">Бублик</h2><p class="muted" id="chat-sub">Корги · 180 м</p></div></div>
+      <button class="icon-btn" data-close="modal-chat" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="chat-log" id="chat-log"></div>
+    <div class="sticker-row" id="sticker-row"></div>
+    <form class="chat-input" id="chat-form">
+      <input id="chat-text" placeholder="Привет! Встретимся у площадки?" maxlength="200" autocomplete="off">
+      <button class="chat-send" type="submit" aria-label="Отправить"><svg><use href="#i-send"/></svg></button>
+    </form>
+    <p class="micro">Переписка внутри приложения. Жалоба — в меню чата, 3 тапа.</p>
+  </div>
+</div>
+
+<div class="modal" id="modal-photo" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Дневник</span><h2>Фото прогулки</h2></div>
+      <button class="icon-btn" data-close="modal-photo" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <p class="muted" id="photo-walk-sub">Добавьте 1–3 снимка к последней прогулке</p>
+    <div class="photo-grid" id="photo-grid"></div>
+    <input type="file" id="photo-input" accept="image/*" multiple hidden>
+    <p class="micro">Фото хранятся только на устройстве и в вашем дневнике.</p>
+  </div>
+</div>
+
+<div class="modal" id="modal-settings" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Настройки</span><h2>Приложение</h2></div>
+      <button class="icon-btn" data-close="modal-settings" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="settings-list">
+      <label class="switch-row"><div><b>Push о метках в 50 м</b><small>во время прогулки</small></div><input type="checkbox" id="set-push" checked><i></i></label>
+      <label class="switch-row"><div><b>Демо-офлайн</b><small>проверить работу без сети</small></div><input type="checkbox" id="set-offline"><i></i></label>
+      <label class="switch-row"><div><b>Точность GPS в фоне</b><small>balanced — экономия заряда</small></div><input type="checkbox" id="set-balanced" checked><i></i></label>
+    </div>
+    <div class="settings-note"><svg><use href="#i-eyeoff"/></svg><p>Точное местоположение никогда не отображается другим пользователям. Данные меток анонимны. Хранение — на серверах в РФ (152-ФЗ).</p></div>
+    <button class="btn-ghost wide" id="btn-enable-push"><svg><use href="#i-bell"/></svg> Разрешить уведомления</button>
+    <button class="btn-ghost wide danger-text" id="btn-reset"><svg><use href="#i-trash"/></svg> Сбросить демо-данные</button>
+    <p class="micro">Демо-версия MVP · «Хвост Рядом» 0.9.0</p>
+  </div>
+</div>
+
+<div class="modal" id="modal-routes" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Сообщество</span><h2>Безопасные маршруты</h2></div>
+      <button class="icon-btn" data-close="modal-routes" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <p class="muted">Сохранённые треки соседей. Только просмотр — без активной навигации.</p>
+    <div class="route-modal-list" id="route-modal-list"></div>
+  </div>
+</div>
+
+<div class="modal" id="modal-walk-detail" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Дневник прогулки</span><h2 id="wd-title">Прогулка</h2></div>
+      <button class="icon-btn" data-close="modal-walk-detail" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="mini-map-wrap small"><canvas id="wd-map" class="mini-map"></canvas></div>
+    <div class="wd-stats" id="wd-stats"></div>
+    <div class="photo-grid" id="wd-photos"></div>
+    <button class="btn-ghost wide" id="wd-add-photo"><svg><use href="#i-camera"/></svg> Добавить фото</button>
+    <button class="btn-primary wide" id="wd-save-route"><svg><use href="#i-route"/></svg> Сохранить как безопасный маршрут</button>
+  </div>
+</div>
+
+<div class="modal" id="modal-toxin" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow" id="tox-group">Токсин</span><h2 id="tox-name">—</h2></div>
+      <button class="icon-btn" data-close="modal-toxin" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div id="tox-body"></div>
+    <button class="btn-danger wide" id="tox-call"><svg><use href="#i-phone"/></svg> Позвонить в ветклинику 24/7</button>
+  </div>
+</div>
+
+<div class="modal" id="modal-onboard" role="dialog" aria-modal="true">
+  <div class="modal-card onboard">
+    <div class="onboard-paw"><svg><use href="#i-paw"/></svg></div>
+    <h2>Хвост Рядом</h2>
+    <p class="onboard-lead">Карта безопасности, трекер прогулок и здоровье собаки — в одном приложении.</p>
+    <ul class="onboard-list">
+      <li><span>⚠️</span><div><b>Метки опасностей</b><small>приманки, стекло, собака за забором · 72 часа</small></div></li>
+      <li><span>🐾</span><div><b>Прогулка в один тап</b><small>трек, дистанция, дневник и фото</small></div></li>
+      <li><span>🩺</span><div><b>Здоровье под контролем</b><small>клещи, прививки, PDF-справка</small></div></li>
+      <li><span>🔒</span><div><b>Приватность по умолчанию</b><small>никаких точных адресов и имён</small></div></li>
+    </ul>
+    <button class="btn-primary wide" id="btn-onboard-start">Начать</button>
+    <p class="micro">Демо-режим: данные хранятся на устройстве</p>
+  </div>
+</div>
+
+<div class="toast-stack toast-global" id="toast-global"></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
