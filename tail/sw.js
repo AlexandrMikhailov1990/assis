@@ -1,7 +1,7 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v22';
+const CACHE = 'tail-nearby-v23';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './map.js', './api.js', './app.js',
