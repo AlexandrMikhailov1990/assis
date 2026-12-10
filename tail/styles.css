@@ -823,3 +823,48 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .pet-list .pet-row .i-check { width: 18px; height: 18px; color: var(--green); flex: 0 0 auto; }
 .pet-list .pet-row .i-edit-pet { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: rgba(255,255,255,.85); color: var(--muted); flex: 0 0 auto; }
 .pet-list .pet-row .i-edit-pet svg { width: 14px; height: 14px; }
+
+/* ---------- РЯДОМ: аккаунт, присутствие, переписка ---------- */
+.nearby-head-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+@media (max-width: 430px) {
+  /* на телефоне чип приватности — только иконка, чтобы «Рядом гуляют» осталось в одну строку */
+  .nearby-head-right { gap: 4px; }
+  .nearby-head-right .privacy-chip { font-size: 0; gap: 0; padding: 8px; }
+  .nearby-head-right .privacy-chip svg { width: 15px; height: 15px; }
+  .nearby-head-right .icon-btn { width: 38px; height: 38px; border-radius: 12px; }
+  #screen-nearby .page-head { padding-left: 16px; padding-right: 16px; gap: 8px; }
+  #screen-nearby .page-head h1 { font-size: 25px; }
+}
+@media (max-width: 340px) {
+  #screen-nearby .page-head h1 { font-size: 23px; }
+}
+.nearby-head-right .privacy-chip { white-space: nowrap; }
+
+.nearby-head-right .icon-btn { position: relative; }
+.thread-badge { position: absolute; top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--red); color: #fff; font-size: 10px; font-weight: 800; font-style: normal; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg); }
+
+.acc-who { display: flex; align-items: center; gap: 11px; padding: 12px; border-radius: 16px; background: var(--green-soft); margin-bottom: 12px; }
+.acc-who > span { width: 42px; height: 42px; border-radius: 13px; background: #fff; display: grid; place-items: center; font-size: 22px; }
+.acc-who b { display: block; font-size: 13px; font-weight: 800; word-break: break-all; }
+.acc-who small { font-size: 11px; color: var(--green-deep); font-weight: 700; }
+.acc-privacy { margin: 12px 0 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 5px; }
+.acc-privacy li { font-size: 11px; line-height: 1.45; color: var(--muted); font-weight: 600; }
+#acc-mode-note { margin-top: 8px; }
+.demo-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 800; padding: 4px 8px; border-radius: 7px; background: #FFF3DC; color: #8A5A12; }
+.demo-pill::before { content: '⚠'; }
+
+.thread-list { display: flex; flex-direction: column; gap: 8px; }
+.thread-row { display: flex; align-items: center; gap: 11px; width: 100%; text-align: left; padding: 10px 11px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+.thread-row:active { transform: scale(.985); }
+.thread-row .t-ava { width: 40px; height: 40px; border-radius: 13px; background: #FBE7C7; display: grid; place-items: center; font-size: 21px; flex: 0 0 auto; }
+.thread-row .t-main { flex: 1; min-width: 0; }
+.thread-row b { display: block; font-size: 13.5px; font-weight: 800; }
+.thread-row small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-row .t-time { font-size: 10px; color: var(--muted); font-weight: 700; flex: 0 0 auto; align-self: flex-start; }
+.thread-row .t-unread { width: 8px; height: 8px; border-radius: 50%; background: var(--green); flex: 0 0 auto; }
+
+.chat-head-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.chat-menu-list { display: flex; flex-direction: column; }
+.switch-row.danger b { color: var(--red); }
+.chat-day { align-self: center; font-size: 10px; font-weight: 800; color: var(--muted); background: #F1EEE6; padding: 3px 9px; border-radius: 999px; margin: 2px 0; }
+.chat-empty { text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); padding: 26px 10px; }

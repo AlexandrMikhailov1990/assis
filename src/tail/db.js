@@ -1,0 +1,102 @@
+/*
+ * «Хвост Рядом» — база для аккаунтов, присутствия и переписки между владельцами.
+ *
+ * Отдельный файл SQLite (TAIL_DB_PATH), чтобы не мешать сервису рассылок.
+ * В боевой версии таблицы переезжают в Postgres + PostGIS, а «кто рядом»
+ * считается через Redis GEO / PostGIS ST_DWithin. Здесь — минимум для MVP.
+ */
+const path = require('path');
+const fs = require('fs');
+const Database = require('better-sqlite3');
+
+const dbPath = path.resolve(process.env.TAIL_DB_PATH || path.join(__dirname, '..', '..', 'data', 'tail.db'));
+fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+
+const db = new Database(dbPath);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+db.exec(`
+-- Аккаунт владельца. Пароль — только хеш (scrypt), token — для cookie-сессии.
+CREATE TABLE IF NOT EXISTS owners (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  password_hash TEXT NOT NULL,
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  last_seen_at  TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token      TEXT PRIMARY KEY,
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(owner_id);
+
+-- Питомец: витрина для соседей. Особенности (агрессия/страхи) НЕ публикуются.
+CREATE TABLE IF NOT EXISTS pets (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id  INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  name      TEXT NOT NULL,
+  breed     TEXT,
+  gender    TEXT,
+  avatar    TEXT,
+  color     TEXT,
+  note_public TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS pets_owner ON pets(owner_id);
+
+-- Присутствие «открыт к компании»: точные координаты не храним — только
+-- приблизительная зона (округлённая до ~200 м сетка) и срок действия.
+CREATE TABLE IF NOT EXISTS presence (
+  pet_id     INTEGER PRIMARY KEY REFERENCES pets(id) ON DELETE CASCADE,
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  zone_lat   REAL NOT NULL,
+  zone_lng   REAL NOT NULL,
+  until      TEXT NOT NULL,
+  duration   INTEGER NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS presence_zone ON presence(zone_lat, zone_lng);
+
+-- Диалог: ровно один на пару питомцев (pet_a < pet_b, чтобы не дублировать).
+CREATE TABLE IF NOT EXISTS threads (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  pet_a      INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+  pet_b      INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (pet_a, pet_b)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  thread_id  INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  from_pet   INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+  text       TEXT NOT NULL,
+  sticker    INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
+
+-- Жалобы (модерация): храним только факт и причину, тексты не дублируем.
+CREATE TABLE IF NOT EXISTS reports (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id    INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  thread_id   INTEGER REFERENCES threads(id) ON DELETE SET NULL,
+  pet_id      INTEGER REFERENCES pets(id) ON DELETE SET NULL,
+  reason      TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- Блокировки: после блокировки переписка недоступна в обе стороны.
+CREATE TABLE IF NOT EXISTS blocks (
+  owner_id    INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  blocked_pet INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (owner_id, blocked_pet)
+);
+`);
+
+module.exports = { db, dbPath };

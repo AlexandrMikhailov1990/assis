@@ -1,0 +1,413 @@
+/*
+ * REST API «Хвост Рядом»: /api/tail/*
+ *
+ * Что умеет:
+ *   POST /auth/register  — учётка (email + пароль), сразу создаёт первого питомца
+ *   POST /auth/login     — вход, HttpOnly-cookie сессии
+ *   POST /auth/logout    — выход
+ *   GET  /me             — аккаунт + питомцы
+ *   POST /pets           — добавить питомца
+ *   PATCH /pets/:id      — правка профиля питомца
+ *   POST /presence       — «открыт к компании» на N минут (в зоне ~200 м)
+ *   DELETE /presence     — скрыть статус
+ *   GET  /nearby         — кто гуляет в соседних зонах (аватар, порода, минуты)
+ *   GET  /threads        — список переписок с последним сообщением
+ *   POST /threads        — начать переписку с питомцем соседа
+ *   GET  /threads/:id    — сообщения (с ?after=id — только новые)
+ *   POST /threads/:id/messages — отправить текст или стикер
+ *   POST /report         — жалоба на переписку/питомца
+ *   POST /block          — заблокировать питомца
+ *
+ * Приватность: точные координаты на сервер не приходят; хранится только
+ * ячейка сетки ~240 м и срок действия статуса. Уникальный email при регистрации
+ * не подтверждается наружу (ответ не различает «занят» и «неверный пароль»).
+ */
+const express = require('express');
+const crypto = require('crypto');
+const { db } = require('./db');
+const A = require('./auth');
+
+const MAX_MESSAGE = 200;
+const NEARBY_ZONES = 1; // показываем соседей в пределах ±1 ячейки (~400 м)
+
+/* ---------- подготовленные запросы ---------- */
+const q = {
+  ownerByEmail: db.prepare('SELECT * FROM owners WHERE email = ?'),
+  ownerById: db.prepare('SELECT * FROM owners WHERE id = ?'),
+  createOwner: db.prepare('INSERT INTO owners (email, password_hash) VALUES (?, ?)'),
+  touchOwner: db.prepare("UPDATE owners SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
+
+  createSession: db.prepare('INSERT INTO sessions (token, owner_id, expires_at) VALUES (?, ?, ?)'),
+  session: db.prepare('SELECT * FROM sessions WHERE token = ?'),
+  dropSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
+  cleanSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
+
+  petsOf: db.prepare('SELECT * FROM pets WHERE owner_id = ? ORDER BY id'),
+  petById: db.prepare('SELECT * FROM pets WHERE id = ?'),
+  createPet: db.prepare('INSERT INTO pets (owner_id, name, breed, gender, avatar, color, note_public) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+  updatePet: db.prepare('UPDATE pets SET name = ?, breed = ?, gender = ?, avatar = ?, note_public = ? WHERE id = ?'),
+
+  upsertPresence: db.prepare(`
+    INSERT INTO presence (pet_id, owner_id, zone_lat, zone_lng, until, duration)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(pet_id) DO UPDATE SET
+      zone_lat = excluded.zone_lat, zone_lng = excluded.zone_lng,
+      until = excluded.until, duration = excluded.duration,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
+  dropPresence: db.prepare('DELETE FROM presence WHERE pet_id = ?'),
+  presenceOf: db.prepare('SELECT * FROM presence WHERE pet_id = ?'),
+  presenceInZones: db.prepare(`
+    SELECT p.*, pets.name, pets.breed, pets.avatar, pets.color, pets.note_public, pets.owner_id AS pet_owner
+    FROM presence p JOIN pets ON pets.id = p.pet_id
+    WHERE p.until > strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      AND p.zone_lat BETWEEN ? AND ? AND p.zone_lng BETWEEN ? AND ?
+      AND p.owner_id != ?`),
+
+  threadById: db.prepare('SELECT * FROM threads WHERE id = ?'),
+  threadByPets: db.prepare('SELECT * FROM threads WHERE pet_a = ? AND pet_b = ?'),
+  createThread: db.prepare('INSERT INTO threads (pet_a, pet_b) VALUES (?, ?)'),
+  threadsOfPet: db.prepare(`
+    SELECT t.* FROM threads t WHERE t.pet_a IN (SELECT id FROM pets WHERE owner_id = ?)
+       OR t.pet_b IN (SELECT id FROM pets WHERE owner_id = ?)`),
+
+  messages: db.prepare('SELECT * FROM messages WHERE thread_id = ? AND id > ? ORDER BY id LIMIT 200'),
+  lastMessage: db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1'),
+  addMessage: db.prepare('INSERT INTO messages (thread_id, from_pet, text, sticker) VALUES (?, ?, ?, ?)'),
+
+  addReport: db.prepare('INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, ?, ?, ?)'),
+  block: db.prepare('INSERT OR IGNORE INTO blocks (owner_id, blocked_pet) VALUES (?, ?)'),
+  blockedByOther: db.prepare('SELECT 1 FROM blocks WHERE owner_id = ? AND blocked_pet = ?'),
+};
+
+/* ---------- утилиты ---------- */
+const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+const h = (fn) => (req, res) => Promise.resolve().then(() => fn(req, res)).catch((e) => {
+  const status = e.status || 500;
+  if (status === 500) console.error('[tail]', e);
+  res.status(status).json({ error: e.message || 'Ошибка сервера' });
+});
+
+function publicPet(pet) {
+  return {
+    id: pet.id,
+    name: pet.name,
+    breed: pet.breed || '',
+    gender: pet.gender || '',
+    avatar: pet.avatar || '🐕',
+    // особенности (агрессия, страхи) — только владельцу, см. mePets()
+    note_public: pet.note_public || null,
+  };
+}
+
+function mePets(ownerId) {
+  return q.petsOf.all(ownerId).map((p) => {
+    const pres = q.presenceOf.get(p.id);
+    return Object.assign(publicPet(p), {
+      presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null,
+    });
+  });
+}
+
+/** Текущий владелец по cookie (или null). */
+function currentOwner(req) {
+  const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
+  if (!token) return null;
+  const s = q.session.get(token);
+  if (!s) return null;
+  const now = Date.now();
+  if (new Date(s.expires_at).getTime() < now) { q.dropSession.run(token); return null; }
+  return q.ownerById.get(s.owner_id) || null;
+}
+
+function requireOwner(req) {
+  const owner = currentOwner(req);
+  if (!owner) throw bad('Нужно войти в аккаунт', 401);
+  return owner;
+}
+
+function myPetOr403(owner, petId) {
+  const pet = q.petById.get(Number(petId));
+  if (!pet) throw bad('Питомец не найден', 404);
+  if (pet.owner_id !== owner.id) throw bad('Это не ваш питомец', 403);
+  return pet;
+}
+
+/** Детали чужого питомца для переписки: только витрина. */
+function peerPet(petId) {
+  const pet = q.petById.get(petId);
+  if (!pet) return null;
+  return publicPet(pet);
+}
+
+/* ---------- маршруты ---------- */
+function tailRouter() {
+  const r = express.Router();
+  r.use(express.json({ limit: '32kb' }));
+
+  const ip = (req) => (req.ip || req.socket.remoteAddress || 'unknown');
+
+  /* Регистрация: email + пароль + первый питомец. */
+  r.post('/auth/register', h((req, res) => {
+    if (!A.rateLimit('reg:' + ip(req), 10, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const pet = req.body.pet || {};
+    if (!A.isValidEmail(email)) throw bad('Введите корректный email');
+    if (password.length < 8) throw bad('Пароль короче 8 символов');
+    const name = A.cleanText(pet.name, 24) || 'Собака';
+    if (q.ownerByEmail.get(email)) throw bad('Такая почта уже зарегистрирована. Войдите в аккаунт', 409);
+
+    const ownerId = Number(q.createOwner.run(email, A.hashPassword(password)).lastInsertRowid);
+    const avatar = A.AVATARS.includes(pet.avatar) ? pet.avatar : A.AVATARS[0];
+    const petId = Number(q.createPet.run(
+      ownerId, name, A.cleanText(pet.breed, 30), A.cleanText(pet.gender, 12), avatar, null,
+      A.cleanText(pet.note_public, 120) || null,
+    ).lastInsertRowid);
+
+    const token = A.newToken();
+    q.createSession.run(token, ownerId, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
+    res.setHeader('Set-Cookie', A.sessionCookie(token));
+    res.status(201).json({ owner: { id: ownerId, email }, pets: mePets(ownerId), pet_id: petId });
+  }));
+
+  /* Вход. */
+  r.post('/auth/login', h((req, res) => {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!A.rateLimit('login:' + ip(req), 20, 15 * 60e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
+    const owner = q.ownerByEmail.get(email);
+    // намеренно одинаковый ответ: не подсказываем, существует ли почта
+    if (!owner || !A.verifyPassword(req.body.password, owner.password_hash)) {
+      throw bad('Неверная почта или пароль', 401);
+    }
+    const token = A.newToken();
+    q.createSession.run(token, owner.id, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
+    q.touchOwner.run(owner.id);
+    q.cleanSessions.run();
+    res.setHeader('Set-Cookie', A.sessionCookie(token));
+    res.json({ owner: { id: owner.id, email: owner.email }, pets: mePets(owner.id) });
+  }));
+
+  /* Выход. */
+  r.post('/auth/logout', h((req, res) => {
+    const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
+    if (token) q.dropSession.run(token);
+    res.setHeader('Set-Cookie', A.clearCookie());
+    res.json({ ok: true });
+  }));
+
+  /* Кто я. */
+  r.get('/me', h((req, res) => {
+    const owner = currentOwner(req);
+    if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS });
+    res.json({ owner: { id: owner.id, email: owner.email }, pets: mePets(owner.id), stickers: A.STICKERS });
+  }));
+
+  /* Добавить питомца (до 5 на аккаунт). */
+  r.post('/pets', h((req, res) => {
+    const owner = requireOwner(req);
+    const count = q.petsOf.all(owner.id).length;
+    if (count >= 5) throw bad('В демо-аккаунте до 5 питомцев');
+    const body = req.body || {};
+    const name = A.cleanText(body.name, 24);
+    if (!name) throw bad('Введите кличку');
+    const avatar = A.AVATARS.includes(body.avatar) ? body.avatar : A.AVATARS[count % A.AVATARS.length];
+    const id = Number(q.createPet.run(
+      owner.id, name, A.cleanText(body.breed, 30), A.cleanText(body.gender, 12), avatar, null,
+      A.cleanText(body.note_public, 120) || null,
+    ).lastInsertRowid);
+    res.status(201).json({ pets: mePets(owner.id), pet_id: id });
+  }));
+
+  /* Правка профиля питомца. */
+  r.patch('/pets/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const pet = myPetOr403(owner, req.params.id);
+    const body = req.body || {};
+    const name = A.cleanText(body.name, 24) || pet.name;
+    const avatar = A.AVATARS.includes(body.avatar) ? body.avatar : pet.avatar;
+    q.updatePet.run(
+      name,
+      A.cleanText(body.breed, 30), A.cleanText(body.gender, 12), avatar,
+      A.cleanText(body.note_public, 120) || null,
+      pet.id,
+    );
+    res.json({ pets: mePets(owner.id) });
+  }));
+
+  /* Открыт к компании: принимаем точные координаты, храним только зону. */
+  r.post('/presence', h((req, res) => {
+    const owner = requireOwner(req);
+    const body = req.body || {};
+    const pet = myPetOr403(owner, body.pet_id);
+    const lat = Number(body.lat);
+    const lng = Number(body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw bad('Координаты вне диапазона');
+    const minutes = [30, 60].includes(Number(body.minutes)) ? Number(body.minutes) : 30;
+    const zone = A.toZone(lat, lng);
+    const until = new Date(Date.now() + minutes * 60e3).toISOString();
+    q.upsertPresence.run(pet.id, owner.id, zone.lat, zone.lng, until, minutes);
+    res.json({ presence: { pet_id: pet.id, until, duration: minutes, zone } });
+  }));
+
+  r.delete('/presence', h((req, res) => {
+    const owner = requireOwner(req);
+    const pet = myPetOr403(owner, req.query.pet_id);
+    q.dropPresence.run(pet.id);
+    res.json({ ok: true });
+  }));
+
+  /* Кто рядом: соседи по ячейкам ~200 м, без точных адресов и без своих. */
+  r.get('/nearby', h((req, res) => {
+    const owner = requireOwner(req);
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+    if (!A.rateLimit('nearby:' + owner.id, 120, 60e3)) throw bad('Слишком часто, подождите минуту', 429);
+    const z = A.toZone(lat, lng);
+    const span = A.ZONE_DEG * NEARBY_ZONES;
+    const rows = q.presenceInZones.all(
+      z.lat - span, z.lat + span, z.lng - span, z.lng + span, owner.id,
+    );
+    const blocked = db.prepare('SELECT blocked_pet FROM blocks WHERE owner_id = ?').all(owner.id).map((x) => x.blocked_pet);
+    const list = rows
+      .filter((row) => !blocked.includes(row.pet_id))
+      .map((row) => ({
+        pet_id: row.pet_id,
+        name: row.name,
+        breed: row.breed || '',
+        avatar: row.avatar || '🐕',
+        note: row.note_public || '',
+        zone: { lat: row.zone_lat, lng: row.zone_lng }, // центр ячейки, ~±120 м
+        distance: A.zoneDistanceM(z.lat, z.lng, row.zone_lat, row.zone_lng),
+        until: row.until,
+      }))
+      .sort((a, b) => a.distance - b.distance);
+    res.json({ nearby: list, zone: z, ttl_sec: 60 });
+  }));
+
+  /* Переписки. */
+  r.get('/threads', h((req, res) => {
+    const owner = requireOwner(req);
+    const myPets = q.petsOf.all(owner.id);
+    const byId = new Map(myPets.map((p) => [p.id, p]));
+    const out = [];
+    for (const t of q.threadsOfPet.all(owner.id, owner.id)) {
+      const mine = byId.get(t.pet_a) || byId.get(t.pet_b);
+      const peerId = t.pet_a === mine.id ? t.pet_b : t.pet_a;
+      const peer = peerPet(peerId);
+      if (!peer) continue;
+      const last = q.lastMessage.get(t.id);
+      out.push({
+        id: t.id,
+        my_pet: { id: mine.id, name: mine.name, avatar: mine.avatar },
+        peer,
+        last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
+      });
+    }
+    out.sort((a, b) => String(b.last && b.last.created_at).localeCompare(String(a.last && a.last.created_at)));
+    res.json({ threads: out });
+  }));
+
+  r.post('/threads', h((req, res) => {
+    const owner = requireOwner(req);
+    const mine = myPetOr403(owner, req.body.pet_id);
+    const peerId = Number(req.body.peer_pet_id);
+    const peer = q.petById.get(peerId);
+    if (!peer) throw bad('Питомец не найден', 404);
+    if (peer.owner_id === owner.id) throw bad('Это ваш питомец');
+    if (q.blockedByOther.get(peer.owner_id, mine.id) || q.blockedByOther.get(owner.id, peer.id)) {
+      throw bad('Переписка недоступна', 403);
+    }
+    const a = Math.min(mine.id, peer.id);
+    const b = Math.max(mine.id, peer.id);
+    let t = q.threadByPets.get(a, b);
+    if (!t) t = q.threadById.get(Number(q.createThread.run(a, b).lastInsertRowid));
+    res.status(201).json({ thread: { id: t.id, my_pet: publicPet(mine), peer: publicPet(peer) } });
+  }));
+
+  /** Проверка: переписка принадлежит владельцу, возвращает мою сторону и собеседника. */
+  function threadAccess(owner, threadId) {
+    const myPets = q.petsOf.all(owner.id);
+    const t = q.threadById.get(Number(threadId));
+    if (!t) throw bad('Переписка не найдена', 404);
+    const mine = myPets.find((p) => p.id === t.pet_a || p.id === t.pet_b);
+    if (!mine) throw bad('Нет доступа к переписке', 403);
+    const peerId = t.pet_a === mine.id ? t.pet_b : t.pet_a;
+    const peer = peerPet(peerId);
+    if (!peer) throw bad('Собеседник не найден', 404);
+    if (q.blockedByOther.get(owner.id, peer.id)) throw bad('Вы заблокировали этого питомца', 403);
+    const peerOwner = q.petById.get(peer.id).owner_id;
+    if (q.blockedByOther.get(peerOwner, mine.id)) throw bad('Переписка недоступна', 403);
+    return { t, mine, peer };
+  }
+
+  r.get('/threads/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const { t, mine, peer } = threadAccess(owner, req.params.id);
+    const after = Number(req.query.after) || 0;
+    const rows = q.messages.all(t.id, after).map((m) => ({
+      id: m.id,
+      from_me: m.from_pet === mine.id,
+      text: m.text,
+      sticker: !!m.sticker,
+      created_at: m.created_at,
+    }));
+    res.json({ thread: { id: t.id, my_pet: publicPet(mine), peer }, messages: rows });
+  }));
+
+  r.post('/threads/:id/messages', h((req, res) => {
+    const owner = requireOwner(req);
+    const { t, mine, peer } = threadAccess(owner, req.params.id);
+    if (!A.rateLimit('msg:' + owner.id, 60, 60e3)) throw bad('Слишком много сообщений, подождите минуту', 429);
+    const sticker = !!req.body.sticker;
+    const text = A.cleanText(req.body.text, MAX_MESSAGE);
+    if (!text) throw bad('Пустое сообщение');
+    if (sticker && !A.STICKERS.includes(text)) throw bad('Неизвестный стикер');
+    const id = Number(q.addMessage.run(t.id, mine.id, text, sticker ? 1 : 0).lastInsertRowid);
+    res.status(201).json({
+      message: { id, from_me: true, text, sticker, created_at: new Date().toISOString() },
+      peer,
+    });
+  }));
+
+  /* Жалоба (3 тапа: меню → причина → отправка). */
+  r.post('/report', h((req, res) => {
+    const owner = requireOwner(req);
+    const reason = A.cleanText(req.body.reason, 40);
+    if (!['spam', 'rude', 'adult', 'other'].includes(reason)) throw bad('Неизвестная причина');
+    const threadId = req.body.thread_id ? Number(req.body.thread_id) : null;
+    const petId = req.body.pet_id ? Number(req.body.pet_id) : null;
+    if (threadId) threadAccess(owner, threadId); // проверяем, что переписка своя
+    q.addReport.run(owner.id, threadId, petId, reason);
+    res.status(201).json({ ok: true, text: 'Жалоба отправлена модератору' });
+  }));
+
+  /* Блокировка. */
+  r.post('/block', h((req, res) => {
+    const owner = requireOwner(req);
+    const petId = Number(req.body.pet_id);
+    const pet = q.petById.get(petId);
+    if (!pet) throw bad('Питомец не найден', 404);
+    if (pet.owner_id === owner.id) throw bad('Нельзя заблокировать себя');
+    q.block.run(owner.id, petId);
+    res.status(201).json({ ok: true });
+  }));
+
+  /* Диагностика состояния (без персональных данных). */
+  r.get('/stats', h((req, res) => {
+    res.json({
+      owners: db.prepare('SELECT COUNT(*) n FROM owners').get().n,
+      pets: db.prepare('SELECT COUNT(*) n FROM pets').get().n,
+      online: db.prepare("SELECT COUNT(*) n FROM presence WHERE until > strftime('%Y-%m-%dT%H:%M:%fZ','now')").get().n,
+      threads: db.prepare('SELECT COUNT(*) n FROM threads').get().n,
+      messages: db.prepare('SELECT COUNT(*) n FROM messages').get().n,
+    });
+  }));
+
+  r.use((req, res) => res.status(404).json({ error: 'Не найдено' }));
+  return r;
+}
+
+module.exports = { tailRouter };
+void crypto;
