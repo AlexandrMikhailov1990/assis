@@ -253,6 +253,60 @@ function client(base) {
     r = await a('GET', `/threads/${threadId}?after=${lastId}`);
     ok(r.status === 200 && r.data.messages.length === 1 && r.data.messages[0].from_me === false, 'опрос «только новое» работает');
 
+    console.log('\nНепрочитанные и значок нового сообщения');
+    // Борис написал Ане — у Ани должен быть счётчик
+    r = await a('GET', '/inbox');
+    ok(r.status === 200 && r.data.unread >= 1, '/inbox показывает непрочитанное', r.data);
+    ok(r.data.items[0] && r.data.items[0].peer.name === 'Тофу', 'в /inbox есть собеседник', r.data.items && r.data.items[0]);
+    ok(r.data.items[0].last.text.length > 0, '/inbox отдаёт текст последнего сообщения для пуша', r.data.items && r.data.items[0].last);
+    r = await a('GET', '/threads');
+    const threadWithUnread = (r.data.threads || []).find((t) => t.unread > 0);
+    ok(!!threadWithUnread, 'непрочитанные есть в списке переписок', r.data.threads);
+    // отметка прочтения гасит счётчик
+    const lastMsgId = threadWithUnread.last.id;
+    r = await a('POST', `/threads/${threadWithUnread.id}/read`, { last_id: lastMsgId });
+    ok(r.status === 200 && r.data.unread === 0, 'прочтение сбрасывает счётчик', r.data);
+    r = await a('GET', '/inbox');
+    ok(r.data.unread === 0 && r.data.items.length === 0, '/inbox пуст после прочтения', r.data);
+    // новая отметка не откатывается назад
+    r = await a('POST', `/threads/${threadWithUnread.id}/read`, { last_id: 1 });
+    ok(r.status === 200 && r.data.unread === 0, 'старая отметка не перетирает новую', r.data);
+    // ответ Борису возвращает непрочитанное Борису, а не Ане
+    r = await a('POST', `/threads/${threadWithUnread.id}/messages`, { text: 'Мы у площадки' });
+    ok(r.status === 201, 'Аня ответила');
+    r = await b('GET', '/inbox');
+    ok(r.data.unread >= 2, 'у Бориса два непрочитанных от Ани', r.data);
+    r = await a('GET', '/inbox');
+    ok(r.data.unread === 0, 'у Ани своих сообщений в непрочитанных нет', r.data);
+    // чужой диалог нельзя отметить прочитанным
+    const stranger = client(baseMain);
+    r = await stranger('POST', '/auth/register', { nick: 'nosy', password: 'korgi2026', consent: true, pet: { name: 'Нос' } });
+    r = await stranger('POST', `/threads/${threadWithUnread.id}/read`, { last_id: 999 });
+    ok(r.status === 403, 'чужой диалог отметить прочитанным нельзя', r.data);
+    r = await stranger('GET', '/inbox');
+    ok(r.status === 200 && r.data.unread === 0, 'у постороннего чужих непрочитанных нет', r.data);
+
+    console.log('\nВосстановление по коду (почты у нас нет)');
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: 'aaaa-bbbb-cccc-dddd', password: 'newkorgi2026' });
+    ok(r.status === 401, 'неверный код восстановления отклонён', r.status);
+    r = await anon('POST', '/auth/recover', { nick: 'nobody-here', recovery_code: anyaCode, password: 'newkorgi2026' });
+    ok(r.status === 401, 'несуществующий ник отклонён тем же ответом', r.status);
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'short' });
+    ok(r.status === 400, 'короткий новый пароль отклонён', r.status);
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'newkorgi2026' });
+    ok(r.status === 200 && /^[a-z0-9]{4}-/.test(r.data.recovery_code || ''), 'пароль восстановлен по коду', r.data);
+    const anyaCode2 = r.data.recovery_code;
+    ok(anyaCode2 !== anyaCode, 'код восстановления сменился');
+    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'korgi2026' });
+    ok(r.status === 401, 'старый пароль больше не действует', r.status);
+    r = await client(baseMain)('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
+    ok(r.status === 200, 'вход с новым паролем');
+    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'korgi2026' });
+    ok(r.status === 401, 'старый код восстановления уже не работает', r.status);
+    // восстановление сбрасывает все сессии, включая тестовую Аню — входим заново
+    r = await a('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
+    ok(r.status === 200, 'сессия Ани обновлена после смены пароля');
+
     console.log('\nДоступ и безопасность');
     const c = client(baseMain);
     r = await c('POST', '/auth/register', { nick: 'vera', password: 'doberman2026', consent: true, pet: { name: 'Рекс' } });
@@ -278,27 +332,6 @@ function client(base) {
     ok(r.status === 201, 'Аня заблокировала Тофу');
     r = await a('GET', `/threads/${threadId}`);
     ok(r.status === 403, 'после блокировки переписка закрыта');
-
-    console.log('\nВосстановление по коду (почты у нас нет)');
-    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: 'aaaa-bbbb-cccc-dddd', password: 'newkorgi2026' });
-    ok(r.status === 401, 'неверный код восстановления отклонён', r.status);
-    r = await anon('POST', '/auth/recover', { nick: 'nobody-here', recovery_code: anyaCode, password: 'newkorgi2026' });
-    ok(r.status === 401, 'несуществующий ник отклонён тем же ответом', r.status);
-    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'short' });
-    ok(r.status === 400, 'короткий новый пароль отклонён', r.status);
-    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'newkorgi2026' });
-    ok(r.status === 200 && /^[a-z0-9]{4}-/.test(r.data.recovery_code || ''), 'пароль восстановлен по коду', r.data);
-    const anyaCode2 = r.data.recovery_code;
-    ok(anyaCode2 !== anyaCode, 'код восстановления сменился');
-    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'korgi2026' });
-    ok(r.status === 401, 'старый пароль больше не действует', r.status);
-    r = await client(baseMain)('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
-    ok(r.status === 200, 'вход с новым паролем');
-    r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: anyaCode, password: 'korgi2026' });
-    ok(r.status === 401, 'старый код восстановления уже не работает', r.status);
-    // восстановление сбрасывает все сессии, включая тестовую Аню — входим заново
-    r = await a('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
-    ok(r.status === 200, 'сессия Ани обновлена после смены пароля');
 
     console.log('\nПрава субъекта ПДн (152-ФЗ)');
     r = await a('GET', '/me');
@@ -341,7 +374,7 @@ function client(base) {
     ok(r.status === 200 && r.data.owner === null, 'после выхода — гость');
 
     r = await anon('GET', '/stats');
-    ok(r.status === 200 && r.data.owners === 4 && r.data.pets === 5 && r.data.messages === 4, 'счётчики базы', r.data);
+    ok(r.status === 200 && r.data.owners === 5 && r.data.pets === 6 && r.data.messages === 5, 'счётчики базы', r.data);
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
     failures += 1;
