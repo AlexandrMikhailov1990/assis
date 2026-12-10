@@ -341,6 +341,16 @@
       need();
       const lat = Number(qs.get('lat')), lng = Number(qs.get('lng'));
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw bad('Координаты вне диапазона');
+      // то же правило, что на сервере: смотреть соседей может только тот,
+      // кто сам открыт к компании
+      const mine = demo.myPets().map(p => p.id);
+      const open = s.presence.some(x => mine.includes(x.pet_id) && new Date(x.until) > new Date());
+      if (!open) {
+        const err = bad('Сначала включите «Открыт к компании» — тогда увидите, кто рядом', 403);
+        err.code = 'not_open';
+        throw err;
+      }
       const list = demoNeighbours(lat, lng).map(n => Object.assign(n, { demo_peer: true }));
       return { nearby: list, zone: toZone(lat, lng), ttl_sec: 60, demo: true };
     }

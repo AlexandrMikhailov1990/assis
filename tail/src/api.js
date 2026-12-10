@@ -69,6 +69,9 @@ const q = {
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
   dropPresence: db.prepare('DELETE FROM presence WHERE pet_id = ?'),
   presenceOf: db.prepare('SELECT * FROM presence WHERE pet_id = ?'),
+  openPresenceOfOwner: db.prepare(`SELECT * FROM presence p JOIN pets ON pets.id = p.pet_id
+    WHERE pets.owner_id = ? AND p.until > strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    ORDER BY p.until DESC LIMIT 1`),
   presenceInZones: db.prepare(`
     SELECT p.*, pets.name, pets.breed, pets.avatar, pets.color, pets.note_public, pets.owner_id AS pet_owner
     FROM presence p JOIN pets ON pets.id = p.pet_id
@@ -412,13 +415,23 @@ function tailRouter() {
     res.json({ ok: true });
   }));
 
-  /* Кто рядом: соседи по ячейкам ~200 м, без точных адресов и без своих. */
+  /* Кто рядом: соседи по ячейкам ~200 м, без точных адресов и без своих.
+     Смотреть соседей можно только тому, кто сам открыт к компании: иначе
+     список превращается в «кто где гуляет» для любого, кто зарегистрировался.
+     Заодно это отсекает сканирование карты перебором координат. */
   r.get('/nearby', h((req, res) => {
     const owner = requireOwner(req);
     const lat = Number(req.query.lat);
     const lng = Number(req.query.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw bad('Координаты вне диапазона');
     if (!A.rateLimit('nearby:' + owner.id, 120, 60e3)) throw bad('Слишком часто, подождите минуту', 429);
+    const open = q.openPresenceOfOwner.get(owner.id);
+    if (!open) {
+      const err = bad('Сначала включите «Открыт к компании» — тогда увидите, кто рядом', 403);
+      err.code = 'not_open';
+      throw err;
+    }
     const z = A.toZone(lat, lng);
     const span = A.ZONE_DEG * NEARBY_ZONES;
     const rows = q.presenceInZones.all(

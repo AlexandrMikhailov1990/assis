@@ -198,6 +198,27 @@ function client(base) {
     r = await a('GET', '/nearby?lat=55.90&lng=37.30');
     ok(r.status === 200 && r.data.nearby.length === 0, 'в другом районе соседей нет');
 
+    // Смотреть соседей можно только тому, кто сам открыт к компании:
+    // иначе любой зарегистрированный мог бы перебором координат узнать, кто где гуляет.
+    const spy = client(baseMain);
+    r = await spy('POST', '/auth/register', { nick: 'spy', password: 'korgi2026', consent: true, pet: { name: 'Шпик' } });
+    ok(r.status === 201, 'третий аккаунт создан');
+    r = await spy('GET', '/nearby?lat=55.7353&lng=37.5839');
+    ok(r.status === 403 && /Открыт к компании/.test(r.data.error), 'без своего статуса соседей не показываем', r.data);
+    r = await spy('POST', '/presence', { pet_id: r.data.pet_id, lat: 55.7353, lng: 37.5839, minutes: 30 });
+    // у гостя нет pet_id — берём своего питомца из /me
+    r = await spy('GET', '/me');
+    const spyPet = r.data.pets[0].id;
+    r = await spy('POST', '/presence', { pet_id: spyPet, lat: 55.7353, lng: 37.5839, minutes: 30 });
+    ok(r.status === 200, 'включил статус сам');
+    r = await spy('GET', '/nearby?lat=55.7353&lng=37.5839');
+    ok(r.status === 200 && r.data.nearby.length >= 1, 'после включения статуса соседи видны', r.data.nearby);
+    r = await spy('GET', '/nearby?lat=999&lng=37.5');
+    ok(r.status === 400, 'координаты вне диапазона отклонены', r.data);
+    // вернуть Бориса и Аню в игру для следующих проверок
+    r = await a('POST', '/presence', { pet_id: anyaPet, lat: 55.73531, lng: 37.58389, minutes: 30 });
+    ok(r.status === 200, 'статус Ани восстановлен');
+
     console.log('\nПереписка');
     r = await a('POST', '/threads', { pet_id: anyaPet, peer_pet_id: borisPet });
     ok(r.status === 201 && r.data.thread.id, 'переписка создана');
@@ -320,7 +341,7 @@ function client(base) {
     ok(r.status === 200 && r.data.owner === null, 'после выхода — гость');
 
     r = await anon('GET', '/stats');
-    ok(r.status === 200 && r.data.owners === 3 && r.data.pets === 4 && r.data.messages === 4, 'счётчики базы', r.data);
+    ok(r.status === 200 && r.data.owners === 4 && r.data.pets === 5 && r.data.messages === 4, 'счётчики базы', r.data);
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
     failures += 1;

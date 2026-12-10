@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-11.6';
+  const BUILD = '2026-12-11.7';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -30,7 +30,7 @@
 
 
   /* ---------------- геолокация ---------------- */
-  const GEO = { real: false, status: 'idle', accuracy: null, at: 0, watchId: null, error: '' };
+  const GEO = { real: false, status: 'idle', accuracy: null, at: 0, watchId: null, error: '', zone: '', presenceAt: 0 };
 
   const geoFmt = (v) => v.toFixed(5).replace('.', ',');
 
@@ -62,6 +62,20 @@
     GEO.at = Date.now();
     GEO.error = '';
     if (S.settings.geo != null ? !S.settings.geo : false) return;
+    // переезд в другую ячейку: соседи вокруг изменились — обновляем список
+    const z = window.TailApi ? window.TailApi.toZone(lat, lng) : null;
+    const nowZone = z ? z.lat + ',' + z.lng : '';
+    const moved = !!GEO.zone && GEO.zone !== nowZone;
+    GEO.zone = nowZone;
+    if (moved && relay.owner && isNearbyOn()) {
+      // зона в статусе «рядом» должна ехать за человеком, а не застывать
+      // на точке включения; обновляем не чаще раза в 30 секунд
+      if (!GEO.presenceAt || Date.now() - GEO.presenceAt > 30000) {
+        GEO.presenceAt = Date.now();
+        syncPresenceOnServer(S.nearbyDuration);
+      }
+      fetchNearby(true);
+    }
     const label = ($('#map-location') || {}).textContent;
     const place = directionName(lat, lng);
     if ($('#map-location')) $('#map-location').textContent = place;
@@ -99,6 +113,7 @@
         : 'Не удалось определить местоположение. Пока показываем демо-район.';
     setGeoStatus(msg, 'err');
     syncGeoRow();
+    try { renderNearby(); } catch (e) {} // экран «Рядом» объясняет, что нужна геолокация
     if ($('#map-location')) $('#map-location').textContent = 'Демо-район · Хамовники';
     if (err && err.code === 1 && !S.settings.geoAsked) {
       S.settings.geoAsked = true; store.save();
@@ -117,6 +132,7 @@
       setGeoStatus('Геолокация работает только по HTTPS. Откройте приложение по защищённой ссылке.', 'err');
       return;
     }
+    GEO.status = 'loading';
     setGeoStatus(o.silent ? 'Уточняем местоположение…' : 'Запрашиваем доступ к геолокации…');
     navigator.geolocation.getCurrentPosition(
       pos => applyPosition(pos, 'single'),
@@ -1274,6 +1290,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   function syncPresenceOnServer(minutes) {
     const pid = petIdOnServer();
     if (!relay.owner || !pid) return Promise.resolve(false);
+    if (minutes && !GEO.real) {
+      // без GPS координаты — демо-район: публиковать чужой адрес нельзя,
+      // поэтому сначала просим геолокацию
+      if (askGeoForNearby()) return syncAfterGeoOnFix();
+      toast('Не удалось определить местоположение — включите геолокацию, чтобы соседи видели вашу зону', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+      S.nearbyUntil = 0; store.save(); renderNearby();
+      return Promise.resolve(false);
+    }
     if (!minutes) {
       return API.closeNearby(pid).then(() => { const pet = serverPet(pid); if (pet) pet.presence = null; }).catch(() => false);
     }
@@ -1286,6 +1310,31 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         return fetchNearby(true);
       })
       .catch(err => { toast(err.message || 'Не удалось включить статус', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); return false; });
+  }
+
+  /** Просим геолокацию и, когда она появится, включаем статус. */
+  function askGeoForNearby() {
+    if (!('geolocation' in navigator)) return false;
+    if (GEO.status === 'error' && GEO.error === 'denied') return false; // запрет: ждать нечего
+    if (!GEO.real) askGeo({ silent: true });
+    return true;
+  }
+  /** Ждём первый реальный GPS-фикс и только потом публикуем зону (не дольше 12 с). */
+  function syncAfterGeoOnFix() {
+    const started = Date.now();
+    const tick = setInterval(() => {
+      if (GEO.real) {
+        clearInterval(tick);
+        syncPresenceOnServer(S.nearbyDuration || 30);
+        return;
+      }
+      if (Date.now() - started > 12000) {
+        clearInterval(tick);
+        S.nearbyUntil = 0; store.save(); renderNearby();
+        toast('Геолокация не отвечает — статус не включён. Точный адрес без GPS отправить нельзя', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+      }
+    }, 400);
+    return Promise.resolve(false);
   }
 
   /** Соседи: у сервера — живые владельцы, в демо — соседи из демо-набора. */
@@ -1313,7 +1362,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     store.save();
     syncPresenceOnServer(min);
     renderNearby(); syncMap();
-    if (min) toast(`Открыт к компании на ${min} минут · видна только зона 200 м`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-nearby' });
+    if (min) toast(`Открыт к компании на ${min} минут · соседи видят только зону ~200 м`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-nearby' });
     else toast('Статус скрыт', { icon: 'eyeoff', stack: '#toast-stack-nearby' });
   }
 
@@ -1321,9 +1370,22 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!relay.owner) return Promise.resolve();
     if (!force && relay.lastNearbyAt && Date.now() - relay.lastNearbyAt < 4000) return Promise.resolve();
     relay.lastNearbyAt = Date.now();
+    if (!GEO.real) return Promise.resolve(); // без GPS сравнивать не с чем
     return API.nearby(USER.lat, USER.lng)
       .then(res => { relay.nearby = res.nearby || []; renderNearby(); syncMap(); })
-      .catch(() => {});
+      .catch(() => { relay.nearby = []; });
+  }
+
+  /** Расстояние между центрами ячеек — приблизительное, «0 м» было бы обманом. */
+  function zoneLabel(m) {
+    const d = Math.max(0, Math.round(Number(m) || 0));
+    if (d < 120) return 'та же зона';
+    if (d < 950) return '~' + (Math.round(d / 50) * 50) + ' м';
+    return '~' + (Math.round(d / 100) / 10).toString().replace('.', ',') + ' км';
+  }
+  function zoneHint(m) {
+    const d = Math.max(0, Math.round(Number(m) || 0));
+    return d < 950 ? '±200 м' : 'соседняя';
   }
 
   function renderNearby() {
@@ -1334,14 +1396,23 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#nearby-text').textContent = !relay.owner
       ? 'Войдите в аккаунт, чтобы соседи видели вас и можно было написать друг другу.'
       : on
-        ? 'Соседи видят приблизительную зону и аватар. Точный адрес скрыт.'
+        ? (GEO.real
+          ? 'Соседи видят приблизительную зону и аватар. Точный адрес скрыт.'
+          : (GEO.status === 'error'
+            ? 'Без геолокации статус «рядом» включить нельзя: иначе на карте оказался бы чужой адрес. Разрешите доступ и попробуйте снова.'
+            : 'Уточняем местоположение — статус включится сам, как только появится GPS.'))
         : 'Включите «Открыт к компании», чтобы увидеть собак поблизости. Точный адрес не виден никому.';
     $('#nearby-timer').classList.toggle('hidden', !on);
     $('#nearby-durations').querySelectorAll('.seg').forEach(s => s.classList.toggle('active', Number(s.dataset.min) === (on ? S.nearbyDuration : 0)));
     renderThreadBadge();
     const list = $('#nearby-list');
     if (!on) {
-      list.innerHTML = '<p class="empty-note">Включите статус, чтобы увидеть, кто гуляет рядом.<br>Радиус 500 м · без точных адресов</p>';
+      list.innerHTML = '<p class="empty-note">Включите статус, чтобы увидеть, кто гуляет рядом.<br>Соседи в радиусе ~500 м · без точных адресов</p>';
+    } else if (!GEO.real && relay.owner) {
+      // без GPS координаты — демо-район: чужие зоны смотреть нельзя
+      list.innerHTML = '<p class="empty-note">Нужна геолокация: соседи видны только тем, кто отметился рядом.<br><button class="btn-ghost" id="btn-nearby-geo">Разрешить геолокацию</button></p>';
+      const g = $('#btn-nearby-geo');
+      if (g) g.addEventListener('click', () => { askGeo(); });
     } else {
       const dogs = neighbourRows();
       if (!dogs.length) {
@@ -1351,7 +1422,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
           <div class="dog-row">
             <span class="dog-avatar" style="background:#3C8DFF22">${n.avatar || '🐕'}</span>
             <div class="dog-main"><b>${n.name}</b><small>${n.breed || 'Собака'} · ${n.note || 'гуляет рядом'}</small></div>
-            <div class="dog-zone"><b>${n.distance > 0 ? '~' + n.distance + ' м' : 'та же зона'}</b><small>±200 м</small></div>
+            <div class="dog-zone"><b>${zoneLabel(n.distance)}</b><small>${zoneHint(n.distance)}</small></div>
             ${n.demo_peer && !API.isDemo
               ? '<span class="demo-pill" title="Сосед из демо-набора">демо</span>'
               : `<button class="chat-btn" data-chat-pet="${n.pet_id}" aria-label="Написать"><svg><use href="#i-send"/></svg></button>`}
@@ -1370,7 +1441,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
 
   function updateNearbyTimer() {
-    if (!isNearbyOn()) { if (S.nearbyUntil) { S.nearbyUntil = 0; store.save(); syncPresenceOnServer(0); } return; }
+    if (!isNearbyOn()) {
+      if (S.nearbyUntil) {
+        S.nearbyUntil = 0; store.save(); syncPresenceOnServer(0);
+        // статус истёк — перерисовываем экран, иначе он продолжает врать
+        renderNearby(); syncMap();
+      }
+      return;
+    }
     const left = S.nearbyUntil - Date.now();
     $('#nearby-timer').textContent = String(Math.floor(left / 60000)).padStart(2, '0') + ':' + String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
     if (left <= 0) { S.nearbyUntil = 0; store.save(); syncPresenceOnServer(0); renderNearby(); syncMap(); }
