@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-10.4';
+  const BUILD = '2026-12-10.5';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -335,6 +335,33 @@
 
   /* ---------------- карта ---------------- */
   const map = new M.MapView($('#map-canvas'), { interactive: true, pins: true, scale: 'top' });
+  map.onTileOk = () => { document.querySelectorAll('.map-tile-warn').forEach(el => el.remove()); };
+
+  map.onTileStats = st => {
+    const box = $('#map-diag');
+    if (box && !box.classList.contains('hidden') && window.TailMap.TILES.providers[S.settings.basemap]) {
+      const prov = window.TailMap.TILES.providers[S.settings.basemap];
+      const host = prov.hosts ? prov.hosts[st.host] || prov.hosts[0] : '';
+      box.querySelector('[data-diag="tiles"]').textContent = `${st.ok} ок / ${st.err} ошибок`;
+      box.querySelector('[data-diag="host"]').textContent = host.replace('https://', '');
+    }
+  };
+
+  let tileFallbackTimer = null;
+  function scheduleTileFallback() {
+    clearTimeout(tileFallbackTimer);
+    tileFallbackTimer = setTimeout(() => {
+      const st = (map.tileStats || { ok: 0, err: 0 });
+      if (S.settings.basemap === 'osm' && st.ok === 0 && st.err > 0 && !S.settings.tileFallbackShown) {
+        S.settings.tileFallbackShown = true; store.save();
+        S.settings.basemap = 'demo'; store.save();
+        applyBasemap(true);
+        updateBasemapLabel();
+        toast('Карта недоступна в вашей сети — включили демо-схему района. Метки и треки работают.', { icon: 'warn', kind: 'warn', time: 6000 });
+      }
+    }, 4500);
+  }
+
   map.onTileError = () => {
     // один битый тайл не должен закрывать всю карту: показываем мягкую плашку
     const holder = $('#screen-map');
@@ -342,6 +369,7 @@
       const hint = document.createElement('div');
       hint.className = 'map-tile-warn';
       hint.textContent = 'Карта не загрузилась — проверьте интернет';
+      hint.dataset.born = String(Date.now());
       holder.appendChild(hint);
       setTimeout(() => hint.remove(), 6000);
     }
@@ -407,6 +435,7 @@
     if (wdMap) wdMap.setTiles(provider, key);
     updateAttrib();
     updateBasemapLabel();
+    if (id !== 'demo') scheduleTileFallback();
     if (!silent) {
       const label = provider.id === 'demo' ? 'Демо-схема района' : provider.name;
       toast(`Подложка: ${label}`, { icon: provider.id === 'demo' ? 'route' : 'layers', kind: 'ok', stack: '#toast-stack' });
@@ -531,6 +560,52 @@
 
   $('#btn-basemap').addEventListener('click', openBasemap);
   $('#btn-basemap-pill').addEventListener('click', openBasemap);
+  $('#set-diag-row').addEventListener('click', () => {
+    closeModal('modal-settings');
+    const box = $('#map-diag');
+    if (!box) return;
+    box.classList.remove('hidden');
+    runDiag();
+  });
+  $('#diag-retry').addEventListener('click', () => {
+    const box = $('#map-diag');
+    if (box) box.classList.add('hidden');
+    if (S.settings.basemap === 'demo') { S.settings.basemap = 'osm'; store.save(); }
+    S.settings.tileFallbackShown = false;
+    map._tileFailShown = false;
+    map._tileSig = '';
+    applyBasemap(true);
+    updateBasemapLabel();
+    setTimeout(() => { const b = $('#map-diag'); if (b) { b.classList.remove('hidden'); runDiag(); } }, 3000);
+  });
+
+  function runDiag() {
+    const box = $('#map-diag');
+    if (!box) return;
+    const prov = M.TILES.providers[S.settings.basemap] || M.TILES.providers.demo;
+    const st = map.tileStats || { ok: 0, err: 0, host: 0 };
+    box.querySelector('[data-diag="tiles"]').textContent = `${st.ok} ок / ${st.err} ошибок`;
+    box.querySelector('[data-diag="host"]').textContent = prov.hosts ? prov.hosts[st.host || 0].replace('https://', '') : 'демо-схема';
+    const net = box.querySelector('[data-diag="net"]');
+    net.textContent = navigator.onLine ? 'онлайн' : 'нет сети';
+    // реально проверяем доступность серверов тайлов
+    if (prov.hosts) {
+      const z = 13, x = 4960, y = 2550;
+      const checks = prov.hosts.map(h => new Promise(res => {
+        const img = new Image();
+        const t = setTimeout(() => res([h, 'таймаут']), 6000);
+        img.onload = () => { clearTimeout(t); res([h, 'ok']); };
+        img.onerror = () => { clearTimeout(t); res([h, 'недоступен']); };
+        img.src = prov.url(z, x, y, h);
+      }));
+      Promise.all(checks).then(rows => {
+        const okHost = rows.find(r => r[1] === 'ok');
+        net.textContent = rows.map(r => r[0].replace('https://', '').replace(/\/.*/, '') + ': ' + r[1]).join(' · ').slice(0, 120);
+        box.dataset.ok = okHost ? '1' : '0';
+      });
+    }
+  }
+
   $('#set-geo-row').addEventListener('click', () => {
     if (GEO.status === 'error' || GEO.status === 'idle') { askGeo(); startGeoWatch(); return; }
     askGeo();
