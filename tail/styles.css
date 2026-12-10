@@ -21,6 +21,9 @@
   --shadow-lg: 0 18px 48px -18px rgba(21, 36, 29, .45);
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* Видимая часть экрана и её верх. Считает JS по visualViewport: на iPhone
+     клавиатура не меняет innerHeight и dvh, уменьшается только visualViewport. */
+  --vv-top: 0px;
   --tabbar-h: 62px;
   --font: "Manrope", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
@@ -566,8 +569,16 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   backdrop-filter: blur(3px); opacity: 0; pointer-events: none; transition: opacity .25s;
 }
 .scrim.on { opacity: 1; pointer-events: auto; }
+/* Модальный слой занимает ровно видимую часть экрана, а не весь layout
+   viewport: при открытой клавиатуре карточка остаётся над ней, и поле ввода
+   чата не уезжает вниз. Размеры приходят из --vv-top / --vvh (JS по
+   visualViewport), поэтому не нужно двигать ничего inline-стилями. */
 .modal {
-  position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center;
+  position: fixed; left: 0; right: 0; z-index: 50;
+  top: var(--vv-top, 0px);
+  height: var(--vvh, 100dvh);
+  bottom: auto;
+  display: flex; align-items: flex-end; justify-content: center;
   opacity: 0; pointer-events: none; transition: opacity .22s;
 }
 .modal.on { opacity: 1; pointer-events: auto; }
@@ -970,7 +981,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .friend-add span { font-size: 15px; line-height: 1; }
 
 /* Кабинет «Люди» */
-#modal-people .modal-card { max-height: 92vh; overflow-y: auto; }
+#modal-people .modal-card { max-height: calc(var(--vvh, 92vh) - 12px); overflow-y: auto; }
 .people-search-form {
   display: flex; align-items: center; gap: 9px; padding: 10px 12px; margin: 4px 0 6px;
   border-radius: 15px; background: var(--bg-soft); border: 1.5px solid var(--line);
@@ -1093,9 +1104,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 #modal-chat { align-items: flex-end; }
 #modal-chat .modal-card.chat-card {
   display: flex; flex-direction: column;
-  /* Высота — от видимой области (--vvh обновляет JS по visualViewport):
-     при открытой клавиатуре чат ужимается, а не уезжает под неё.
-     Без --vvh работает прежний вариант — 92% высоты приложения. */
+  /* Высота — от видимой области (--vvh): при клавиатуре чат ужимается,
+     лента прокручивается, шапка и поле ввода остаются в кадре. */
   height: calc(var(--vvh, 92vh) - 8px);
   max-height: calc(var(--vvh, 92vh) - 8px);
   overflow: hidden;
@@ -1167,10 +1177,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   width: 100%;
   /* и высота приложения (--app-h, живая — по visualViewport), и видимая часть
      экрана: при открытой клавиатуре карточка ужимается по меньшей из них */
-  /* --vvh — видимая часть экрана, включая открытую клавиатуру: карточка
-     ужимается по ней и никогда не уезжает под клавиатуру. На широких экранах
-     это ещё и высота рамки приложения (--app-h), т.к. JS считает обе от
-     visualViewport. */
+  /* Модалка уже равна видимой части экрана — карточка не может выйти за неё */
   max-height: calc(var(--vvh, 100dvh) - var(--safe-top, 0px) - 6px);
 }
 @media (min-width: 520px) {
