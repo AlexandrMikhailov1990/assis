@@ -1,7 +1,7 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v25';
+const CACHE = 'tail-nearby-v26';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './map.js', './api.js', './app.js',
@@ -51,6 +51,84 @@ self.addEventListener('fetch', event => {
     caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
     return res;
   })));
+});
+
+/* ---------- уведомления о новых сообщениях ---------- */
+
+// клик по уведомлению: фокусируем открытое приложение или открываем его
+self.addEventListener('notificationclick', event => {
+  const data = (event.notification && event.notification.data) || {};
+  event.notification.close();
+  event.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const url = new URL(data.url || './', self.location.href).href;
+    for (const c of all) {
+      if (c.url.startsWith(new URL('./', self.location.href).href)) {
+        await c.focus();
+        try { c.postMessage({ type: 'tail-open-thread', thread_id: data.thread_id }); } catch {}
+        return;
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(url);
+  })());
+});
+
+/*
+ * Фоновая проверка непрочитанных. Браузер вызывает это редко и без гарантий
+ * (Periodic Background Sync есть не везде), поэтому это дополнение к опросу
+ * со страницы, а не замена. Персональных данных не сохраняем: только id
+ * последнего сообщения, чтобы не показывать одно и то же дважды.
+ */
+const SEEN_KEY = 'tail-sw-seen-v1';
+
+async function checkInbox() {
+  let res;
+  try {
+    res = await fetch('/api/inbox', { credentials: 'same-origin', cache: 'no-store' });
+  } catch (e) { return; }
+  if (!res.ok) return; // не вошли или нет сети — молча выходим
+  let data;
+  try { data = await res.json(); } catch (e) { return; }
+  const cache = await caches.open(CACHE);
+  const seenRes = await cache.match(SEEN_KEY);
+  let seen = {};
+  try { seen = seenRes ? await seenRes.json() : {}; } catch (e) { seen = {}; }
+  let changed = false;
+  for (const item of data.items || []) {
+    if (!item.last) continue;
+    if ((seen[item.thread_id] || 0) >= item.last.id) continue;
+    seen[item.thread_id] = item.last.id;
+    changed = true;
+    const title = (item.peer && item.peer.avatar ? item.peer.avatar + ' ' : '') + ((item.peer && item.peer.name) || 'Сосед');
+    const body = item.unread > 1 ? item.last.text + ' (+' + (item.unread - 1) + ')' : item.last.text;
+    await self.registration.showNotification(title, {
+      body,
+      tag: 'tail-msg-' + item.thread_id,
+      data: { type: 'tail-message', thread_id: item.thread_id, url: self.registration.scope + '#nearby' },
+      icon: 'assets/icon-192.png',
+      badge: 'assets/icon-192.png',
+      renotify: true,
+    });
+  }
+  if (changed) {
+    await cache.put(SEEN_KEY, new Response(JSON.stringify(seen), { headers: { 'Content-Type': 'application/json' } }));
+  }
+}
+
+self.addEventListener('periodicsync', event => {
+  if (event.tag === 'tail-inbox') event.waitUntil(checkInbox());
+});
+self.addEventListener('sync', event => {
+  if (event.tag === 'tail-inbox') event.waitUntil(checkInbox());
+});
+self.addEventListener('push', event => {
+  // серверного пуша у нас нет; если он появится — показываем аккуратно
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch (e) {}
+  event.waitUntil(self.registration.showNotification(payload.title || 'Хвост Рядом', {
+    body: payload.body || 'Новое сообщение', tag: payload.tag || 'tail-msg', data: payload.data || {},
+    icon: 'assets/icon-192.png',
+  }));
 });
 
 // страница может спросить версию SW

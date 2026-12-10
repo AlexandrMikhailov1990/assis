@@ -143,6 +143,23 @@
     };
   }
 
+  /** Непрочитанные в демо: читаем отметки из состояния демо-«сервера». */
+  function demoUnread(s, mine) {
+    const reads = s.reads || {};
+    const out = [];
+    s.threads.forEach(t => {
+      if (!mine.some(p => p.id === t.pet_a || p.id === t.pet_b)) return;
+      const lastRead = reads[t.id] || 0;
+      // в демо сообщения «соседа» хранятся с from_pet = 0, мои — с id питомца
+      const mineIds = mine.map(p => p.id);
+      const msgs = s.messages.filter(m => m.thread_id === t.id && !mineIds.includes(m.from_pet) && m.id > lastRead);
+      if (!msgs.length) return;
+      const last = s.messages.filter(m => m.thread_id === t.id).slice(-1)[0];
+      out.push({ thread_id: t.id, peer: t.peer, unread: msgs.length, last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null });
+    });
+    return out;
+  }
+
   function demoApi(method, path, body) {
     const s = demo.load();
     const qs = path.includes('?') ? new URLSearchParams(path.slice(path.indexOf('?') + 1)) : new URLSearchParams();
@@ -362,9 +379,11 @@
         const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);
         const peer = t.peer;
         const last = s.messages.filter(m => m.thread_id === t.id).slice(-1)[0] || null;
+        const u = demoUnread(s, mine).find(x => x.thread_id === t.id);
         return {
           id: t.id, my_pet: { id: my.id, name: my.name, avatar: my.avatar }, peer,
           last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
+          unread: u ? u.unread : 0,
         };
       });
       out.sort((a, b) => String(b.last && b.last.created_at).localeCompare(String(a.last && a.last.created_at)));
@@ -389,7 +408,31 @@
       return { thread: { id: t.id, my_pet: { id: mine.id, name: mine.name, avatar: mine.avatar }, peer: t.peer }, demo: true };
     }
 
-    let m = route.match(/^\/threads\/(\d+)$/);
+    // отметка прочтения и лёгкий опрос непрочитанных — как на сервере
+    let m = route.match(/^\/threads\/(\d+)\/read$/);
+    if (m && method === 'POST') {
+      need();
+      const id = Number(m[1]);
+      const mine = demo.myPets();
+      const t = s.threads.find(x => x.id === id && mine.some(p => p.id === x.pet_a || p.id === x.pet_b));
+      if (!t) throw bad('Нет доступа к переписке', 403);
+      const all = s.messages.filter(x => x.thread_id === id);
+      const lastId = all.length ? all[all.length - 1].id : 0;
+      s.reads = s.reads || {};
+      s.reads[id] = Math.max(s.reads[id] || 0, Math.min(Number(body.last_id) || 0, lastId));
+      demo.save();
+      const un = demoUnread(s, mine);
+      return { ok: true, last_id: s.reads[id], unread: un.reduce((n, x) => n + x.unread, 0), demo: true };
+    }
+
+    if (route === '/inbox' && method === 'GET') {
+      need();
+      const mine = demo.myPets();
+      const items = demoUnread(s, mine);
+      return { unread: items.reduce((n, i) => n + i.unread, 0), items, demo: true };
+    }
+
+    m = route.match(/^\/threads\/(\d+)$/);
     if (m && method === 'GET') {
       need();
       const id = Number(m[1]);
@@ -506,6 +549,8 @@
     startThread: (petId, peerPetId) => call('POST', '/threads', { pet_id: petId, peer_pet_id: peerPetId }),
     thread: (id, after) => call('GET', `/threads/${id}${after ? '?after=' + after : ''}`),
     send: (id, text, sticker) => call('POST', `/threads/${id}/messages`, { text, sticker: !!sticker }),
+    markRead: (id, lastId) => call('POST', `/threads/${id}/read`, { last_id: lastId }),
+    inbox: () => call('GET', '/inbox'),
     consent: version => call('POST', '/auth/consent', { version }),
     myData: () => call('GET', '/my-data'),
     deleteAccount: password => call('POST', '/account/delete', { password }),

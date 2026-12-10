@@ -113,6 +113,17 @@ CREATE TABLE IF NOT EXISTS reports (
   created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 
+-- Отметки прочтения: до какого сообщения владелец прочитал диалог. Нужны,
+-- чтобы считать непрочитанные на сервере (значок в приложении и пуш должны
+-- появляться на любом устройстве, а не только там, где открывали чат).
+CREATE TABLE IF NOT EXISTS reads (
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  thread_id  INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+  last_id    INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (owner_id, thread_id)
+);
+
 -- Блокировки: после блокировки переписка недоступна в обе стороны.
 CREATE TABLE IF NOT EXISTS blocks (
   owner_id    INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,

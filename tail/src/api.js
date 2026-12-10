@@ -17,6 +17,8 @@
  *   GET  /threads        — список переписок с последним сообщением
  *   POST /threads        — начать переписку с питомцем соседа
  *   GET  /threads/:id    — сообщения (с ?after=id — только новые)
+ *   POST /threads/:id/read — отметка прочтения (для значка и пуша)
+ *   GET  /inbox          — счётчики непрочитанных для значка и уведомлений
  *   POST /threads/:id/messages — отправить текст или стикер
  *   POST /report         — жалоба на переписку/питомца
  *   POST /block          — заблокировать питомца
@@ -105,6 +107,21 @@ const q = {
        OR t.pet_b IN (SELECT id FROM pets WHERE owner_id = ?)`),
   threadMessages: db.prepare('SELECT id, from_pet, text, sticker, created_at FROM messages WHERE thread_id = ? ORDER BY id'),
   myReports: db.prepare('SELECT reason, thread_id, pet_id, created_at FROM reports WHERE owner_id = ? ORDER BY id'),
+
+  // непрочитанные: сообщения не от меня новее моей отметки прочтения в этом диалоге
+  unreadByThread: db.prepare(`SELECT m.thread_id AS thread_id, COUNT(*) AS n, MAX(m.id) AS last_id
+    FROM messages m
+    JOIN threads t ON t.id = m.thread_id
+    LEFT JOIN reads r ON r.thread_id = m.thread_id AND r.owner_id = ?
+    WHERE (t.pet_a IN (SELECT id FROM pets WHERE owner_id = @owner)
+        OR t.pet_b IN (SELECT id FROM pets WHERE owner_id = @owner))
+      AND m.from_pet IN (SELECT id FROM pets WHERE owner_id != @owner)
+      AND m.id > COALESCE(r.last_id, 0)
+    GROUP BY m.thread_id`),
+  markRead: db.prepare(`INSERT INTO reads (owner_id, thread_id, last_id) VALUES (?, ?, ?)
+    ON CONFLICT(owner_id, thread_id) DO UPDATE SET
+      last_id = MAX(last_id, excluded.last_id),
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
 
   purgeMessages: db.prepare('DELETE FROM messages WHERE created_at < ?'),
   purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
@@ -205,6 +222,17 @@ function myPetOr403(owner, petId) {
   if (!pet) throw bad('Питомец не найден', 404);
   if (pet.owner_id !== owner.id) throw bad('Это не ваш питомец', 403);
   return pet;
+}
+
+/** Непрочитанные по диалогам: { [thread_id]: { n, last_id } } */
+function unreadMap(ownerId) {
+  const out = {};
+  for (const row of q.unreadByThread.all(ownerId, { owner: ownerId })) out[row.thread_id] = { n: row.n, last_id: row.last_id };
+  return out;
+}
+function unreadTotal(ownerId) {
+  const rows = q.unreadByThread.all(ownerId, { owner: ownerId });
+  return rows.reduce((sum, r) => sum + r.n, 0);
 }
 
 /** Детали чужого питомца для переписки: только витрина. */
@@ -459,6 +487,7 @@ function tailRouter() {
     const owner = requireOwner(req);
     const myPets = q.petsOf.all(owner.id);
     const byId = new Map(myPets.map((p) => [p.id, p]));
+    const unread = unreadMap(owner.id);
     const out = [];
     for (const t of q.threadsOfPet.all(owner.id, owner.id)) {
       const mine = byId.get(t.pet_a) || byId.get(t.pet_b);
@@ -471,6 +500,8 @@ function tailRouter() {
         my_pet: { id: mine.id, name: mine.name, avatar: mine.avatar },
         peer,
         last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
+        // сколько в диалоге не прочитано (по отметкам на сервере, а не в браузере)
+        unread: (unread[String(t.id)] || unread[t.id] || {}).n || 0,
       });
     }
     out.sort((a, b) => String(b.last && b.last.created_at).localeCompare(String(a.last && a.last.created_at)));
@@ -512,6 +543,16 @@ function tailRouter() {
     return { t, mine, peer };
   }
 
+  /* Отметка прочтения: клиент сам решает, когда чат действительно прочитан. */
+  r.post('/threads/:id/read', h((req, res) => {
+    const owner = requireOwner(req);
+    const { t } = threadAccess(owner, req.params.id);
+    const last = q.lastMessage.get(t.id);
+    const id = Math.max(0, Math.min(Number(req.body.last_id) || 0, last ? last.id : 0));
+    q.markRead.run(owner.id, t.id, id);
+    res.json({ ok: true, last_id: id, unread: unreadTotal(owner.id) });
+  }));
+
   r.get('/threads/:id', h((req, res) => {
     const owner = requireOwner(req);
     const { t, mine, peer } = threadAccess(owner, req.params.id);
@@ -539,6 +580,37 @@ function tailRouter() {
       message: { id, from_me: true, text, sticker, created_at: new Date().toISOString() },
       peer,
     });
+  }));
+
+  /*
+   * Лёгкий опрос «есть ли новое»: отдаёт только счётчики и последнее сообщение
+   * (текст + от кого), чтобы приложение могло показать значок и пуш, не
+   * выгружая всю переписку каждые 12 секунд.
+   */
+  r.get('/inbox', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.rateLimit('inbox:' + owner.id, 240, 60e3)) throw bad('Слишком часто, подождите минуту', 429);
+    const unread = unreadMap(owner.id);
+    const threads = q.threadsOfPet.all(owner.id, owner.id);
+    const items = [];
+    for (const t of threads) {
+      const u = unread[String(t.id)] || unread[t.id];
+      if (!u || !u.n) continue;
+      const mine = q.petsOf.all(owner.id).find((p) => p.id === t.pet_a || p.id === t.pet_b);
+      if (!mine) continue;
+      const peerId = t.pet_a === mine.id ? t.pet_b : t.pet_a;
+      const peer = peerPet(peerId);
+      if (!peer) continue;
+      const last = q.lastMessage.get(t.id);
+      items.push({
+        thread_id: t.id,
+        peer: { id: peer.id, name: peer.name, avatar: peer.avatar },
+        unread: u.n,
+        last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
+      });
+    }
+    items.sort((a, b) => String(b.last && b.last.created_at).localeCompare(String(a.last && a.last.created_at)));
+    res.json({ unread: items.reduce((n, i) => n + i.unread, 0), items });
   }));
 
   /* Жалоба (3 тапа: меню → причина → отправка). */

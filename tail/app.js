@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-11.7';
+  const BUILD = '2026-12-11.8';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -330,7 +330,7 @@
 
   /* ---------------- тосты ---------------- */
   function toastIcon(kind) {
-    const name = { layers: 'i-layers', ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-lock', plus: 'i-plus' }[kind] || 'i-paw';
+    const name = { layers: 'i-layers', ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-lock', plus: 'i-plus', send: 'i-send' }[kind] || 'i-paw';
     return `<svg><use href="#${name}"/></svg>`;
   }
   function toast(msg, opts) {
@@ -342,6 +342,17 @@
     el.className = 'toast ' + (opts.kind || '');
     if (onMap) stack.classList.add('map-toasts');
     el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span>${msg}</span>`;
+    // кнопка действия у тоста (например, «Открыть» переписку с новым сообщением)
+    if (opts.action && opts.action.run) {
+      const btn = document.createElement('button');
+      btn.className = 'toast-action';
+      btn.type = 'button';
+      btn.textContent = opts.action.label || 'Открыть';
+      btn.addEventListener('click', () => {
+        try { opts.action.run(); } finally { el.remove(); }
+      });
+      el.appendChild(btn);
+    }
     stack.appendChild(el);
     // на карте держим максимум 2 сообщения, иначе они закрывают карту на телефоне
     if (onMap) {
@@ -1271,6 +1282,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     deleteRequestedAt: null, // запрос на удаление аккаунта (30 дней на отмену)
     pollTimer: null,
     chatTimer: null,
+    inboxTimer: null,     // опрос «есть ли новое» (значок + уведомления)
   };
 
   function petIdOnServer() {
@@ -1730,6 +1742,18 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         relay.needsConsent = true;
         setTimeout(() => { openDataScreen(); toast('Подтвердите согласие на обработку данных', { icon: 'shield', kind: 'warn', stack: '#toast-stack-nearby', time: 4600 }); }, 500);
       }
+      // уведомления о сообщениях: если уже разрешены — включаем фоновые проверки;
+      // если ещё не спрашивали, спросим один раз после входа
+      if (pushPermission() === 'granted') enableBackgroundChecks();
+      else if (pushPermission() === 'default' && !S.settings.pushAsked) {
+        S.settings.pushAsked = true; store.save();
+        setTimeout(() => {
+          toast('Разрешить уведомления о новых сообщениях?', {
+            icon: 'bell', kind: 'ok', stack: '#toast-stack-nearby', time: 7000,
+            action: { label: 'Разрешить', run: () => { const b = $('#btn-enable-push'); if (b) b.click(); } },
+          });
+        }, 1400);
+      }
       if (isNearbyOn()) syncPresenceOnServer(S.nearbyDuration);
     }).catch(err => {
       toast(err.message || 'Не получилось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
@@ -2076,22 +2100,64 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     m[threadId] = lastId;
     try { localStorage.setItem(READ_KEY, JSON.stringify(m)); } catch {}
   }
-  /** Непрочитанные = последнее сообщение не от меня и новее прочитанной метки. */
+  /**
+   * Непрочитанные. Считает сервер (таблица reads): так значок появляется и на
+   * другом устройстве, где чат не открывали. Локальные отметки остаются
+   * фолбэком для демо-режима и старых ответов без поля unread.
+   */
   function computeUnread() {
     const m = readMarks();
-    relay.unread = relay.threads.filter(t => t.last && t.last.from_pet !== t.my_pet.id && (t.last.id || 0) > (m[t.id] || 0)).length;
+    let total = 0;
+    relay.threads.forEach(t => {
+      const serverUnread = Number(t.unread) || 0;
+      const localUnread = (t.last && t.last.from_pet !== t.my_pet.id && (t.last.id || 0) > (m[t.id] || 0)) ? 1 : 0;
+      t.unreadCount = Math.max(serverUnread, localUnread);
+      total += t.unreadCount;
+    });
+    relay.unread = total;
     renderThreadBadge();
   }
   function threadUnread(t) {
+    if (Number(t.unreadCount) > 0) return true;
     const m = readMarks();
     return !!(t.last && t.last.from_pet !== t.my_pet.id && (t.last.id || 0) > (m[t.id] || 0));
   }
+  /** Отметка прочтения на сервере (чтобы значок гас на всех устройствах). */
+  function markThreadRead(t) {
+    if (!t || !t.last) return;
+    markRead(t.id, t.last.id);
+    // гасим и серверный счётчик диалога, иначе computeUnread() вернёт старое значение
+    t.unread = 0;
+    t.unreadCount = 0;
+    computeUnread();
+    API.markRead(t.id, t.last.id).then(res => {
+      if (typeof res.unread === 'number') {
+        relay.unread = res.unread;
+        renderThreadBadge();
+      }
+    }).catch(() => {});
+  }
 
   function renderThreadBadge() {
+    const n = relay.unread || 0;
     const badge = $('#thread-badge');
-    if (!badge) return;
-    badge.classList.toggle('hidden', !relay.unread);
-    badge.textContent = relay.unread > 9 ? '9+' : String(relay.unread);
+    if (badge) {
+      badge.classList.toggle('hidden', !n);
+      badge.textContent = n > 9 ? '9+' : String(n);
+    }
+    // значок на вкладке «Рядом»: новые сообщения видно с любого экрана
+    const tabBadge = $('#tab-nearby-badge');
+    if (tabBadge) {
+      tabBadge.classList.toggle('hidden', !n);
+      tabBadge.textContent = n > 9 ? '9+' : String(n);
+    }
+    const tab = document.querySelector('.tab[data-tab="nearby"]');
+    if (tab) tab.classList.toggle('has-unread', n > 0);
+    // и в заголовке самой страницы, чтобы было видно даже в списке вкладок
+    try {
+      const base = 'Хвост Рядом';
+      document.title = n ? `(${n}) ${base} — новое сообщение` : base;
+    } catch (e) {}
   }
 
   function fetchThreads() {
@@ -2137,7 +2203,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }).join('');
     box.querySelectorAll('[data-thread]').forEach(b => b.addEventListener('click', () => {
       const t = relay.threads.find(x => x.id === Number(b.dataset.thread));
-      if (t && t.last) markRead(t.id, t.last.id);
+      if (t) markThreadRead(t);
       openThread(Number(b.dataset.thread));
     }));
   }
@@ -2208,7 +2274,16 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         log.appendChild(el);
       });
       if (msgs.length) log.scrollTop = log.scrollHeight;
-      if (chatLastId) { markRead(id, chatLastId); computeUnread(); }
+      if (chatLastId) {
+        // открытый диалог считается прочитанным: если он на экране и вкладка
+        // активна, отметка уходит на сервер — значок гаснет и на других устройствах
+        markRead(id, chatLastId);
+        if (document.visibilityState === 'visible' && $('#modal-chat').classList.contains('on')) {
+          const t = relay.threads.find(x => x.id === id);
+          if (t) { t.last = t.last || {}; t.last.id = chatLastId; markThreadRead(t); }
+          computeUnread();
+        }
+      }
     }).catch(err => {
       if (initial) $('#chat-log').innerHTML = `<p class="chat-empty">${escapeHTML(err.message || 'Переписка недоступна')}</p>`;
     });
@@ -2238,17 +2313,147 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
 
   /** Фоновое обновление: соседи и список диалогов (пока открыт экран «Рядом»). */
+  /* ================= уведомления о новых сообщениях =================
+     Три уровня, чтобы «новое сообщение» не терялось:
+       1) значок с числом на вкладке «Рядом», в шапке «Рядом» и в заголовке окна;
+       2) тост внутри приложения — виден с любого экрана;
+       3) системное уведомление (Notification API): сразу, если вкладка открыта,
+          и через service worker, если приложение свёрнуто/закрыто
+          (регистрация Periodic Background Sync, где браузер это поддерживает).
+     Пуш не персонализированный: сервер пушит только по запросу самой страницы,
+     никаких push-серверов и токенов нет — тексты сообщений не покидают приложение. */
+
+  const SEEN_KEY = 'tail-seen-msgs-v1';
+  function seenMsgs() { try { return JSON.parse(localStorage.getItem(SEEN_KEY)) || {}; } catch { return {}; } }
+  function markSeen(threadId, msgId) {
+    const m = seenMsgs();
+    if ((m[threadId] || 0) >= msgId) return;
+    m[threadId] = msgId;
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(m)); } catch {}
+  }
+  /** Уже показывали это сообщение в уведомлении? */
+  function isSeen(threadId, msgId) { return (seenMsgs()[threadId] || 0) >= msgId; }
+
+  function pushPermission() {
+    return ('Notification' in window) ? Notification.permission : 'unsupported';
+  }
+  function pushAllowed() {
+    return S.settings.push && pushPermission() === 'granted';
+  }
+
+  /** Системное уведомление. Через service worker — чтобы работало и в фоне. */
+  function notifyMessage(item) {
+    if (!pushAllowed() || !item || !item.last) return false;
+    const title = `${item.peer.avatar || '🐕'} ${item.peer.name}`;
+    const body = item.unread > 1 ? `${item.last.text} (+${item.unread - 1})` : (item.last.text || 'Новое сообщение');
+    const data = { type: 'tail-message', thread_id: item.thread_id, url: location.pathname + '#' + 'nearby', tag: 'tail-msg-' + item.thread_id };
+    const fallback = () => { try { new Notification(title, { body, tag: data.tag }); } catch (e) {} };
+    try {
+      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready.then(reg => {
+          if (!reg.showNotification) return fallback();
+          // showNotification возвращает промис: отказ (нет разрешения, лимит ОС)
+          // не должен оставлять необработанную ошибку
+          return Promise.resolve(reg.showNotification(title, {
+            body, tag: data.tag, data, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', renotify: true,
+          })).catch(fallback);
+        }).catch(fallback);
+        return true;
+      }
+      if (Notification && Notification.permission === 'granted') {
+        new Notification(title, { body, tag: data.tag });
+        return true;
+      }
+    } catch (e) { /* уведомления могут быть запрещены политикой ОС */ }
+    return false;
+  }
+
+  /** Тост внутри приложения — виден с любого экрана. */
+  function toastMessage(item) {
+    const stack = currentScreen === 'nearby' ? '#toast-stack-nearby' : '#toast-stack';
+    toast(`<b>${escapeHTML(item.peer.name)}</b>: ${escapeHTML(item.last.text)}`, {
+      icon: 'send', kind: 'ok', stack, time: 8000,
+      action: { label: 'Открыть', run: () => openThread(item.thread_id) },
+    });
+  }
+
+  let inboxBusy = false;
+  /**
+   * Опрос «есть ли новое». Дешёвый запрос: только счётчики и последние сообщения.
+   * Возвращает количество новых уведомлений, которые показали.
+   */
+  function pollInbox(opts) {
+    const o = opts || {};
+    if (!relay.owner || inboxBusy) return Promise.resolve(0);
+    inboxBusy = true;
+    const token = relay.token;
+    return API.inbox().then(res => {
+      if (token !== relay.token) return 0; // ответ прошлой сессии
+      if (typeof res.unread === 'number') { relay.unread = res.unread; renderThreadBadge(); }
+      let shown = 0;
+      (res.items || []).forEach(item => {
+        if (!item.last) return;
+        if (isSeen(item.thread_id, item.last.id)) return;
+        markSeen(item.thread_id, item.last.id);
+        // пока открыт этот же диалог и вкладка активна — не мешаем уведомлением
+        const chatOpen = chatThread && chatThread.id === item.thread_id && $('#modal-chat').classList.contains('on');
+        if (chatOpen && document.visibilityState === 'visible') return;
+        if (o.notify !== false) { notifyMessage(item); toastMessage(item); shown += 1; }
+      });
+      // полный список диалогов подтянем, если появилось новое
+      if (shown || o.full) fetchThreads();
+      return shown;
+    }).catch(() => 0).finally(() => { inboxBusy = false; });
+  }
+
+  function startInboxPolling() {
+    if (relay.inboxTimer) return;
+    relay.inboxTimer = setInterval(() => {
+      if (!relay.owner || document.hidden) return;
+      pollInbox();
+    }, 8000);
+    pollInbox({ full: true });
+  }
+  function stopInboxPolling() {
+    if (relay.inboxTimer) clearInterval(relay.inboxTimer);
+    relay.inboxTimer = null;
+  }
+  // вернулись на вкладку — сразу проверяем, не пришло ли новое, пока было свёрнуто
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && relay.owner) pollInbox({ full: true });
+  });
+
+  /** Регистрация фоновой синхронизации: браузер будит service worker проверять /inbox. */
+  async function enableBackgroundChecks() {
+    if (!('serviceWorker' in navigator)) return false;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      if (reg.periodicSync && 'permissions' in navigator) {
+        const st = await navigator.permissions.query({ name: 'periodic-background-sync' }).catch(() => null);
+        if (!st || st.state === 'granted') {
+          await reg.periodicSync.register('tail-inbox', { minInterval: 15 * 60e3 });
+          return true;
+        }
+      }
+      // запасной вариант: одноразовая фоновая синхронизация (Chrome Android)
+      if ('sync' in reg) { await reg.sync.register('tail-inbox'); return true; }
+    } catch (e) { /* браузер не поддерживает — не ошибка */ }
+    return false;
+  }
+
   function startRelayPolling() {
     if (relay.pollTimer) return;
     relay.pollTimer = setInterval(() => {
-      if (!relay.owner) return;
+      if (!relay.owner || document.hidden) return;
       if (currentScreen === 'nearby') fetchNearby();
       fetchThreads();
     }, 12000);
+    startInboxPolling();
   }
   function stopRelayPolling() {
     if (relay.pollTimer) clearInterval(relay.pollTimer);
     relay.pollTimer = null;
+    stopInboxPolling();
   }
 
   $('#chat-form').addEventListener('submit', e => {
@@ -2800,7 +3005,16 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   $('#btn-enable-push').addEventListener('click', async () => {
     if (!('Notification' in window)) { toast('Уведомления недоступны в этом браузере', { icon: 'warn' }); return; }
     const res = await Notification.requestPermission();
-    toast(res === 'granted' ? 'Уведомления включены' : 'Уведомления не разрешены', { icon: res === 'granted' ? '🔔' : '🙈', kind: res === 'granted' ? 'ok' : '' });
+    if (res === 'granted') {
+      S.settings.push = true; store.save();
+      const bg = await enableBackgroundChecks();
+      toast(bg
+        ? 'Уведомления включены, включая проверку в фоне — сообщение придёт, даже если приложение свёрнуто'
+        : 'Уведомления включены. Пока приложение закрыто, показываем значок на вкладке «Рядом»', { icon: 'bell', kind: 'ok', time: 5200 });
+      pollInbox({ full: true });
+    } else {
+      toast('Уведомления не разрешены — новое сообщение будет видно значком в приложении', { icon: 'warn', kind: 'warn', time: 4200 });
+    }
   });
   $('#btn-reset').addEventListener('click', () => {
     localStorage.removeItem(KEY); localStorage.removeItem(OFFLINE);
@@ -2947,6 +3161,16 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (hash && ['map', 'walk', 'nearby', 'health', 'guide'].includes(hash)) goto(hash);
   }
   function SERVICE_USER() { return { lat: USER.lat, lng: USER.lng }; }
+
+  // клик по уведомлению из service worker: открыть нужный диалог
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', e => {
+      const d = e.data || {};
+      if (d.type === 'tail-open-thread' && d.thread_id && relay.owner) {
+        setTimeout(() => openThread(Number(d.thread_id)), 120);
+      }
+    });
+  }
 
   init();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
