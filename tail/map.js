@@ -87,7 +87,6 @@
     MAX_ZOOM: 18,
     MIN_ZOOM: 3,
     providers: {
-      demo: { id: 'demo', name: 'Демо-карта', note: 'собственная схема района, работает без ключа' },
       osm: {
         id: 'osm', name: 'OpenStreetMap', free: true,
         attribution: '© OpenStreetMap contributors',
@@ -134,7 +133,7 @@
 
     /* подключить/отключить слой реальной карты */
     setTiles(provider, apiKey) {
-      this.tiles = provider && provider.id !== 'demo' ? Object.assign({ apiKey: apiKey || '' }, provider) : null;
+      this.tiles = provider ? Object.assign({ apiKey: apiKey || '' }, provider) : null;
       if (this.tiles) {
         if (!this.tileCanvas) {
           this.tileCanvas = document.createElement('canvas');
@@ -155,7 +154,7 @@
         this.tilesScale = 1;
         const lat0 = this.center.lat * Math.PI / 180;
         // стартовый зум: чтобы район ~ 1.4 км занимал экран
-        // зум подбирается так, чтобы картинка совпадала по масштабу с демо-схемой при zoom = 0.95
+        // зум подбирается так, чтобы район совпадал по масштабу со схемой при zoom = 0.95
         this.tilesZoom = Math.max(13, Math.min(17, Math.round(Math.log2(65536 * (this.zoom || 0.95)))));
         this.resizeTiles();
       } else if (this.tileCanvas) {
@@ -425,7 +424,7 @@
         this.tilesZoom = z;
         this._tileZoomInit = true;
       } else {
-        // демо-схема: держим в кадре ~1,6 км вокруг центра, чтобы влезли значки мест
+        // без тайлов: держим в кадре ~1,6 км вокруг центра, чтобы влезли значки мест
       const halfM = 800;
       this.zoom = Math.min((this.w / 2) / halfM, (this.h / 2) / halfM * 1.1);
       void wM; void hM;

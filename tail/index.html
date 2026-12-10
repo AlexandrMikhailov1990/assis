@@ -30,6 +30,7 @@
     <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.4-7-11a7 7 0 1 1 14 0c0 4.6-7 11-7 11Z"/><circle cx="12" cy="10" r="2.6"/></symbol>
     <symbol id="i-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/><circle cx="12" cy="12" r="2"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8L3 5Z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
@@ -93,33 +94,21 @@
       <span id="map-dog-avatar" hidden>🐕</span>
     </header>
 
+    <!-- Один компактный ряд слоёв; типы мест выбираются в «Фильтрах» -->
     <div class="chips-row" id="layer-chips">
       <button class="chip active" data-layer="hazards"><span><svg><use href="#i-warn"/></svg></span> Опасности</button>
-      <button class="chip active" data-layer="places"><span><svg><use href="#i-pin"/></svg></span> Места рядом</button>
-      <button class="chip" data-layer="dogs"><span><svg><use href="#i-paw"/></svg></span> Рядом гуляют</button>
+      <button class="chip active" data-layer="places"><span><svg><use href="#i-pin"/></svg></span> Места</button>
+      <button class="chip" data-layer="dogs"><span><svg><use href="#i-paw"/></svg></span> Собаки</button>
     </div>
-    <div class="chips-row chips-places" id="place-chips">
-      <button class="chip chip-sm active" data-pfilter="all">Все места</button>
-      <button class="chip chip-sm" data-pfilter="vet"><span><svg><use href="#i-cross"/></svg></span> Ветклиники</button>
-      <button class="chip chip-sm" data-pfilter="shop"><span><svg><use href="#i-bag"/></svg></span> Зоомагазины</button>
-      <button class="chip chip-sm" data-pfilter="grooming"><span><svg><use href="#i-scissors"/></svg></span> Груминг</button>
-      <button class="chip chip-sm" data-pfilter="dogpark"><span><svg><use href="#i-paw"/></svg></span> Выгул</button>
-      <button class="chip chip-sm" data-pfilter="park"><span><svg><use href="#i-tree"/></svg></span> Парки</button>
-      <button class="chip chip-sm" data-pfilter="water"><span><svg><use href="#i-drop"/></svg></span> Вода</button>
-    </div>
-
-    <button class="basemap-pill" id="btn-basemap-pill">
-      <svg><use href="#i-layers"/></svg>
-      <span id="basemap-pill-label">Демо-карта</span>
-      <em>сменить</em>
-    </button>
 
     <div class="map-tools">
       <div class="zoom-group">
         <button class="tool-btn zoom" id="btn-zoom-in" aria-label="Приблизить">+</button>
         <button class="tool-btn zoom" id="btn-zoom-out" aria-label="Отдалить">−</button>
       </div>
-      <button class="tool-btn" id="btn-basemap" aria-label="Слой карты"><svg><use href="#i-layers"/></svg></button>
+      <button class="tool-btn" id="btn-filters" aria-haspopup="dialog" aria-label="Фильтры карты">
+        <svg><use href="#i-filter"/></svg><i class="tool-dot hidden" id="filter-count"></i>
+      </button>
       <button class="tool-btn" id="btn-locate" aria-label="Моё местоположение"><svg><use href="#i-crosshair"/></svg></button>
       <button class="tool-btn" id="btn-route" aria-label="Безопасные маршруты"><svg><use href="#i-route"/></svg></button>
       <button class="tool-btn tool-primary" id="btn-add-hazard" aria-label="Отметить опасность"><svg><use href="#i-plus"/></svg><em>Опасность</em></button>
@@ -135,21 +124,11 @@
       <div class="diag-row"><span>Сервер</span><b data-diag="host">—</b></div>
       <div class="diag-row"><span>Сеть</span><b data-diag="net">—</b></div>
       <button class="btn-ghost wide" id="diag-retry"><svg><use href="#i-share"/></svg> Проверить карту заново</button>
-      <p class="micro">Если ни один сервер не отвечает, провайдер блокирует запросы в вашей сети. Тогда включите демо-схему — она работает без интернета.</p>
+      <p class="micro">Если ни один сервер не отвечает, запросы блокирует провайдер. В этом случае карта покажет схему района из памяти устройства.</p>
     </div>
 
     <div class="map-attrib hidden" id="map-attrib"></div>
-    <div class="map-legend" id="map-legend" hidden>
-      <span><i style="background:#B3261E"></i>приманка</span>
-      <span><i style="background:#B26A00"></i>стекло</span>
-      <span><i style="background:#5B4B8A"></i>собака</span>
-      <span><i style="background:#1F6B4E"></i>люк</span>
-      <span><i style="background:#8A5A2B"></i>стройка</span>
-      <span><b style="color:#B3261E">✚</b>вет</span>
-      <span><b style="color:#8A5A2B">▾</b>магазин</span>
-      <span><b style="color:#8A6CC7">✂</b>груминг</span>
-      <span><i style="background:#0E7C6B;border-radius:4px"></i>выгул собак</span>
-    </div>
+
 
     <div class="sheet map-sheet" id="map-sheet">
       <button class="sheet-grab" id="map-sheet-grab" aria-label="Свернуть панель"></button>
@@ -818,11 +797,6 @@
         <svg class="set-chev"><use href="#i-chevron"/></svg>
       </button>
       <p class="micro geo-status" id="geo-status"></p>
-      <button class="set-row" id="set-basemap-row">
-        <span class="set-ico"><svg><use href="#i-layers"/></svg></span>
-        <span class="set-main"><b>Подложка карты</b><small id="set-basemap-name">Демо-карта</small></span>
-        <svg class="set-chev"><use href="#i-chevron"/></svg>
-      </button>
       <label class="set-row">
         <span class="set-ico"><svg><use href="#i-battery"/></svg></span>
         <span class="set-main"><b>Экономить заряд</b><small>GPS в фоне — реже, но менее точно</small></span>
@@ -855,16 +829,50 @@
   </div>
 </div>
 
-<div class="modal" id="modal-basemap" role="dialog" aria-modal="true">
+<div class="modal" id="modal-filters" role="dialog" aria-modal="true" aria-labelledby="filters-title">
   <div class="modal-card">
     <div class="modal-head">
-      <div><span class="eyebrow">Подложка карты</span><h2>Карта</h2></div>
-      <button class="icon-btn" data-close="modal-basemap" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+      <div><span class="eyebrow">Карта</span><h2 id="filters-title">Что показать</h2></div>
+      <button class="icon-btn" data-close="modal-filters" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
     </div>
-    <div class="basemap-list" id="basemap-list"></div>
-    <div id="basemap-status"></div>
-    <p class="micro" id="basemap-hint"></p>
-    <p class="micro">Метки опасностей, маршруты, места и треки рисуются поверх карты. Без интернета приложение показывает схему района — всё остальное продолжает работать.</p>
+
+    <div class="set-group">
+      <span class="set-label">Слои</span>
+      <label class="set-row">
+        <span class="set-ico"><svg><use href="#i-warn"/></svg></span>
+        <span class="set-main"><b>Опасности</b><small>метки соседей: приманки, стекло, стройка</small></span>
+        <input type="checkbox" class="set-switch" id="flt-hazards" data-layer-check="hazards" checked>
+        <i class="set-toggle" aria-hidden="true"></i>
+      </label>
+      <label class="set-row">
+        <span class="set-ico"><svg><use href="#i-pin"/></svg></span>
+        <span class="set-main"><b>Места рядом</b><small>клиники, магазины, площадки, парки</small></span>
+        <input type="checkbox" class="set-switch" id="flt-places" data-layer-check="places" checked>
+        <i class="set-toggle" aria-hidden="true"></i>
+      </label>
+      <label class="set-row">
+        <span class="set-ico"><svg><use href="#i-paw"/></svg></span>
+        <span class="set-main"><b>Собаки рядом</b><small>когда включено «Открыт к компании»</small></span>
+        <input type="checkbox" class="set-switch" id="flt-dogs" data-layer-check="dogs">
+        <i class="set-toggle" aria-hidden="true"></i>
+      </label>
+    </div>
+
+    <div class="set-group">
+      <span class="set-label">Типы мест</span>
+      <div class="filter-grid" id="place-chips">
+        <button class="chip chip-sm active" data-pfilter="all">Все места</button>
+        <button class="chip chip-sm" data-pfilter="vet"><span><svg><use href="#i-cross"/></svg></span> Ветклиники</button>
+        <button class="chip chip-sm" data-pfilter="shop"><span><svg><use href="#i-bag"/></svg></span> Зоомагазины</button>
+        <button class="chip chip-sm" data-pfilter="grooming"><span><svg><use href="#i-scissors"/></svg></span> Груминг</button>
+        <button class="chip chip-sm" data-pfilter="dogpark"><span><svg><use href="#i-paw"/></svg></span> Выгул</button>
+        <button class="chip chip-sm" data-pfilter="park"><span><svg><use href="#i-tree"/></svg></span> Парки</button>
+        <button class="chip chip-sm" data-pfilter="water"><span><svg><use href="#i-drop"/></svg></span> Вода</button>
+      </div>
+    </div>
+
+    <button class="btn-primary wide" data-close="modal-filters"><svg><use href="#i-check"/></svg> Готово</button>
+    <p class="micro">Карта — OpenStreetMap, ничего настраивать не нужно. Если сети нет, покажем схему района из памяти устройства.</p>
   </div>
 </div>
 

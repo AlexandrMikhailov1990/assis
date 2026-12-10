@@ -129,34 +129,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   background: rgba(255,255,255,.82); padding: 3px 7px; border-radius: 6px;
   box-shadow: 0 1px 4px rgba(0,0,0,.12);
 }
-.basemap-opt .geo-status { margin: 6px 2px 0; font-size: 11px; line-height: 1.4; color: var(--muted); font-weight: 600; }
 .geo-status.ok { color: #166e4a; }
 .geo-status.err { color: #b03a2e; }
 .tool-btn.pulse { animation: geoPulse .9s ease-out 2; }
 .map-greet strong { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 @keyframes geoPulse { 0% { box-shadow: 0 0 0 0 rgba(31,107,78,.45); } 100% { box-shadow: 0 0 0 14px rgba(31,107,78,0); } }
-.bm-status { font-size: 10px; font-weight: 700; margin-top: 4px; display: block; }
-.basemap-opt .bm-status.ok { color: var(--green); }
-.basemap-opt .bm-status.err { color: var(--red); }
-.basemap-list { display: flex; flex-direction: column; gap: 8px; }
-.basemap-opt {
-  display: flex; align-items: center; gap: 12px; padding: 13px; border-radius: 16px;
-  background: var(--card); border: 1.5px solid var(--line); text-align: left; width: 100%;
-  transition: border-color .16s, background .16s;
-}
-.basemap-opt.sel { border-color: var(--green); background: var(--green-soft); }
-.basemap-opt .bm-tag { font-style: normal; font-size: 9.5px; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; padding: 2px 6px; border-radius: 6px; background: rgba(22,110,74,.12); color: #166e4a; vertical-align: 1px; }
-.map-logo { color: inherit; text-decoration: none; font-weight: 800; }
-.bm-badge {
-  width: 44px; height: 44px; border-radius: 13px; flex: 0 0 auto; display: grid; place-items: center;
-  font-size: 13px; font-weight: 800; letter-spacing: -.02em; color: #fff;
-}
-.basemap-opt .bm-badge.osm { background: linear-gradient(140deg, #7EBC6F, #4F8F42); }
-.basemap-opt .bm-badge.demo { background: linear-gradient(140deg, #8C8775, #5C584B); }
-.basemap-opt b { font-size: 13.5px; font-weight: 800; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.basemap-opt small { font-size: 11px; color: var(--muted); font-weight: 600; display: block; margin-top: 2px; line-height: 1.35; }
-.basemap-opt .bm-check { margin-left: auto; color: var(--green); flex: 0 0 auto; opacity: 0; }
-.basemap-opt.sel .bm-check { opacity: 1; }
 .tile-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .map-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none;
@@ -177,7 +154,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   box-shadow: var(--shadow); pointer-events: none;
 }
 .map-canvas.tile-fail::after {
-  content: 'Тайлы не загрузились · включите демо-схему';
+  content: 'Тайлы не загрузились — показываем схему района';
   position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
   padding: 10px 14px; border-radius: 12px; background: rgba(21,36,29,.86); color: #fff;
   font-size: 12px; font-weight: 700; white-space: nowrap;
@@ -216,35 +193,34 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   display: flex; gap: 8px; overflow-x: auto; padding: 2px 14px 6px; scrollbar-width: none;
 }
 .chips-row::-webkit-scrollbar { display: none; }
-.chips-row.chips-places {
-  top: calc(var(--safe-top) + 116px); z-index: 3;
-  padding-left: 14px;
-}
 .chip-sm { padding: 7px 11px; font-size: 12px; }
-.chips-row { padding-right: 64px; -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%); mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%); }
-.chip {
-  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px;
-  padding: 9px 13px; border-radius: 999px; font-size: 13px; font-weight: 700;
-  background: rgba(255,255,255,.9); color: var(--muted); border: 1px solid rgba(255,255,255,.8);
-  box-shadow: 0 4px 14px -8px rgba(21,36,29,.5); transition: all .18s;
+.chips-row {
+  padding-right: 64px;
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 58px), transparent 100%);
 }
-.chip span { display: inline-flex; opacity: .6; transition: opacity .18s; }
-.chip span svg { width: 15px; height: 15px; stroke-width: 2.1; }
+/* Компактные чипы слоёв: без иконок в «таблетке», чтобы ряд занимал
+   одну строку и не закрывал карту. Иконка — маленькая, слева от подписи. */
+.chip {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px;
+  padding: 7px 11px; border-radius: 999px; font-size: 12px; font-weight: 800;
+  background: rgba(255,255,255,.9); color: var(--ink-2); border: 1px solid rgba(255,255,255,.8);
+  box-shadow: 0 3px 10px -8px rgba(21,36,29,.5); transition: background .16s, color .16s, border-color .16s;
+  white-space: nowrap;
+}
+.chip span { display: inline-flex; opacity: .55; transition: opacity .18s; }
+.chip span svg { width: 13px; height: 13px; stroke-width: 2.2; }
 .chip.active { background: var(--green); color: #fff; border-color: var(--green); }
 .chip.active span { opacity: 1; }
 .chip:active { transform: scale(.96); }
-
-.basemap-pill {
-  position: absolute; left: 14px; top: calc(var(--safe-top) + 160px); z-index: 4;
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 7px 10px 7px 9px; border-radius: 999px;
-  background: rgba(255,255,255,.94); color: var(--ink); border: 1px solid rgba(255,255,255,.8);
-  box-shadow: var(--shadow); font-size: 11.5px; font-weight: 800;
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+/* Отметка на кнопке «Фильтры»: выбран конкретный тип мест */
+.tool-btn { position: relative; }
+.tool-btn.on { background: var(--green-soft); color: var(--green-deep); }
+.tool-dot {
+  position: absolute; top: 7px; right: 7px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--green); box-shadow: 0 0 0 2px #fff;
 }
-.basemap-pill svg { width: 14px; height: 14px; color: var(--green); flex: 0 0 auto; }
-.basemap-pill em { font-style: normal; font-size: 10px; font-weight: 700; color: var(--muted); }
-.basemap-pill:active { transform: scale(.96); }
+
 .offline-chip { top: calc(var(--safe-top) + 160px) !important; }
 .map-tools {
   position: absolute; right: 14px; z-index: 5; display: flex; flex-direction: column; gap: 10px; align-items: flex-end;
@@ -764,8 +740,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 @media (max-height: 780px) {
   :root { --tabbar-h: 56px; }
   .chip { padding: 8px 11px; font-size: 12.5px; }
-  .chips-row.chips-places { top: calc(var(--safe-top) + 110px); }
-  .basemap-pill { top: calc(var(--safe-top) + 152px); }
   .map-tools { gap: 8px; }
   .tool-btn { width: 42px; height: 42px; border-radius: 14px; }
   .tool-btn.zoom { width: 42px; height: 36px; }
@@ -1289,3 +1263,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 /* Состояние геолокации в настройках — короткое: 2–3 строки вместо простыни */
 #modal-settings .geo-status { font-size: 11px; line-height: 1.45; margin: 0 2px 8px; max-width: 100%; }
 .set-row .set-main b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---------------- Фильтры карты ---------------- */
+.filter-grid { display: flex; flex-wrap: wrap; gap: 7px; }
+.filter-grid .chip { font-size: 12px; padding: 8px 12px; }
+.filter-grid .chip.active { background: var(--green); border-color: var(--green); color: #fff; }
+#modal-filters .set-group { margin-bottom: 12px; }
+#modal-filters .set-row:last-of-type { border-bottom: 0; }
