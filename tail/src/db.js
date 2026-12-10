@@ -124,10 +124,43 @@ CREATE TABLE IF NOT EXISTS reads (
   PRIMARY KEY (owner_id, thread_id)
 );
 
+-- Дружба: одна строка на пару (owner_a < owner_b), статус pending/accepted.
+-- pending означает, что owner_a позвал owner_b и ждёт ответа.
+CREATE TABLE IF NOT EXISTS friendships (
+  owner_a    INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  owner_b    INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  status     TEXT NOT NULL DEFAULT 'pending',
+  requested_by INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  accepted_at TEXT,
+  PRIMARY KEY (owner_a, owner_b)
+);
+CREATE INDEX IF NOT EXISTS friendships_b ON friendships(owner_b);
+
+-- Подписки на пуш-уведомления (Web Push, стандарт браузеров).
+-- endpooint уникален: один браузер = одна подписка, повторная регистрация
+-- просто обновляет владельца и ключи.
+CREATE TABLE IF NOT EXISTS push_subs (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  endpoint   TEXT NOT NULL UNIQUE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  ua         TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  last_ok_at TEXT,
+  fails      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS push_subs_owner ON push_subs(owner_id);
+
+
 -- Блокировки: после блокировки переписка недоступна в обе стороны.
 CREATE TABLE IF NOT EXISTS blocks (
   owner_id    INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
-  blocked_pet INTEGER NOT NULL REFERENCES pets(id) ON DELETE CASCADE,
+  blocked_pet INTEGER REFERENCES pets(id) ON DELETE CASCADE,
+  -- блокировка человека целиком (а не одного питомца): надо запретить
+  -- писать и с других его собак
+  blocked_owner INTEGER REFERENCES owners(id) ON DELETE CASCADE,
   created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   PRIMARY KEY (owner_id, blocked_pet)
 );
@@ -149,6 +182,17 @@ ensureColumn('pets', 'age', 'TEXT');
 ensureColumn('pets', 'weight', 'TEXT');
 ensureColumn('pets', 'note_private', 'TEXT');
 ensureColumn('pets', 'health_json', 'TEXT');
+
+// приватность аккаунта: 'public' — находят поиском и видят в «рядом»,
+// 'friends' — видят только друзья, в поиске и «рядом» не показываемся
+ensureColumn('owners', 'privacy', "TEXT NOT NULL DEFAULT 'public'");
+// когда владелец последний раз смотрел приложение (для «гуляет рядом» у друзей)
+ensureColumn('blocks', 'blocked_owner', 'INTEGER');
+// уникальность пары «владелец — заблокированный человек»: повторное нажатие
+// «Заблокировать» не должно плодить строки. Индекс — здесь, а не в общем
+// блоке схемы: на старых базах колонки blocked_owner ещё нет.
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS blocks_owner_uniq ON blocks(owner_id, blocked_owner)
+  WHERE blocked_owner IS NOT NULL`);
 
 /*
  * Миграция старых баз: раньше логином была почта (NOT NULL), теперь — ник.

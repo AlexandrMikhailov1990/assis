@@ -1,10 +1,11 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v26';
+const CACHE = 'tail-nearby-v27';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './map.js', './api.js', './app.js',
+  './js/people.js', './js/push.js',
   './manifest.webmanifest', './assets/icon.svg', './assets/icon-192.png', './assets/icon-512.png'
 ];
 
@@ -59,6 +60,7 @@ self.addEventListener('fetch', event => {
 self.addEventListener('notificationclick', event => {
   const data = (event.notification && event.notification.data) || {};
   event.notification.close();
+  if (event.action && event.action !== 'open') return;
   event.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const url = new URL(data.url || './', self.location.href).href;
@@ -121,14 +123,62 @@ self.addEventListener('periodicsync', event => {
 self.addEventListener('sync', event => {
   if (event.tag === 'tail-inbox') event.waitUntil(checkInbox());
 });
+/*
+ * Настоящий Web Push от сервера («Хвост Рядом» → push-сервис браузера).
+ * Приходит, даже когда приложение закрыто или свёрнуто, — в том числе в
+ * установленном на главный экран PWA. Текст уже расшифрован браузером:
+ * сервер отправляет его по протоколу Web Push (шифрование end-to-end),
+ * push-сервис видит только адрес доставки.
+ */
 self.addEventListener('push', event => {
-  // серверного пуша у нас нет; если он появится — показываем аккуратно
   let payload = {};
   try { payload = event.data ? event.data.json() : {}; } catch (e) {}
-  event.waitUntil(self.registration.showNotification(payload.title || 'Хвост Рядом', {
-    body: payload.body || 'Новое сообщение', tag: payload.tag || 'tail-msg', data: payload.data || {},
+  const isMessage = (payload.type || 'tail-message') === 'tail-message';
+  const title = payload.title || 'Хвост Рядом';
+  const options = {
+    body: payload.body || 'Новое сообщение',
+    // одна переписка = одно уведомление, иначе экран телефона «залипает»
+    tag: payload.tag || 'tail-msg',
+    renotify: true,
     icon: 'assets/icon-192.png',
-  }));
+    badge: 'assets/icon-192.png',
+    timestamp: Date.now(),
+    data: { url: payload.url || './#nearby', thread_id: payload.thread_id || null },
+    // на Android — кнопка «Открыть», она же ведёт в переписку
+    actions: isMessage ? [{ action: 'open', title: 'Открыть' }] : [],
+    // вибро — только для сообщений, не для служебных
+    vibrate: isMessage ? [80, 40, 80] : undefined,
+  };
+  event.waitUntil((async () => {
+    // если человек смотрит этот диалог прямо сейчас — не отвлекаем
+    try {
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const visible = wins.some(w => w.focused && w.visibilityState === 'visible');
+      if (visible && payload.thread_id) {
+        const open = wins.find(w => w.focused);
+        if (open) {
+          try { open.postMessage({ type: 'tail-push', thread_id: payload.thread_id }); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    await self.registration.showNotification(title, options);
+  })());
+});
+
+/*
+ * Браузер может сам обновить подписку (например, после чистки данных или
+ * переустановки). Тогда мы переподписываемся на тот же ключ и отдаём новую
+ * подписку открытой странице — она сохранит её на сервере.
+ */
+self.addEventListener('pushsubscriptionchange', event => {
+  event.waitUntil((async () => {
+    try {
+      const old = event.oldSubscription || null;
+      const fresh = await self.registration.pushManager.subscribe(old && old.options ? old.options : { userVisibleOnly: true });
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      wins.forEach(w => { try { w.postMessage({ type: 'tail-push-resubscribe', subscription: fresh.toJSON() }); } catch (e) {} });
+    } catch (e) {}
+  })());
 });
 
 // страница может спросить версию SW

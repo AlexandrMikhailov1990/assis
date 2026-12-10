@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-11.8';
+  const BUILD = '2026-12-12.1';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -825,6 +825,22 @@
     syncSheetMetrics();
   });
   $('#btn-settings').addEventListener('click', openSettings);
+
+  /* ---------- аккаунт и личный кабинет в шапке ---------- */
+  /** «Аккаунт» в шапке: вошли — личный кабинет, нет — форма входа (это одно окно). */
+  function openCabinet() { openAccount(); }
+  ['#btn-account-top', '#nearby-account'].forEach(sel => {
+    const el = $(sel);
+    if (el) el.addEventListener('click', openCabinet);
+  });
+  const accPeople = $('#acc-people');
+  if (accPeople) accPeople.addEventListener('click', () => { closeModal('modal-account'); if (window.TailUi) window.TailUi.openPeople(); });
+  const accPush = $('#btn-acc-push');
+  if (accPush) accPush.addEventListener('click', () => { if (window.TailPush) window.TailPush.toggle(); });
+  const cab = $('#set-account-cabinet');
+  if (cab) cab.addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
+  const accRow = $('#set-account-row');
+  if (accRow) accRow.addEventListener('click', () => { closeModal('modal-settings'); openAccount(); });
   $('#btn-goto-walk').addEventListener('click', () => goto('walk'));
 
   function spawnLivePoint() {
@@ -1283,6 +1299,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     pollTimer: null,
     chatTimer: null,
     inboxTimer: null,     // опрос «есть ли новое» (значок + уведомления)
+    friendsIncoming: 0,   // заявки в друзья — точка на кнопке аккаунта
   };
 
   function petIdOnServer() {
@@ -1361,6 +1378,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       id: 'srv-' + n.pet_id, petId: n.pet_id, name: n.name, breed: n.breed || 'Собака', avatar: n.avatar,
       color: '#3C8DFF', minutes: 30, lat: n.zone.lat, lng: n.zone.lng, distance: n.distance || 0,
       zone: true, server: true, demoPeer: !!n.demo_peer, note: n.note || 'гуляет рядом',
+      friend: !!n.is_friend,
     }));
     return rows.concat([me]);
   }
@@ -1431,9 +1449,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         list.innerHTML = `<p class="empty-note">Пока рядом никого из приложения.<br>${relay.owner ? 'Как только сосед откроется к компании — он появится здесь.' : 'Соседи появляются, когда оба в приложении и рядом.'}</p>`;
       } else {
         list.innerHTML = dogs.map(n => `
-          <div class="dog-row">
+          <div class="dog-row${n.is_friend ? ' is-friend' : ''}">
             <span class="dog-avatar" style="background:#3C8DFF22">${n.avatar || '🐕'}</span>
-            <div class="dog-main"><b>${n.name}</b><small>${n.breed || 'Собака'} · ${n.note || 'гуляет рядом'}</small></div>
+            <div class="dog-main"><b>${n.name}${n.is_friend ? ' <em class="friend-tag">друг</em>' : ''}</b><small>${n.breed || 'Собака'} · ${n.note || 'гуляет рядом'}</small></div>
             <div class="dog-zone"><b>${zoneLabel(n.distance)}</b><small>${zoneHint(n.distance)}</small></div>
             ${n.demo_peer && !API.isDemo
               ? '<span class="demo-pill" title="Сосед из демо-набора">демо</span>'
@@ -1536,6 +1554,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       relay.ready = true;
       relay.owner = res.owner || null;
       relay.pets = res.pets || [];
+      relay.friendsIncoming = Number(res.friends_incoming) || 0;
       relay.token = 's' + Date.now();
       renderAccount();
       // вошли (в т.ч. по сохранённой cookie) — питомцы с сервера заменяют демо-набор
@@ -1546,6 +1565,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         fetchNearby();
         fetchThreads();
         startRelayPolling();
+        // друзья и подписка на пуши — после входа (в т.ч. по сохранённой cookie)
+        if (window.TailUi) window.TailUi.onLogin();
         // локальный таймер статуса мог пережить перезагрузку — продлеваем его на сервере
         if (isNearbyOn()) {
           const pet = serverPet(currentAccPetId());
@@ -1674,11 +1695,47 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       .finally(() => { syncingPets = false; renderAccount(); });
   }
 
+  /**
+   * Аккаунт «в шапке»: ник и аватар в правом верхнем углу, чтобы вход и личный
+   * кабинет были очевидны. До входа кнопка зовёт войти, после — открывает кабинет.
+   */
   function updateAccountHint() {
-    const el = $('#set-account-name');
-    if (el) el.textContent = relay.owner ? '@' + relay.owner.nick : 'войти, чтобы общаться с соседями';
+    // на узких экранах шапки «Войти» важнее ника: иначе кнопка не влезает
+    const nick = relay.owner ? '@' + relay.owner.nick : 'Войти';
+    const ava = (relay.pets[0] && relay.pets[0].avatar) || '🐕';
+    [['#account-chip-nick', '#account-chip-ava'], ['#nearby-account-nick', '#nearby-account-ava']].forEach(pair => {
+      const n = $(pair[0]); const a = $(pair[1]);
+      if (n) n.textContent = relay.owner ? nick : (pair[0] === '#account-chip-nick' ? 'Вход' : 'Войти');
+      if (a) a.textContent = ava;
+    });
+    const chip = $('#btn-account-top');
+    if (chip) chip.classList.remove('hidden');
+    const accountBtn = $('#btn-account-top');
+    if (accountBtn) accountBtn.classList.toggle('signed-in', !!relay.owner);
+    if ($('#nearby-account')) $('#nearby-account').classList.toggle('signed-in', !!relay.owner);
+    // карточка в настройках
+    const nickEl = $('#set-account-nick');
+    if (nickEl) nickEl.textContent = relay.owner ? '@' + relay.owner.nick : 'Вы не вошли';
+    const subEl = $('#set-account-sub');
+    if (subEl) {
+      subEl.textContent = relay.owner
+        ? (relay.pets.length ? relay.pets.map(p => p.name).slice(0, 2).join(', ') : 'питомец не добавлен') + ' · аккаунт по нику'
+        : 'Войдите, чтобы писать соседям и друзьям';
+    }
+    const avaEl = $('#set-account-ava');
+    if (avaEl) avaEl.textContent = ava;
+    const inBtn = $('#set-account-row');
+    if (inBtn) inBtn.classList.toggle('hidden', !!relay.owner);
+    const cabBtn = $('#set-account-cabinet');
+    if (cabBtn) cabBtn.classList.toggle('hidden', !relay.owner);
     const out = $('#btn-settings-logout');
     if (out) out.classList.toggle('hidden', !relay.owner);
+    // точка на кнопке аккаунта: есть новые заявки в друзья
+    const chipTop = $('#btn-account-top');
+    if (chipTop) chipTop.classList.toggle('has-requests', relay.friendsIncoming > 0);
+    if ($('#nearby-account')) $('#nearby-account').classList.toggle('has-requests', relay.friendsIncoming > 0);
+    if (window.TailUi && window.TailUi.syncAccountBadge) window.TailUi.syncAccountBadge();
+    if (window.TailPush) window.TailPush.render();
   }
 
   function submitAccount() {
@@ -1828,7 +1885,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const o = Object.assign({ confirm: true }, opts || {});
     if (o.confirm && relay.owner
       && !window.confirm('Выйти из аккаунта @' + relay.owner.nick + '?\n\nПитомцы, напоминания и переписка исчезнут с этого устройства — войти можно снова тем же ником. Прогулки останутся.')) return;
-    API.logout().catch(() => {}).finally(() => {
+    // пуши привязаны к аккаунту: при выходе отписываемся, иначе на телефон
+    // продолжат приходить сообщения того, кто вышел
+    const pushOff = window.TailPush ? window.TailPush.disable({ silent: true }) : Promise.resolve();
+    pushOff.catch(() => {}).finally(() => API.logout()).catch(() => {}).finally(() => {
       const walks = (S.pets.find(p => p.id === S.petId) || S.pets[0] || {}).walks || [];
       relay.owner = null; relay.pets = []; relay.threads = []; relay.nearby = []; relay.unread = 0; accPetId = null;
       relay.token = 's' + Date.now();
@@ -1861,6 +1921,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       renderAccount(); updateAccountHint();
       const open = ['modal-account', 'modal-threads', 'modal-chat', 'modal-data'];
       open.forEach(id => closeModal(id));
+      if (window.TailUi) window.TailUi.onLogout();
       toast('Вы вышли из аккаунта. Прогулки остались на устройстве', { icon: 'lock', stack: '#toast-stack-nearby', time: 4200 });
     });
   }
@@ -3169,6 +3230,13 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (d.type === 'tail-open-thread' && d.thread_id && relay.owner) {
         setTimeout(() => openThread(Number(d.thread_id)), 120);
       }
+      // сервер прислал пуш: обновляем значки/список, не мешая человеку
+      if (d.type === 'tail-push') { pollInbox(true); }
+      // браузер обновил подписку на пуши — сразу сохраняем на сервере
+      if (d.type === 'tail-push-resubscribe' && d.subscription
+        && window.TailPush && window.TailPush.savePushSubscription) {
+        window.TailPush.savePushSubscription(d.subscription);
+      }
     });
   }
 
@@ -3190,8 +3258,19 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       } catch (e) {}
     });
   }
+  /* Публичный интерфейс для модулей интерфейса (js/*.js): они не должны
+     лезть во внутренности, а пользуются этим набором. */
   window.TailApp = {
+    openSettings,
     S, map, walkMap, nearbyMap, syncMap, goto, toast, relay, API,
     openAccount, openThreads, openThread, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
+    // модалки и экраны
+    openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
+    // утилиты
+    $, $$, escapeHTML, plural: walksWord,
+    // вход/выход и питомцы
+    logoutAccount, renderAccount, updateAccountHint, adoptServerPets,
+    // уведомления и непрочитанные
+    pollInbox, renderThreadBadge, pushPermission, enableBackgroundChecks, notifyMessage,
   };
 })();
