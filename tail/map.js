@@ -1,0 +1,589 @@
+/* «Хвост Рядом» — движок демо-карты района (canvas, без внешних тайлов) */
+(function () {
+  'use strict';
+  const D = window.TAIL_DATA;
+  const B = D.BBOX;
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function metersBetween(lat1, lng1, lat2, lng2) {
+    const R = 6371000, toRad = Math.PI / 180;
+    const dLat = (lat2 - lat1) * toRad, dLng = (lng2 - lng1) * toRad;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toRad) * Math.cos(lat2 * toRad) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+
+  /* --- река: ломаная Москвы-реки в координатах района --- */
+  const RIVER = [
+    [55.7195, 37.5665], [55.7230, 37.5700], [55.7268, 37.5738], [55.7295, 37.5768], [55.7322, 37.5792],
+    [55.7350, 37.5836], [55.7376, 37.5880], [55.7402, 37.5906], [55.7440, 37.5950], [55.7480, 37.6005]
+  ];
+  function distToRiver(lat, lng) {
+    let best = Infinity;
+    for (let i = 0; i < RIVER.length - 1; i++) {
+      const a = RIVER[i], b = RIVER[i + 1];
+      const ax = a[1] * 84000, ay = a[0] * 111000;
+      const bx = b[1] * 84000, by = b[0] * 111000;
+      const px = lng * 84000, py = lat * 111000;
+      const dx = bx - ax, dy = by - ay;
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
+      const cx = ax + dx * t, cy = ay + dy * t;
+      best = Math.min(best, Math.hypot(px - cx, py - cy));
+    }
+    return best;
+  }
+
+  const GEN = {
+    latTop: B.latTop + 0.009, latBottom: B.latBottom - 0.009,
+    lngLeft: B.lngLeft - 0.012, lngRight: B.lngRight + 0.012
+  };
+
+  const CITY = (() => {
+    const rnd = mulberry32(1987);
+    const blocks = [];
+    const parks = D.PLACES.filter(p => p.type === 'park').map(p => ({ lat: p.lat, lng: p.lng, r: 105, name: p.name }));
+    const latStep = 0.00058, lngStep = 0.00074;
+    for (let lat = GEN.latBottom; lat < GEN.latTop; lat += latStep) {
+      for (let lng = GEN.lngLeft; lng < GEN.lngRight; lng += lngStep) {
+        const cLat = lat + latStep / 2, cLng = lng + lngStep / 2;
+        if (distToRiver(cLat, cLng) < 82) continue;
+        if (parks.some(p => metersBetween(p.lat, p.lng, cLat, cLng) < p.r + 62)) continue;
+        const ins = 0.00005 + rnd() * 0.00005;
+        const big = rnd() > 0.72;
+        const lat2 = big ? lat + latStep * 2 - ins : lat + latStep - ins;
+        const lng2 = big && rnd() > 0.5 ? lng + lngStep * 2 - ins : lng + lngStep - ins;
+        if (lat2 > GEN.latTop || lng2 > GEN.lngRight) continue;
+        if (big && distToRiver(lat2, lng2) < 82) continue;
+        blocks.push({
+          lat: lat + ins, lng: lng + ins, lat2, lng2,
+          tone: Math.floor(rnd() * 4), wide: rnd() > 0.72
+        });
+      }
+    }
+    return { blocks, parks, latStep, lngStep };
+  })();
+
+  const TONES = ['#E5DFCE', '#E0D9C6', '#EAE4D4', '#DDD5C1'];
+  const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
+
+  class MapView {
+    constructor(canvas, opts) {
+      this.canvas = canvas;
+      this.ctx = canvas.getContext('2d');
+      this.opts = Object.assign({ interactive: true, pins: true, scale: 'bottom-right' }, opts || {});
+      this.center = { lat: (B.latTop + B.latBottom) / 2, lng: (B.lngLeft + B.lngRight) / 2 };
+      this.zoom = 2;
+      this.markers = [];
+      this.layers = { hazards: true, places: true, vets: true, dogs: false };
+      this.user = { lat: 55.7353, lng: 37.5838 };
+      this.route = null;
+      this.follow = false;
+      this.active = true;
+      this.selected = null;
+      this.onMarker = null;
+      this.onBackground = null;
+      this.hazards = []; this.places = []; this.vets = []; this.dogs = []; this.selectedId = null;
+      this._raf = null;
+      this._t = 0;
+      this._bindInteraction();
+      this.resize();
+      this.fit();
+    }
+
+    resize() {
+      const rect = this.canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const w = Math.max(1, Math.round(rect.width)), h = Math.max(1, Math.round(rect.height));
+      this.w = w; this.h = h; this.dpr = dpr;
+      this.canvas.width = Math.round(w * dpr);
+      this.canvas.height = Math.round(h * dpr);
+      this.draw();
+    }
+
+    fit() {
+      const wM = metersBetween(this.center.lat, B.lngLeft, this.center.lat, B.lngRight);
+      const hM = metersBetween(B.latBottom, this.center.lng, B.latTop, this.center.lng);
+      this.center = { lat: (B.latTop + B.latBottom) / 2, lng: (B.lngLeft + B.lngRight) / 2 };
+      this.zoom = Math.min((this.w - 24) / wM, (this.h - 24) / hM);
+    }
+
+    project(lat, lng) {
+      const dx = (lng - this.center.lng) * 111320 * Math.cos(this.center.lat * Math.PI / 180);
+      const dy = (lat - this.center.lat) * 110540;
+      return { x: this.w / 2 + dx * this.zoom, y: this.h / 2 - dy * this.zoom };
+    }
+    unproject(x, y) {
+      const dx = (x - this.w / 2) / this.zoom, dy = -(y - this.h / 2) / this.zoom;
+      return {
+        lng: this.center.lng + dx / (111320 * Math.cos(this.center.lat * Math.PI / 180)),
+        lat: this.center.lat + dy / 110540
+      };
+    }
+    zoomAt(px, py, factor) {
+      const before = this.unproject(px, py);
+      this.zoom = Math.max(0.45, Math.min(14, this.zoom * factor));
+      const after = this.unproject(px, py);
+      this.center.lat += before.lat - after.lat;
+      this.center.lng += before.lng - after.lng;
+    }
+    centerOn(lat, lng, zoom) {
+      this.center = { lat, lng };
+      if (zoom) this.zoom = zoom;
+      this.draw();
+    }
+    fitBounds(points, pad) {
+      if (!points || !points.length) return;
+      const lats = points.map(p => p[0]), lngs = points.map(p => p[1]);
+      const minLat = Math.min(...lats), maxLat = Math.max(...lats);
+      const minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+      this.center = { lat: (minLat + maxLat) / 2, lng: (minLng + maxLng) / 2 };
+      const wM = Math.max(60, metersBetween(this.center.lat, minLng, this.center.lat, maxLng));
+      const hM = Math.max(60, metersBetween(minLat, this.center.lng, maxLat, this.center.lng));
+      const p = pad || 26;
+      this.zoom = Math.min((this.w - p * 2) / wM, (this.h - p * 2) / hM);
+      this.follow = false;
+      this.draw();
+    }
+    flyTo(lat, lng, zoom) {
+      this.center = { lat, lng };
+      if (zoom) this.zoom = zoom;
+      this.follow = false;
+      this.draw();
+    }
+
+    setData({ hazards, places, vets, dogs, selected, user, route, follow }) {
+      this.hazards = hazards || [];
+      this.places = places || [];
+      this.vets = vets || [];
+      this.dogs = dogs || [];
+      this.selectedId = selected || null;
+      if (user) this.user = user;
+      this.route = route || null;
+      if (typeof follow === 'boolean') this.follow = follow;
+      if (this.follow) { this.center = { lat: this.user.lat, lng: this.user.lng }; this.zoom = Math.max(this.zoom, 2.6); }
+      this.draw();
+    }
+
+    setLayers(layers) { Object.assign(this.layers, layers); this.draw(); }
+
+    _bindInteraction() {
+      const c = this.canvas;
+      const pts = new Map();
+      let last = null, moved = 0, pinchStart = null;
+      c.addEventListener('pointerdown', e => {
+        if (!this.opts.interactive) return;
+        c.setPointerCapture(e.pointerId);
+        pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+        last = { x: e.offsetX, y: e.offsetY };
+        moved = 0;
+        if (pts.size === 2) {
+          const [a, b] = [...pts.values()];
+          pinchStart = { d: Math.hypot(a.x - b.x, a.y - b.y), z: this.zoom };
+        }
+      });
+      c.addEventListener('pointermove', e => {
+        if (!pts.has(e.pointerId)) return;
+        pts.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+        if (pts.size === 2 && pinchStart) {
+          const [a, b] = [...pts.values()];
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const target = Math.max(0.45, Math.min(14, pinchStart.z * (d / (pinchStart.d || 1))));
+          this.zoomAt(mid.x, mid.y, target / this.zoom);
+          this.draw();
+        } else if (last) {
+          const dx = e.offsetX - last.x, dy = e.offsetY - last.y;
+          moved += Math.abs(dx) + Math.abs(dy);
+          const dxM = dx / this.zoom, dyM = -dy / this.zoom;
+          this.center.lng -= dxM / (111320 * Math.cos(this.center.lat * Math.PI / 180));
+          this.center.lat -= dyM / 110540;
+          this.follow = false;
+          last = { x: e.offsetX, y: e.offsetY };
+          this.draw();
+        }
+      });
+      const up = e => {
+        if (!pts.has(e.pointerId)) return;
+        pts.delete(e.pointerId);
+        if (pts.size < 2) pinchStart = null;
+        if (pts.size === 0) {
+          last = null;
+          if (moved < 8) this._tap(e.offsetX, e.offsetY);
+        }
+      };
+      c.addEventListener('pointerup', up);
+      c.addEventListener('pointercancel', up);
+      c.addEventListener('wheel', e => {
+        if (!this.opts.interactive) return;
+        e.preventDefault();
+        this.zoomAt(e.offsetX, e.offsetY, e.deltaY < 0 ? 1.12 : 0.9);
+        this.draw();
+      }, { passive: false });
+    }
+
+    _tap(x, y) {
+      let best = null, bestD = 26;
+      this.markers.forEach(m => {
+        const d = Math.hypot(m.x - x, m.y - y);
+        if (d < bestD) { bestD = d; best = m; }
+      });
+      if (best) {
+        if (this.onMarker) this.onMarker(best);
+      } else if (this.onBackground) this.onBackground();
+    }
+
+    start() {
+      if (this._raf) return;
+      const loop = t => {
+        this._t = t;
+        if (!this._last || t - this._last > 45) { this._last = t; this.draw(); }
+        this._raf = this.active ? requestAnimationFrame(loop) : null;
+      };
+      this._raf = requestAnimationFrame(loop);
+    }
+    stop() { if (this._raf) cancelAnimationFrame(this._raf); this._raf = null; }
+
+    draw() {
+      const { ctx, w, h, dpr } = this;
+      if (!ctx || !w) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      this.markers = [];
+      drawBase(ctx, w, h, this);
+      if (this.route) this._drawRoute();
+      if (this.layers.dogs && this.dogs.length) this._drawDogs();
+      if (this.opts.pins) {
+        if (this.layers.hazards) this._drawHazards();
+        if (this.layers.places) this._drawPlaces();
+        if (this.layers.vets) this._drawVets();
+      }
+      this._drawUser();
+      if (this.opts.scale) this._drawScale();
+    }
+
+    _pin(x, y) { if (x < -30 || y < -30 || x > this.w + 30 || y > this.h + 30) return false; return true; }
+
+    _drawHazards() {
+      const { ctx } = this;
+      const now = Date.now();
+      this.hazards.forEach(hz => {
+        const p = this.project(hz.lat, hz.lng);
+        if (!this._pin(p.x, p.y)) return;
+        const type = D.HAZARD_TYPES[hz.type] || D.HAZARD_TYPES.bait;
+        const fresh = now - hz.createdAt < 2 * 3600e3;
+        const sel = this.selectedId === hz.id;
+        const r = sel ? 16 : 13.5;
+        if (fresh) {
+          const ph = ((this._t / 1400) + (hz.id.length % 5) / 5) % 1;
+          ctx.beginPath(); ctx.arc(p.x, p.y, r + ph * 20, 0, Math.PI * 2);
+          ctx.fillStyle = hexA(type.color, 0.16 * (1 - ph)); ctx.fill();
+        }
+        ctx.save();
+        ctx.shadowColor = 'rgba(20,30,20,.3)'; ctx.shadowBlur = 9; ctx.shadowOffsetY = 3;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff'; ctx.fill();
+        ctx.restore();
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.lineWidth = 2.6; ctx.strokeStyle = type.color; ctx.stroke();
+        if (sel) {
+          ctx.beginPath(); ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
+          ctx.lineWidth = 2; ctx.strokeStyle = hexA(type.color, .55); ctx.stroke();
+        }
+        drawGlyph(ctx, hz.type, p.x, p.y, r * 0.92, type.color);
+        this.markers.push({ x: p.x, y: p.y, r: r + 6, kind: 'hazard', ref: hz });
+      });
+    }
+
+    _drawPlaces() {
+      const { ctx } = this;
+      this.places.forEach(pl => {
+        const p = this.project(pl.lat, pl.lng);
+        if (!this._pin(p.x, p.y)) return;
+        ctx.save();
+        ctx.shadowColor = 'rgba(20,30,20,.22)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+        roundRect(ctx, p.x - 11, p.y - 11, 22, 22, 7);
+        ctx.fillStyle = '#fff'; ctx.fill();
+        ctx.restore();
+        roundRect(ctx, p.x - 11, p.y - 11, 22, 22, 7);
+        ctx.lineWidth = 2; ctx.strokeStyle = '#1F6B4E'; ctx.stroke();
+        drawTree(ctx, p.x, p.y, 9.5, '#1F6B4E');
+        this.markers.push({ x: p.x, y: p.y, r: 15, kind: 'place', ref: pl });
+      });
+    }
+
+    _drawVets() {
+      const { ctx } = this;
+      this.vets.forEach(v => {
+        const p = this.project(v.lat, v.lng);
+        if (!this._pin(p.x, p.y)) return;
+        ctx.save();
+        ctx.shadowColor = 'rgba(20,30,20,.2)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 11, 0, Math.PI * 2); ctx.fillStyle = '#B3261E'; ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(p.x - 4.5, p.y); ctx.lineTo(p.x + 4.5, p.y); ctx.moveTo(p.x, p.y - 4.5); ctx.lineTo(p.x, p.y + 4.5); ctx.stroke();
+        this.markers.push({ x: p.x, y: p.y, r: 14, kind: 'vet', ref: v });
+      });
+    }
+
+    _drawDogs() {
+      const { ctx } = this;
+      this.dogs.forEach(d => {
+        const p = this.project(d.lat, d.lng);
+        if (!this._pin(p.x, p.y)) return;
+        if (d.zone) {
+          ctx.save();
+          ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(16, 200 * this.zoom), 0, Math.PI * 2);
+          ctx.fillStyle = hexA(d.color || '#1F6B4E', .07); ctx.fill();
+          ctx.setLineDash([5, 7]); ctx.lineWidth = 1.4;
+          ctx.strokeStyle = hexA(d.color || '#1F6B4E', .4); ctx.stroke();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.shadowColor = 'rgba(20,30,20,.25)'; ctx.shadowBlur = 9; ctx.shadowOffsetY = 3;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2);
+        ctx.fillStyle = '#fff'; ctx.fill();
+        ctx.restore();
+        ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, Math.PI * 2);
+        ctx.lineWidth = 2.6; ctx.strokeStyle = d.color || '#1F6B4E'; ctx.stroke();
+        drawPawIcon(ctx, p.x, p.y, 8, d.color || '#1F6B4E');
+        this.markers.push({ x: p.x, y: p.y, r: 17, kind: 'dog', ref: d });
+      });
+    }
+
+    _drawRoute() {
+      const { ctx } = this;
+      const pts = (this.route.points || this.route).map(pt => this.project(pt[0], pt[1]));
+      if (pts.length < 2) return;
+      ctx.save();
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      const grad = ctx.createLinearGradient(0, 0, this.w, this.h);
+      grad.addColorStop(0, '#2E8B63'); grad.addColorStop(1, '#1F6B4E');
+      ctx.strokeStyle = grad; ctx.lineWidth = 5.5;
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+      ctx.setLineDash([2, 9]); ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.8; ctx.stroke();
+      ctx.restore();
+      const s = pts[0], e = pts[pts.length - 1];
+      dot(ctx, s.x, s.y, 5, '#2E8B63', '#fff');
+      dot(ctx, e.x, e.y, 6, '#fff', '#1F6B4E', 2.6);
+    }
+
+    _drawUser() {
+      const { ctx } = this;
+      const p = this.project(this.user.lat, this.user.lng);
+      if (!this._pin(p.x, p.y)) return;
+      const pulse = (this._t / 2200) % 1;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 16 + pulse * 26, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(31,107,78,${0.16 * (1 - pulse)})`; ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x, p.y, 22, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(31,107,78,.1)'; ctx.fill();
+      ctx.beginPath(); ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(31,107,78,.16)'; ctx.fill();
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,.28)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 8, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(p.x, p.y, 5.4, 0, Math.PI * 2); ctx.fillStyle = '#1F6B4E'; ctx.fill();
+    }
+
+    _drawScale() {
+      const { ctx } = this;
+      let meters = 20;
+      for (const m of [20, 50, 100, 200, 300, 500, 1000]) { if (m * this.zoom <= 76) meters = m; }
+      const len = meters * this.zoom;
+      const top = this.opts.scale === 'top';
+      const x = top ? 16 : this.w - 16 - len;
+      const y = top ? 176 : this.h - 16;
+      ctx.save();
+      ctx.lineWidth = 1.6; ctx.strokeStyle = 'rgba(60,64,52,.55)';
+      ctx.beginPath(); ctx.moveTo(x, y - 4); ctx.lineTo(x, y); ctx.lineTo(x + len, y); ctx.lineTo(x + len, y - 4); ctx.stroke();
+      ctx.font = '600 9.5px -apple-system, Roboto, sans-serif';
+      ctx.fillStyle = 'rgba(60,64,52,.75)'; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
+      ctx.fillText(meters >= 1000 ? (meters / 1000) + ' км' : meters + ' м', x, y - 6);
+      ctx.restore();
+    }
+  }
+
+  /* векторные иконки на карте — не зависят от шрифтов эмодзи */
+  function drawGlyph(ctx, type, x, y, r, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = color; ctx.fillStyle = color;
+    ctx.lineWidth = 1.9; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const k = r / 10;
+    if (type === 'bait') {
+      // кость
+      ctx.rotate(-0.7);
+      ctx.beginPath(); ctx.moveTo(-4.6 * k, 0); ctx.lineTo(4.6 * k, 0); ctx.stroke();
+      [[-5.4, -1.9], [-5.4, 1.9], [5.4, -1.9], [5.4, 1.9]].forEach(([x1, y1]) => {
+        ctx.beginPath(); ctx.arc(x1 * k, y1 * k, 1.9 * k, 0, Math.PI * 2); ctx.fill();
+      });
+    } else if (type === 'glass') {
+      ctx.beginPath();
+      ctx.moveTo(-5.4 * k, 5 * k); ctx.lineTo(-4.2 * k, -1.4 * k); ctx.lineTo(-1.4 * k, 4.2 * k);
+      ctx.lineTo(1.4 * k, -5.2 * k); ctx.lineTo(2.8 * k, 3.2 * k); ctx.lineTo(5.6 * k, 0.4 * k); ctx.lineTo(5.2 * k, 5 * k);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(-6.4 * k, 5.4 * k); ctx.lineTo(6.4 * k, 5.4 * k); ctx.stroke();
+    } else if (type === 'dog') {
+      // забор
+      ctx.beginPath(); ctx.moveTo(-5 * k, 4 * k); ctx.lineTo(-5 * k, -4.4 * k); ctx.moveTo(-1.6 * k, 4 * k); ctx.lineTo(-1.6 * k, -4.4 * k);
+      ctx.moveTo(2 * k, 4 * k); ctx.lineTo(2 * k, -4.4 * k); ctx.moveTo(5.4 * k, 4 * k); ctx.lineTo(5.4 * k, -4.4 * k); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-6 * k, -1.2 * k); ctx.lineTo(6.2 * k, -1.2 * k); ctx.moveTo(-6 * k, 2 * k); ctx.lineTo(6.2 * k, 2 * k); ctx.stroke();
+    } else if (type === 'manhole') {
+      ctx.beginPath(); ctx.ellipse(0, 0, 5.6 * k, 3.4 * k, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-3.2 * k, -2.2 * k); ctx.lineTo(-2 * k, 2.2 * k); ctx.moveTo(1.2 * k, -3.2 * k); ctx.lineTo(2.6 * k, 1.6 * k); ctx.stroke();
+    } else {
+      // стройка: полосы
+      ctx.beginPath(); ctx.moveTo(-5.4 * k, 3.6 * k); ctx.lineTo(3.4 * k, -5.2 * k); ctx.lineTo(5.6 * k, -3 * k); ctx.lineTo(-3.2 * k, 5.6 * k); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(-3.4 * k, 1.8 * k); ctx.lineTo(1.6 * k, -3.2 * k); ctx.moveTo(-4.4 * k, 4.8 * k); ctx.lineTo(0.2 * k, 0.2 * k); ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function drawTree(ctx, x, y, r, color) {
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(x, y - r * .5, r * .72, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(x - r * .16, y, r * .32, r * .85);
+    ctx.restore();
+  }
+  function drawPawIcon(ctx, x, y, r, color) {
+    ctx.save(); ctx.fillStyle = color; ctx.translate(x, y);
+    [[-1.1, -0.9], [0, -1.35], [1.1, -0.9]].forEach(([dx, dy]) => {
+      ctx.beginPath(); ctx.arc(dx * r, dy * r, r * .3, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.beginPath(); ctx.ellipse(0, r * .35, r * .62, r * .5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function hexA(hex, a) {
+    const n = parseInt(hex.replace('#', ''), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function dot(ctx, x, y, r, fill, stroke, lw) {
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill();
+    if (stroke) { ctx.lineWidth = lw || 2; ctx.strokeStyle = stroke; ctx.stroke(); }
+  }
+
+  /* ---------------- базовая отрисовка района ---------------- */
+  function drawBase(ctx, w, h, view) {
+    ctx.fillStyle = '#EFEBE0';
+    ctx.fillRect(0, 0, w, h);
+
+    // кварталы
+    CITY.blocks.forEach(bl => {
+      const a = view.project(bl.lat, bl.lng), b = view.project(bl.lat2, bl.lng2);
+      const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+      const bw = Math.abs(b.x - a.x), bh = Math.abs(b.y - a.y);
+      if (bw < 1 || bh < 1) return;
+      if (x > w + 10 || y > h + 10 || x + bw < -10 || y + bh < -10) return;
+      ctx.fillStyle = TONES[bl.tone];
+      roundRect(ctx, x, y + 1, bw, bh, Math.min(4, bw / 4));
+      ctx.fill();
+      if (bl.wide) {
+        ctx.fillStyle = 'rgba(255,255,255,.35)';
+        roundRect(ctx, x + bw * .18, y + bh * .2, bw * .26, bh * .6, 2); ctx.fill();
+      }
+    });
+
+    // парки поверх кварталов
+    CITY.parks.forEach((pr, pi) => {
+      const p = view.project(pr.lat, pr.lng);
+      const r = Math.max(18, pr.r * view.zoom);
+      const seed = mulberry32(pi + 7);
+      ctx.save();
+      ctx.fillStyle = '#D8E6CE';
+      ctx.beginPath();
+      for (let a = 0; a < Math.PI * 2; a += Math.PI / 7) {
+        const rr = r * (0.92 + seed() * 0.12);
+        const x = p.x + Math.cos(a) * rr, y = p.y + Math.sin(a) * rr * 0.94;
+        a ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(31,107,78,.5)';
+      for (let i = 0; i < 14; i++) {
+        const a = seed() * Math.PI * 2, rr = Math.sqrt(seed()) * r * 0.78;
+        const x = p.x + Math.cos(a) * rr, y = p.y + Math.sin(a) * rr * 0.9;
+        ctx.beginPath(); ctx.arc(x, y, Math.max(1.6, 3.4 * Math.min(1.4, view.zoom)), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    });
+
+    // сетка улиц
+    ctx.strokeStyle = '#FBF9F4';
+    ctx.lineCap = 'butt';
+    const stepLat = 0.00058, stepLng = 0.00074;
+    for (let lat = GEN.latBottom; lat < GEN.latTop; lat += stepLat) {
+      const p1 = view.project(lat, GEN.lngLeft), p2 = view.project(lat, GEN.lngRight);
+      if (p1.y < -10 || p1.y > h + 10) continue;
+      ctx.lineWidth = Math.max(3, 9 * view.zoom);
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+    }
+    for (let lng = GEN.lngLeft; lng < GEN.lngRight; lng += stepLng) {
+      const p1 = view.project(GEN.latBottom, lng), p2 = view.project(GEN.latTop, lng);
+      if (p1.x < -10 || p1.x > w + 10) continue;
+      ctx.lineWidth = Math.max(3, 9 * view.zoom);
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+    }
+    // главные магистрали
+    ctx.strokeStyle = '#F7F4EC'; ctx.lineWidth = Math.max(6, 22 * view.zoom);
+    [[55.7268, 37.5820, 55.7420, 37.5820], [55.7315, 37.5746, 55.7315, 37.5946], [55.7378, 37.5746, 55.7378, 37.5946]].forEach(l => {
+      const p1 = view.project(l[0], l[1]), p2 = view.project(l[2], l[3]);
+      ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+    });
+
+    // река
+    const pts = RIVER.map(([la, ln]) => view.project(la, ln));
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = '#AECEDB'; ctx.lineWidth = Math.max(9, 74 * view.zoom);
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+    ctx.strokeStyle = '#BED8E2'; ctx.lineWidth = Math.max(7, 60 * view.zoom);
+    ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.stroke();
+    ctx.restore();
+
+    // подписи
+    ctx.save();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const park = CITY.parks[0];
+    if (park) {
+      const p = view.project(park.lat, park.lng);
+      if (p.x > 0 && p.x < w && p.y > 0 && p.y < h) {
+        ctx.font = '700 10px -apple-system, Roboto, sans-serif';
+        ctx.fillStyle = 'rgba(31,107,78,.75)';
+        ctx.fillText('ПАРК ТРУБЕЦКИХ', p.x, p.y + Math.max(28, park.r * view.zoom * .55));
+      }
+    }
+    const c = view.project(55.7386, 37.5872);
+    if (c.x > 20 && c.x < w - 20 && c.y > 20 && c.y < h - 20) {
+      ctx.font = '700 13px -apple-system, Roboto, sans-serif';
+      ctx.fillStyle = 'rgba(90,92,80,.35)';
+      ctx.fillText('ХАМОВНИКИ', c.x, c.y);
+    }
+    const rv = view.project(55.7352, 37.5900);
+    if (rv.x > 0 && rv.x < w && rv.y > 0 && rv.y < h) {
+      ctx.save();
+      ctx.translate(rv.x, rv.y);
+      ctx.rotate(-0.6);
+      ctx.font = '700 9px -apple-system, Roboto, sans-serif';
+      ctx.fillStyle = 'rgba(60,110,130,.55)';
+      ctx.fillText('МОСКВА-РЕКА', 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  window.TailMap = { MapView, metersBetween, hexA, roundRect, drawBase, CITY };
+})();

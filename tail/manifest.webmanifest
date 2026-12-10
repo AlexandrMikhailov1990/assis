@@ -1,0 +1,22 @@
+{
+  "name": "Хвост Рядом — безопасные прогулки",
+  "short_name": "Хвост Рядом",
+  "description": "Карта опасностей, трекер прогулок, поиск компании и дневник здоровья собаки.",
+  "lang": "ru",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F0E9",
+  "theme_color": "#F3F0E9",
+  "categories": ["lifestyle", "navigation", "health"],
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Начать прогулку", "short_name": "Прогулка", "url": "./#walk", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Справочник токсинов", "short_name": "Токсины", "url": "./#guide", "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

@@ -1,0 +1,1079 @@
+/* «Хвост Рядом» — демо-логика MVP.
+   Данные хранятся локально (localStorage). В боевой версии: NestJS + PostGIS + Redis,
+   гео-запросы «кто рядом» через Redis GEO, метки анонимны, точные координаты не публикуются. */
+(function () {
+  'use strict';
+
+  const D = window.TAIL_DATA;
+  const M = window.TailMap;
+  const KEY = 'tail-nearby-v1';
+  const OFFLINE = 'tail-offline';
+  const HOUR = 3600e3, DAY = 86400e3;
+  const USER = { lat: 55.7353, lng: 37.5838 };
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const fmt = n => n.toFixed(2).replace('.', ',');
+
+  /* ---------------- состояние ---------------- */
+  const defaultState = () => ({
+    onboarded: false,
+    pet: {
+      name: 'Бублик', breed: 'Корги', age: '2 года', weight: '12', gender: 'Мальчик',
+      avatar: '🐕', note: 'Боится салютов и громкой техники. Не ладит с крупными кобелями — всегда на поводке.'
+    },
+    hazards: [
+      { id: 'h1', type: 'bait', lat: 55.7368, lng: 37.5827, createdAt: Date.now() - 6 * HOUR, confirms: 4, comment: 'Куски колбасы у 2-го подъезда' },
+      { id: 'h2', type: 'glass', lat: 55.7342, lng: 37.5856, createdAt: Date.now() - 18 * HOUR, confirms: 2, comment: 'Разбитая бутылка у площадки' },
+      { id: 'h3', type: 'dog', lat: 55.7357, lng: 37.5877, createdAt: Date.now() - 30 * HOUR, confirms: 1, comment: '' },
+      { id: 'h4', type: 'construction', lat: 55.7331, lng: 37.5801, createdAt: Date.now() - 12 * HOUR, confirms: 3, comment: 'Узкий проход, шум техники' },
+      { id: 'h5', type: 'manhole', lat: 55.7373, lng: 37.5850, createdAt: Date.now() - 50 * HOUR, confirms: 0, comment: '' },
+      { id: 'h6', type: 'bait', lat: 55.7322, lng: 37.5880, createdAt: Date.now() - 70 * HOUR, confirms: 6, comment: 'Яд в фарше, будьте осторожны' },
+      { id: 'hQ1', lat: 55.7349, lng: 37.5841, type: 'glass', createdAt: Date.now() - 3 * HOUR, confirms: 0, comment: '', queued: true }
+    ],
+    queue: 1,
+    walk: null,
+    walks: [
+      { id: 'w1', startedAt: Date.now() - 1 * DAY - 3 * HOUR, duration: 1860, distance: 1.42, points: sampleRoute(1), photos: [], routeName: null, safeRoute: false, recorded: true },
+      { id: 'w2', startedAt: Date.now() - 2 * DAY - 5 * HOUR, duration: 2400, distance: 2.05, points: sampleRoute(2), photos: [], routeName: null, safeRoute: false, recorded: true },
+      { id: 'w3', startedAt: Date.now() - 4 * DAY - 2 * HOUR, duration: 1320, distance: 0.96, points: sampleRoute(3), photos: [], routeName: null, safeRoute: false, recorded: true }
+    ],
+    routes: [
+      { id: 'r1', name: 'Тихий круг у прудов', author: 'Владелец Тофу', distance: 2.4, duration: 2700, points: D.DEMO_ROUTE, hazards: 0, savedAt: Date.now() - 5 * DAY },
+      { id: 'r2', name: 'До площадки и обратно', author: 'Анонимно', distance: 1.1, duration: 1200, points: D.DEMO_ROUTE.slice(0, 5), hazards: 1, savedAt: Date.now() - 2 * DAY }
+    ],
+    nearbyUntil: 0,
+    nearbyDuration: 30,
+    reminders: [
+      { id: 'rm1', type: 'ticks', title: 'Обработка от клещей', interval: 30, last: Date.now() - 27 * DAY, next: Date.now() - 2 * DAY },
+      { id: 'rm2', type: 'vaccine', title: 'Прививка от бешенства', interval: 365, last: Date.now() - 300 * DAY, next: Date.now() + 65 * DAY },
+      { id: 'rm3', type: 'meds', title: 'Курс «Фронтлайн», таблетка', interval: 0, last: Date.now() - 1 * DAY, next: Date.now() + 9 * HOUR }
+    ],
+    vaccines: [
+      { name: 'Бешенство (Нобивак Rabies)', date: Date.now() - 300 * DAY, valid: true },
+      { name: 'Комплекс CHPPi (Нобивак DHPPi)', date: Date.now() - 300 * DAY, valid: true },
+      { name: 'Лептоспироз', date: Date.now() - 118 * DAY, valid: true },
+      { name: 'Клещевой энцефалит (по эпидпоказаниям)', date: Date.now() - 420 * DAY, valid: false }
+    ],
+    chats: {},
+    reports: 0,
+    settings: { push: true, offline: false, balanced: true }
+  });
+  const store = {
+    state: null,
+    load() {
+      try {
+        const raw = localStorage.getItem(KEY);
+        this.state = raw ? Object.assign(defaultState(), JSON.parse(raw)) : defaultState();
+      } catch { this.state = defaultState(); }
+      return this.state;
+    },
+    save() {
+      try { localStorage.setItem(KEY, JSON.stringify(this.state)); } catch {}
+    }
+  };
+  const S = store.load();
+
+  /* ---------------- утилиты ---------------- */
+  function sampleRoute(seed) {
+    const out = [];
+    let lat = 55.7352, lng = 37.5820;
+    for (let i = 0; i < 26; i++) {
+      lat += Math.sin(i * 0.7 + seed) * 0.00028 + 0.00006;
+      lng += Math.cos(i * 0.55 + seed) * 0.00042 + 0.00014;
+      out.push([lat, lng]);
+    }
+    return out;
+  }
+  function isoDay(ts) {
+    const d = new Date(ts);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function dayLabel(ts) {
+    const t = new Date(), d = new Date(ts);
+    d.setHours(0, 0, 0, 0); const today = new Date(t); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((today - d) / DAY);
+    if (diff === 0) return 'Сегодня';
+    if (diff === 1) return 'Вчера';
+    const months = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+    return d.getDate() + ' ' + months[d.getMonth()];
+  }
+  function timeLabel(ts) { const d = new Date(ts); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  function mmss(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  }
+  function dur(sec) {
+    const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+    return h ? h + ' ч ' + m + ' мин' : m + ' мин';
+  }
+  function daysWord(n) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return 'дней';
+    if (b === 1) return 'день';
+    if (b >= 2 && b <= 4) return 'дня';
+    return 'дней';
+  }
+  function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 8); }
+  function liveHazards() {
+    const now = Date.now();
+    return S.hazards.filter(h => {
+      if (h.queued) return false;
+      const ttl = (D.HAZARD_TYPES[h.type] || D.HAZARD_TYPES.bait).ttl;
+      return now - h.createdAt < ttl * HOUR;
+    });
+  }
+  function isOffline() { return !!localStorage.getItem(OFFLINE); }
+
+  /* ---------------- тосты ---------------- */
+  function toast(msg, opts) {
+    opts = opts || {};
+    const stack = document.querySelector(opts.float ? '#toast-global' : (opts.stack || '#toast-global'));
+    if (!stack) return;
+    const el = document.createElement('div');
+    el.className = 'toast ' + (opts.kind || '');
+    el.innerHTML = `<span class="t-ico">${opts.icon || '🐾'}</span><span>${msg}</span>`;
+    stack.appendChild(el);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, opts.time || 3200);
+  }
+  let bannerTimer = null;
+  function hazardBanner(hz, dist) {
+    const box = $('#toast-float');
+    const type = D.HAZARD_TYPES[hz.type];
+    box.innerHTML = `<span class="t-ico">${type.icon}</span><div><b>Опасность в ${Math.round(dist)} м</b>${type.label}${hz.comment ? ' · ' + hz.comment : ''}</div>`;
+    box.classList.add('on');
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => box.classList.remove('on'), 5200);
+    if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
+    if (Notification && Notification.permission === 'granted') {
+      try { new Notification('Хвост Рядом · опасность рядом', { body: `${type.label} — ${Math.round(dist)} м от вас`, tag: 'tail-hazard' }); } catch {}
+    }
+  }
+
+  /* ---------------- модалки ---------------- */
+  let openModals = 0;
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (!el || el.classList.contains('on')) return;
+    el.classList.add('on'); openModals++;
+    $('#scrim').classList.add('on');
+    if (el.dataset.back) history.pushState({ m: id }, '');
+  }
+  function closeModal(id) {
+    const el = document.getElementById(id);
+    if (!el || !el.classList.contains('on')) return;
+    el.classList.remove('on'); openModals = Math.max(0, openModals - 1);
+    if (!openModals) $('#scrim').classList.remove('on');
+  }
+  function closeAllModals() {
+    $$('.modal.on').forEach(m => m.classList.remove('on'));
+    openModals = 0; $('#scrim').classList.remove('on');
+  }
+  $$('[data-close]').forEach(b => b.addEventListener('click', () => closeModal(b.dataset.close)));
+  document.querySelectorAll('#modal-hazard-detail [data-close]').forEach(b => b.addEventListener('click', () => {
+    if (window.TailApp) { window.TailApp.map.selectedId = null; window.TailApp.map.draw(); }
+  }));
+  $('#scrim').addEventListener('click', closeAllModals);
+  window.addEventListener('popstate', () => { if (openModals) closeAllModals(); });
+
+  /* ---------------- навигация ---------------- */
+  let currentScreen = 'map';
+  function goto(name) {
+    if (!['map', 'walk', 'nearby', 'health', 'guide'].includes(name)) name = 'map';
+    currentScreen = name;
+    $$('.screen').forEach(sc => sc.classList.toggle('active', sc.dataset.screen === name));
+    $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+    if (name === 'map') { syncMap(); setTimeout(() => { map.resize(); map.draw(); }, 30); }
+    if (name === 'nearby') { setTimeout(() => { nearbyMap.resize(); nearbyMap.draw(); }, 30); }
+    if (name === 'walk') { renderWalk(); setTimeout(() => { walkMap.resize(); renderWalkMap(); }, 40); }
+    if (name === 'health') { renderHealth(); }
+    if (name === 'guide') { renderGuide(); }
+    window.scrollTo(0, 0);
+  }
+  $$('.tab').forEach(t => t.addEventListener('click', () => goto(t.dataset.tab)));
+
+  /* ---------------- карта ---------------- */
+  const map = new M.MapView($('#map-canvas'), { interactive: true, pins: true, scale: 'top' });
+  map.onBackground = () => { map.selectedId = null; map.draw(); };
+  map.onMarker = mk => {
+    if (mk.kind === 'hazard') openHazardDetail(mk.ref);
+    else if (mk.kind === 'place') toast(`🌳 <b>${mk.ref.name}</b> · ${mk.ref.open}<br>${mk.ref.note}`, { icon: '🌳', time: 4200 });
+    else if (mk.kind === 'vet') toast(`✚ <b>${mk.ref.name}</b> · ${mk.ref.phone}`, { icon: '✚', time: 4200 });
+    else if (mk.kind === 'dog') openChat(mk.ref);
+  };
+  function syncMap() {
+    const live = liveHazards();
+    map.setData({
+      hazards: live.filter(h => !h.queued).slice(0, 40),
+      places: D.PLACES, vets: D.CLINICS,
+      dogs: isNearbyOn() ? nearbyDogs() : [],
+      selected: map.selectedId, user: USER
+    });
+    const near = live.filter(h => M.metersBetween(USER.lat, USER.lng, h.lat, h.lng) <= 600);
+    const dogsNear = nearbyDogs().length;
+    $('#stat-hazards').textContent = near.length;
+    $('#stat-dogs').textContent = isNearbyOn() ? dogsNear : 0;
+    const banner = $('#safety-banner');
+    if (near.length) {
+      banner.classList.remove('calm');
+      const types = [...new Set(near.map(h => D.HAZARD_TYPES[h.type].short))];
+      $('#safety-title').textContent = `На маршруте ${near.length} ${near.length === 1 ? 'метка' : (near.length < 5 ? 'метки' : 'меток')}`;
+      $('#safety-text').textContent = types.slice(0, 3).join(' · ') + ' в радиусе 600 м';
+    } else {
+      banner.classList.add('calm');
+      $('#safety-title').textContent = 'Свежих меток рядом нет';
+      $('#safety-text').textContent = 'Маршрут чист. Отмечайте опасности — помогите соседям.';
+    }
+    renderQueueChip();
+  }
+
+  /* слои */
+  const layers = { hazards: true, places: true, vets: true, dogs: false };
+  $$('#layer-chips .chip').forEach(chip => chip.addEventListener('click', () => {
+    const l = chip.dataset.layer;
+    layers[l] = !layers[l];
+    chip.classList.toggle('active', layers[l]);
+    map.setLayers({ [l]: layers[l] });
+    if (l === 'dogs') {
+      if (layers.dogs && !isNearbyOn()) { toast('Включите «Открыт к компании» на вкладке «Рядом»', { icon: '🐾' }); }
+      syncMap();
+    }
+  }));
+
+  $('#btn-locate').addEventListener('click', () => {
+    map.flyTo(USER.lat, USER.lng, 2.0);
+    spawnLivePoint();
+    toast('Ваше местоположение · Хамовники', { icon: '📍', stack: '#toast-stack', time: 2200 });
+  });
+  $('#btn-zoom-in').addEventListener('click', () => { map.zoomAt(map.w / 2, map.h / 2, 1.45); map.draw(); });
+  $('#btn-zoom-out').addEventListener('click', () => { map.zoomAt(map.w / 2, map.h / 2, 0.68); map.draw(); });
+  $('#btn-route').addEventListener('click', openRoutes);
+  $('#btn-walk-flag').addEventListener('click', openRoutes);
+  $('#map-sheet-grab').addEventListener('click', () => {
+    $('#map-sheet').classList.toggle('down');
+    $('#map-legend').classList.toggle('hide', $('#map-sheet').classList.contains('down'));
+  });
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#btn-goto-walk').addEventListener('click', () => goto('walk'));
+
+  function spawnLivePoint() {
+    const p = map.project(USER.lat, USER.lng);
+    const el = document.createElement('div');
+    el.className = 'live-dot';
+    el.style.cssText = `position:absolute;left:${p.x}px;top:${p.y}px;width:10px;height:10px;border-radius:50%;background:#1F6B4E;box-shadow:0 0 0 6px rgba(31,107,78,.2);transform:translate(-50%,-50%);pointer-events:none;`;
+    const holder = $('#screen-map');
+    holder.appendChild(el);
+    setTimeout(() => el.remove(), 1400);
+  }
+
+  /* ---------------- метки опасностей ---------------- */
+  let pendingType = null;
+  function openHazardModal() {
+    const grid = $('#hazard-grid');
+    grid.innerHTML = D.HAZARD_ORDER.map(id => {
+      const t = D.HAZARD_TYPES[id];
+      return `<button class="hazard-opt" data-type="${id}">
+        <span class="h-ico" style="background:${t.bg}">${t.icon}</span>
+        <b>${t.label}</b><small>скрывается через 72 ч</small></button>`;
+    }).join('');
+    grid.querySelectorAll('.hazard-opt').forEach(b => b.addEventListener('click', () => {
+      pendingType = b.dataset.type;
+      grid.querySelectorAll('.hazard-opt').forEach(x => x.classList.toggle('sel', x === b));
+    }));
+    pendingType = null;
+    $('#hazard-comment').value = '';
+    $('#hazard-coords').textContent = 'Точка: текущее местоположение (анонимно)';
+    openModal('modal-hazard');
+  }
+  $('#btn-add-hazard').addEventListener('click', openHazardModal);
+  $('#btn-walk-hazard').addEventListener('click', openHazardModal);
+  $('#hazard-submit').addEventListener('click', () => {
+    if (!pendingType) { toast('Выберите тип опасности', { icon: '⚠️' }); return; }
+    const type = D.HAZARD_TYPES[pendingType];
+    const hz = {
+      id: uid('h'), type: pendingType, lat: USER.lat + (Math.random() - .5) * 0.0002,
+      lng: USER.lng + (Math.random() - .5) * 0.0002, createdAt: Date.now(), confirms: 0,
+      comment: $('#hazard-comment').value.trim()
+    };
+    if (isOffline()) {
+      hz.queued = true; S.queue = (S.queue || 0) + 1;
+      toast(`Метка сохранена офлайн. Отправится при восстановлении связи`, { icon: '📴', kind: 'warn' });
+    } else {
+      toast(`Метка «${type.short}» поставлена. Спасибо!`, { icon: type.icon, kind: 'ok' });
+    }
+    S.hazards.unshift(hz);
+    store.save();
+    closeModal('modal-hazard');
+    syncMap(); renderQueueChip();
+    if (navigator.vibrate) navigator.vibrate(40);
+  });
+
+  function openHazardDetail(hz) {
+    const t = D.HAZARD_TYPES[hz.type];
+    const ageH = (Date.now() - hz.createdAt) / HOUR;
+    const left = Math.max(0, t.ttl - ageH);
+    $('#hd-top').innerHTML = `<span class="d-ico" style="background:${t.bg}">${t.icon}</span><span class="d-badge">анонимная метка</span>`;
+    $('#hd-name').textContent = t.label;
+    $('#hd-meta').textContent = `Поставлена ${Math.floor(ageH)} ч назад · ${hz.confirms} подтверждений`;
+    $('#hd-hint').textContent = t.hint + (hz.comment ? ` · «${hz.comment}»` : '');
+    $('#hd-ttl-label').textContent = left > 1 ? `Скрыть автоматически через ${Math.round(left)} ч` : 'Срок жизни истекает — продлите, если опасно';
+    $('#hd-ttl-fill').style.width = Math.max(4, (left / t.ttl) * 100) + '%';
+    $('#hd-confirms').textContent = hz.confirms >= 3 ? 'Метка подтверждена несколькими соседями — показывается в первую очередь.' : 'Точное местоположение автора не раскрывается.';
+    $('#hd-report-box').classList.add('hidden');
+    $('#hd-reasons').innerHTML = ['Не актуально', 'Не по теме', 'Спам', 'Опасно для сообщества'].map(r => `<button class="reason-chip" data-r="${r}">${r}</button>`).join('');
+    $('#hd-reasons').querySelectorAll('.reason-chip').forEach(b => b.addEventListener('click', () => {
+      S.reports++;
+      toast('Жалоба отправлена на модерацию', { icon: '🛡', kind: 'ok' });
+      closeModal('modal-hazard-detail');
+      hz.hiddenForModeration = true;
+      store.save(); syncMap();
+    }));
+    $('#hd-confirm').onclick = () => {
+      hz.confirms++; hz.createdAt = Math.max(hz.createdAt, Date.now() - 20 * HOUR);
+      store.save(); syncMap();
+      toast('Спасибо! Метка продлена на 72 часа', { icon: '✅', kind: 'ok' });
+      closeModal('modal-hazard-detail');
+    };
+    $('#hd-report').onclick = () => $('#hd-report-box').classList.toggle('hidden');
+    $('#modal-hazard-detail').onclose = () => {};
+    openModal('modal-hazard-detail');
+    map.selectedId = hz.id; map.draw();
+  }
+
+  /* ---------------- прогулка ---------------- */
+  const walkMap = new M.MapView($('#walk-map'), { interactive: false, pins: false, scale: false });
+  let liveWalk = null; // несохранённая активная прогулка
+  const walk = {
+    get active() { return !!S.walk; },
+    points() { return S.walk ? S.walk.points : (liveWalk ? liveWalk.points : null); }
+  };
+
+  function startWalk() {
+    S.walk = { id: uid('w'), startedAt: Date.now(), points: [[USER.lat, USER.lng]], distance: 0, photos: [], lastTick: Date.now() };
+    store.save();
+    $('#rec-badge').classList.remove('hidden');
+    $('#btn-walk-toggle').classList.add('recording');
+    $('#walk-toggle-icon').innerHTML = '<use href="#i-stop"/>';
+    $('#walk-toggle-label').textContent = 'Стоп';
+    $('#walk-title').textContent = 'Прогулка идёт';
+    $('#tab-walk-live').classList.remove('hidden');
+    $('#walk-accuracy').innerHTML = '<svg><use href="#i-battery"/></svg> ' + (S.settings.balanced ? 'balanced в фоне' : 'high accuracy');
+    toast('Запись маршрута началась', { icon: '🐾', kind: 'ok', stack: '#toast-stack-walk' });
+    renderWalk();
+  }
+  function stopWalk() {
+    if (!S.walk) return;
+    const w = S.walk;
+    const duration = Math.round((Date.now() - w.startedAt) / 1000);
+    if (duration < 5) {
+      // слишком короткая — просто сбрасываем
+      S.walk = null; store.save(); resetWalkUI(); return;
+    }
+    const rec = { id: w.id, startedAt: w.startedAt, duration, distance: Math.max(0.02, w.distance), points: w.points.slice(), photos: w.photos.slice(), recorded: true, safeRoute: false };
+    S.walks.unshift(rec);
+    S.walk = null; store.save();
+    resetWalkUI();
+    toast(`Прогулка сохранена: ${fmt(rec.distance)} км за ${dur(duration)}`, { icon: '✅', kind: 'ok', stack: '#toast-stack-walk' });
+    renderWalk();
+    setTimeout(() => openWalkDetail(rec.id), 500);
+  }
+  function resetWalkUI() {
+    $('#rec-badge').classList.add('hidden');
+    $('#btn-walk-toggle').classList.remove('recording');
+    $('#walk-toggle-icon').innerHTML = '<use href="#i-play"/>';
+    $('#walk-toggle-label').textContent = 'Старт';
+    $('#walk-title').textContent = 'Готовы гулять?';
+    $('#tab-walk-live').classList.add('hidden');
+    $('#walk-distance').textContent = '0,00';
+    $('#walk-time').textContent = '00:00';
+    $('#walk-pace').textContent = '—';
+  }
+  $('#btn-walk-toggle').addEventListener('click', () => { S.walk ? stopWalk() : startWalk(); });
+
+  // симуляция GPS-точек, а также реальная геолокация при наличии разрешения
+  let geoWatch = null;
+  function tickWalk() {
+    if (!S.walk) return;
+    const w = S.walk;
+    const last = w.points[w.points.length - 1];
+    const t = Date.now() / 1000;
+    const lat = last[0] + Math.sin(t * 0.9) * 0.00007 + 0.000035;
+    const lng = last[1] + Math.cos(t * 0.62) * 0.00008 + 0.000045;
+    const d = M.metersBetween(last[0], last[1], lat, lng);
+    if (d > 1.2) { w.points.push([lat, lng]); w.distance += d / 1000; }
+    w.lastTick = Date.now();
+    if (w.points.length % 5 === 0) store.save();
+    renderWalkStats(); renderWalkMap();
+  }
+  function renderWalkStats() {
+    const w = S.walk;
+    if (!w) return;
+    const sec = Math.round((Date.now() - w.startedAt) / 1000);
+    $('#walk-distance').textContent = fmt(w.distance);
+    $('#walk-time').textContent = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+    const pace = w.distance > 0.03 ? (sec / 60) / w.distance : 0;
+    $('#walk-pace').textContent = pace ? String(Math.floor(pace)).padStart(2, '0') + ':' + String(Math.round((pace % 1) * 60)).padStart(2, '0') : '—';
+    $('#walk-battery').textContent = (S.settings.balanced ? 4 : 7) + '%';
+  }
+  function renderWalkMap() {
+    const pts = walk.points();
+    walkMap.setData({
+      hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS,
+      user: S.walk ? S.walk.points[S.walk.points.length - 1] : { lat: USER.lat, lng: USER.lng },
+      route: pts && pts.length > 1 ? { points: pts } : null, follow: true
+    });
+    if (S.walk) {
+      const last = S.walk.points[S.walk.points.length - 1];
+      walkMap.center = { lat: last[0] - 0.00042, lng: last[1] };
+      walkMap.zoom = 2.4;
+      walkMap.follow = false;
+      walkMap.draw();
+    }
+  }
+
+  function renderWalk() {
+    const active = !!S.walk;
+    if (active) {
+      $('#rec-badge').classList.remove('hidden');
+      $('#btn-walk-toggle').classList.add('recording');
+      $('#walk-toggle-icon').innerHTML = '<use href="#i-stop"/>';
+      $('#walk-toggle-label').textContent = 'Стоп';
+      $('#walk-title').textContent = 'Прогулка идёт';
+      $('#tab-walk-live').classList.remove('hidden');
+    }
+    renderWalkStats();
+    renderWalkMap();
+    renderRoutes();
+    renderDiary();
+    $('#walk-open-sub').textContent = isNearbyOn() ? 'статус включён' : 'на 30 минут';
+    $('#btn-walk-open').classList.toggle('on', isNearbyOn());
+  }
+  setInterval(() => { if (document.querySelector('#screen-walk.active')) { tickWalk(); renderWalkStats(); } }, 2500);
+  setInterval(() => { if (S.walk) renderWalkStats(); }, 1000);
+
+  // радиус 50 м: предупреждения о метках
+  let warned = new Set();
+  setInterval(() => {
+    if (!S.walk || !S.settings.push) return;
+    const last = S.walk.points[S.walk.points.length - 1];
+    liveHazards().forEach(hz => {
+      if (warned.has(hz.id) || hz.queued) return;
+      const d = M.metersBetween(last[0], last[1], hz.lat, hz.lng);
+      if (d < 55) { warned.add(hz.id); hazardBanner(hz, d); }
+    });
+  }, 1600);
+  // продвижение симуляции даже на других экранах (для реалистичного дневника)
+  setInterval(() => { if (S.walk) { tickWalk(); store.save(); } }, 3200);
+
+  $('#btn-walk-photo').addEventListener('click', () => openPhotoPicker(S.walks[0] ? S.walks[0].id : null));
+  $('#btn-walk-open').addEventListener('click', () => { goto('nearby'); setTimeout(() => toggleNearby(S.nearbyDuration || 30), 200); });
+  $('#btn-walk-settings').addEventListener('click', openSettings);
+
+  /* маршруты */
+  function renderRoutes() {
+    const list = $('#route-list');
+    $('#routes-count').textContent = S.routes.length + ' в сообществе';
+    list.innerHTML = S.routes.map(r => `
+      <button class="route-card" data-route="${r.id}">
+        <span class="route-thumb"><canvas data-thumb="${r.id}"></canvas></span>
+        <span class="route-info">
+          <b>${r.name}</b>
+          <small>${r.author} · ${dayLabel(r.savedAt)}</small>
+          <span class="route-meta">
+            <span><svg><use href="#i-route"/></svg>${fmt(r.distance)} км</span>
+            <span><svg><use href="#i-clock"/></svg>${dur(r.duration)}</span>
+            <span><svg><use href="#i-warn"/></svg>${r.hazards} метки</span>
+          </span>
+        </span>
+        <svg class="go"><use href="#i-chevron"/></svg>
+      </button>`).join('');
+    list.querySelectorAll('.route-card').forEach(b => b.addEventListener('click', () => showRoute(b.dataset.route)));
+    S.routes.forEach(r => drawThumb(document.querySelector(`[data-thumb="${r.id}"]`), r.points));
+  }
+  function drawThumb(canvas, pts) {
+    if (!canvas || !pts || pts.length < 2) return;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth || 64, h = canvas.clientHeight || 56;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#E7EFE5'; ctx.fillRect(0, 0, w, h);
+    const lats = pts.map(p => p[0]), lngs = pts.map(p => p[1]);
+    const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+    const sx = (w - 14) / Math.max(1e-5, maxLng - minLng), sy = (h - 14) / Math.max(1e-5, maxLat - minLat);
+    const s = Math.min(sx, sy);
+    const ox = (w - (maxLng - minLng) * s) / 2, oy = (h - (maxLat - minLat) * s) / 2;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const x = ox + (p[1] - minLng) * s, y = h - oy - (p[0] - minLat) * s;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    ctx.strokeStyle = '#1F6B4E'; ctx.lineWidth = 2.4; ctx.stroke();
+  }
+  function showRoute(id) {
+    const r = S.routes.find(x => x.id === id);
+    if (!r) return;
+    goto('map');
+    closeAllModals();
+    setTimeout(() => {
+      map.flyTo(r.points[Math.floor(r.points.length / 2)][0], r.points[Math.floor(r.points.length / 2)][1], 3.4);
+      map.route = { points: r.points }; map.draw();
+      map.fitBounds(r.points, 40);
+      toast(`Маршрут «${r.name}» · ${fmt(r.distance)} км, просмотр без навигации`, { icon: '🗺', stack: '#toast-stack', time: 4200 });
+    }, 120);
+  }
+  function openRoutes() {
+    $('#route-modal-list').innerHTML = S.routes.map(r => `
+      <div class="route-modal-item">
+        <span class="rundeck"><svg><use href="#i-route"/></svg></span>
+        <div style="flex:1;min-width:0">
+          <b style="font-size:13px;font-weight:800;display:block">${r.name}</b>
+          <small style="font-size:11px;color:var(--muted);font-weight:600">${fmt(r.distance)} км · ${dur(r.duration)} · ${r.hazards} метки</small>
+        </div>
+        <button class="link-btn" data-show="${r.id}">На карте</button>
+      </div>`).join('');
+    $$('#route-modal-list [data-show]').forEach(b => b.addEventListener('click', () => { closeModal('modal-routes'); showRoute(b.dataset.show); }));
+    openModal('modal-routes');
+  }
+
+  /* дневник */
+  function renderDiary() {
+    const box = $('#diary-list');
+    $('#diary-total').textContent = S.walks.length ? `${S.walks.length} записей` : '';
+    if (!S.walks.length) { box.innerHTML = '<p class="empty-note">Пока пусто. Нажмите «Старт» — маршрут запишется автоматически.</p>'; return; }
+    box.innerHTML = S.walks.map(w => `
+      <button class="diary-card" data-walk="${w.id}">
+        <span class="diary-top"><b>${dayLabel(w.startedAt)}, ${timeLabel(w.startedAt)}</b><small>${w.safeRoute ? '★ безопасный маршрут' : 'запись трекера'}</small></span>
+        <span class="diary-stats">
+          <span><svg><use href="#i-route"/></svg>${fmt(w.distance)} км</span>
+          <span><svg><use href="#i-clock"/></svg>${dur(w.duration)}</span>
+        </span>
+        ${w.photos && w.photos.length ? `<span class="diary-photos">${w.photos.slice(0, 3).map(p => `<img src="${p}" alt="фото прогулки">`).join('')}</span>` : ''}
+        <span class="diary-spark"><canvas data-spark="${w.id}"></canvas></span>
+      </button>`).join('');
+    box.querySelectorAll('.diary-card').forEach(b => b.addEventListener('click', () => openWalkDetail(b.dataset.walk)));
+    S.walks.forEach(w => drawSpark(document.querySelector(`[data-spark="${w.id}"]`), w.points));
+  }
+  function drawSpark(canvas, pts) {
+    if (!canvas || !pts || pts.length < 2) return;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const w = canvas.clientWidth || 300, h = canvas.clientHeight || 26;
+    canvas.width = w * dpr; canvas.height = h * dpr;
+    const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+    const lats = pts.map(p => p[0]), lngs = pts.map(p => p[1]);
+    const minLat = Math.min(...lats), maxLat = Math.max(...lats), minLng = Math.min(...lngs), maxLng = Math.max(...lngs);
+    const s = Math.min((w - 8) / Math.max(1e-5, maxLng - minLng), (h - 6) / Math.max(1e-5, maxLat - minLat));
+    const ox = (w - (maxLng - minLng) * s) / 2, oy = (h - (maxLat - minLat) * s) / 2;
+    ctx.beginPath();
+    pts.forEach((p, i) => { const x = ox + (p[1] - minLng) * s, y = h - oy - (p[0] - minLat) * s; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.strokeStyle = '#9DB8A4'; ctx.lineWidth = 1.6; ctx.lineJoin = 'round'; ctx.stroke();
+  }
+
+  let wdMap = null, wdWalkId = null;
+  function openWalkDetail(id) {
+    const w = S.walks.find(x => x.id === id);
+    if (!w) return;
+    wdWalkId = id;
+    $('#wd-title').textContent = dayLabel(w.startedAt) + ', ' + timeLabel(w.startedAt);
+    $('#wd-stats').innerHTML = `
+      <div><b>${fmt(w.distance)}</b><small>км</small></div>
+      <div><b>${dur(w.duration)}</b><small>время</small></div>
+      <div><b>${Math.round((w.duration / 60) / Math.max(.01, w.distance))}</b><small>мин/км</small></div>`;
+    $('#wd-save-route').classList.toggle('hidden', !!w.safeRoute);
+    $('#wd-photos').innerHTML = w.photos.length
+      ? w.photos.map(p => `<div class="photo-slot"><img src="${p}" alt="фото"></div>`).join('')
+      : '<p class="empty-note" style="width:100%">Фото пока нет</p>';
+    openModal('modal-walk-detail');
+    setTimeout(() => {
+      if (!wdMap) wdMap = new M.MapView($('#wd-map'), { interactive: false, pins: false });
+      wdMap.resize(); wdMap.fitBounds(w.points, 22);
+      wdMap.setData({ hazards: [], places: [], vets: [], route: { points: w.points } });
+    }, 120);
+    $('#wd-add-photo').onclick = () => openPhotoPicker(id);
+    $('#wd-save-route').onclick = () => {
+      const name = prompt('Название безопасного маршрута', 'Мой обычный маршрут');
+      if (name === null) return;
+      const clean = w.points.filter((_, i) => i % 2 === 0);
+      S.routes.unshift({ id: uid('r'), name: name.trim().slice(0, 40) || 'Без названия', author: 'Анонимно', distance: w.distance, duration: w.duration, points: clean.length > 1 ? clean : w.points, hazards: 0, savedAt: Date.now() });
+      w.safeRoute = true;
+      store.save(); closeModal('modal-walk-detail');
+      renderRoutes(); renderDiary();
+      toast('Маршрут сохранён для соседей. Только просмотр, без навигации', { icon: '★', kind: 'ok' });
+    };
+  }
+
+  /* фото к прогулке (локально) */
+  let photoTarget = null;
+  function openPhotoPicker(walkId) {
+    if (!walkId) { toast('Сначала завершите прогулку', { icon: '🐾' }); return; }
+    photoTarget = walkId;
+    const w = S.walks.find(x => x.id === walkId);
+    renderPhotoGrid();
+    openModal('modal-photo');
+  }
+  function renderPhotoGrid() {
+    const w = S.walks.find(x => x.id === photoTarget);
+    if (!w) return;
+    const slots = w.photos.map((p, i) => `<div class="photo-slot"><img src="${p}" alt="фото"><button class="rm" data-rm="${i}"><svg><use href="#i-close"/></svg></button></div>`);
+    if (w.photos.length < 3) slots.push(`<button class="photo-slot" id="photo-add"><svg><use href="#i-camera"/></svg></button>`);
+    $('#photo-grid').innerHTML = slots.join('');
+    const add = $('#photo-add');
+    if (add) add.onclick = () => $('#photo-input').click();
+    $$('#photo-grid [data-rm]').forEach(b => b.onclick = () => {
+      w.photos.splice(Number(b.dataset.rm), 1); store.save(); renderPhotoGrid(); renderDiary();
+    });
+    $('#photo-walk-sub').textContent = `${dayLabel(w.startedAt)} · ${w.photos.length} из 3 фото`;
+  }
+  $('#photo-input').addEventListener('change', e => {
+    const files = [...e.target.files].slice(0, 3);
+    const w = S.walks.find(x => x.id === photoTarget);
+    if (!w) return;
+    files.forEach(f => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (w.photos.length >= 3) return;
+        w.photos.push(reader.result); store.save(); renderPhotoGrid(); renderDiary();
+      };
+      reader.readAsDataURL(f);
+    });
+    e.target.value = '';
+  });
+
+  /* ---------------- рядом гуляют ---------------- */
+  const nearbyMap = new M.MapView($('#nearby-map'), { interactive: false, pins: false, scale: 'bottom-right' });
+nearbyMap.layers.dogs = true;
+  function isNearbyOn() { return S.nearbyUntil > Date.now(); }
+  function dogPos(d) {
+    return { lat: USER.lat + Math.cos(d.id.charCodeAt(0) * 1.7) * 0.0011, lng: USER.lng + Math.sin(d.id.charCodeAt(0) * 1.7) * 0.0016 };
+  }
+  function nearbyDogs() {
+    if (!isNearbyOn()) return [];
+    return D.NEARBY_DOGS.map(d => Object.assign({}, d, dogPos(d), { zone: true }))
+      .concat([{ id: 'me', name: S.pet.name, breed: S.pet.breed, avatar: S.pet.avatar, color: '#1F6B4E', minutes: S.nearbyDuration, lat: USER.lat, lng: USER.lng, distance: 0, zone: true, me: true }]);
+  }
+  function toggleNearby(min) {
+    if (!min) { S.nearbyUntil = 0; }
+    else {
+      S.nearbyDuration = min;
+      S.nearbyUntil = Date.now() + min * 60e3;
+    }
+    store.save();
+    renderNearby(); syncMap();
+    if (min) toast(`Открыт к компании на ${min} минут · видна только зона 200 м`, { icon: '🐾', kind: 'ok', stack: '#toast-stack-nearby' });
+    else toast('Статус скрыт', { icon: '🙈', stack: '#toast-stack-nearby' });
+  }
+  function renderNearby() {
+    const on = isNearbyOn();
+    const st = $('#nearby-status');
+    st.classList.toggle('on', on);
+    $('#nearby-title').textContent = on ? 'Открыт к компании' : 'Статус выключен';
+    $('#nearby-text').textContent = on
+      ? 'Соседи видят приблизительную зону и аватар. Точный адрес скрыт.'
+      : 'Включите «Открыт к компании», чтобы увидеть собак поблизости. Точный адрес не виден никому.';
+    $('#nearby-timer').classList.toggle('hidden', !on);
+    $('#nearby-durations').querySelectorAll('.seg').forEach(s => s.classList.toggle('active', Number(s.dataset.min) === (on ? S.nearbyDuration : 0)));
+    const list = $('#nearby-list');
+    if (!on) {
+      list.innerHTML = '<p class="empty-note">Включите статус, чтобы увидеть, кто гуляет рядом.<br>Радиус 500 м · без точных адресов</p>';
+    } else {
+      list.innerHTML = D.NEARBY_DOGS.map(d => `
+        <div class="dog-row">
+          <span class="dog-avatar" style="background:${d.color}22">${d.avatar}</span>
+          <div class="dog-main"><b>${d.name}</b><small>${d.breed} · ${d.note}</small></div>
+          <div class="dog-zone"><b>~${d.distance} м</b><small>зона 200 м</small></div>
+          <button class="chat-btn" data-chat="${d.id}" aria-label="Написать"><svg><use href="#i-send"/></svg></button>
+        </div>`).join('');
+      list.querySelectorAll('[data-chat]').forEach(b => b.addEventListener('click', () => openChat(D.NEARBY_DOGS.find(d => d.id === b.dataset.chat))));
+    }
+    nearbyMap.resize();
+    nearbyMap.setData({
+      hazards: [], places: [], vets: [], user: USER,
+      dogs: on ? nearbyDogs() : [],
+      follow: false
+    });
+    nearbyMap.centerOn(USER.lat, USER.lng, 0.7);
+    updateNearbyTimer();
+  }
+  function updateNearbyTimer() {
+    if (!isNearbyOn()) { if (S.nearbyUntil) { S.nearbyUntil = 0; store.save(); } return; }
+    const left = S.nearbyUntil - Date.now();
+    $('#nearby-timer').textContent = String(Math.floor(left / 60000)).padStart(2, '0') + ':' + String(Math.floor((left % 60000) / 1000)).padStart(2, '0');
+    if (left <= 0) { S.nearbyUntil = 0; store.save(); renderNearby(); syncMap(); }
+  }
+  setInterval(updateNearbyTimer, 1000);
+  $$('#nearby-durations .seg').forEach(s => s.addEventListener('click', () => toggleNearby(Number(s.dataset.min))));
+
+  /* чат */
+  let chatDog = null;
+  function openChat(dog) {
+    if (!dog) return;
+    chatDog = dog;
+    $('#chat-avatar').textContent = dog.avatar;
+    $('#chat-avatar').style.background = (dog.color || '#1F6B4E') + '22';
+    $('#chat-name').textContent = dog.name;
+    $('#chat-sub').textContent = `${dog.breed} · ~${dog.distance} м · зона 200 м`;
+    $('#sticker-row').innerHTML = D.STICKERS.map(s => `<button class="sticker-btn" data-sticker="${s}">${s}</button>`).join('');
+    $('#sticker-row').querySelectorAll('[data-sticker]').forEach(b => b.addEventListener('click', () => sendMsg(dog.id, b.dataset.sticker, true)));
+    S.chats[dog.id] = S.chats[dog.id] || [
+      { from: 'them', text: `Привет! Мы с ${dog.name} как раз на площадке 🐾`, ts: Date.now() - 120000 },
+      { from: 'me', text: 'Отлично, подойдём через 5 минут', ts: Date.now() - 60000 }
+    ];
+    renderChat(dog);
+    openModal('modal-chat');
+  }
+  function renderChat(dog) {
+    const log = $('#chat-log');
+    log.innerHTML = (S.chats[dog.id] || []).map(m => `
+      <div class="msg ${m.from === 'me' ? 'me' : 'them'} ${m.sticker ? 'sticker' : ''}">${m.text}${m.sticker ? '' : `<span class="msg-time">${timeLabel(m.ts)}</span>`}</div>`).join('');
+    log.scrollTop = log.scrollHeight;
+  }
+  function sendMsg(dogId, text, sticker) {
+    if (!text.trim()) return;
+    S.chats[dogId] = S.chats[dogId] || [];
+    S.chats[dogId].push({ from: 'me', text: text.trim(), ts: Date.now(), sticker: !!sticker });
+    store.save();
+    if (chatDog) renderChat(chatDog);
+    setTimeout(() => {
+      const replies = ['Отлично! Мы у входа на площадку 🐾', 'Давайте через 10 минут у пруда', 'Ок, берём мяч!', 'Супер, до встречи 👋'];
+      S.chats[dogId].push({ from: 'them', text: replies[Math.floor(Math.random() * replies.length)], ts: Date.now() });
+      store.save();
+      if (chatDog && chatDog.id === dogId) renderChat(chatDog);
+    }, 1400 + Math.random() * 1200);
+  }
+  $('#chat-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const val = $('#chat-text').value;
+    $('#chat-text').value = '';
+    if (chatDog) sendMsg(chatDog.id, val);
+  });
+
+  /* ---------------- здоровье ---------------- */
+  function renderHealth() {
+    const p = S.pet;
+    $('#pet-name').textContent = p.name;
+    $('#pet-photo').textContent = p.avatar;
+    $('#pet-breed').textContent = `${p.breed} · ${p.age} · ${p.weight} кг`;
+    $('#map-dog-avatar').textContent = p.avatar;
+    const due = S.reminders.filter(r => r.next - Date.now() < 0).length;
+    $('#pet-tags').innerHTML = [
+      p.gender,
+      due ? `<span class="warn">${due} просрочено</span>` : `<span>всё по графику</span>`,
+      S.vaccines.every(v => v.valid) ? '<span>прививки в порядке</span>' : '<span class="warn">обновите прививку</span>'
+    ].join('');
+    $('#tab-health-badge').classList.toggle('hidden', !due);
+
+    $('#reminder-list').innerHTML = S.reminders.sort((a, b) => a.next - b.next).map(r => {
+      const diff = r.next - Date.now();
+      const days = Math.ceil(diff / DAY);
+      const cls = diff < 0 ? 'due' : (days <= 3 ? 'soon' : '');
+      const label = diff < 0
+        ? `<small class="over">просрочено на ${Math.abs(Math.ceil(diff / DAY))} ${daysWord(Math.abs(Math.ceil(diff / DAY)))}</small>`
+        : (days <= 1 ? '<small class="soon">сегодня</small>' : `<small class="${cls === 'soon' ? 'soon' : ''}">через ${days} ${daysWord(days)}${r.interval ? ' · каждые ' + r.interval + ' дн.' : ''}</small>`);
+      const icon = r.type === 'ticks' ? 'i-pill' : r.type === 'vaccine' ? 'i-syringe' : 'i-bell';
+      return `<div class="reminder ${cls}">
+        <span class="r-ico"><svg><use href="#${icon}"/></svg></span>
+        <div class="r-main"><b>${r.title}</b>${label}</div>
+        <button class="r-done" data-done="${r.id}" aria-label="Отметить выполненным"><svg><use href="#i-check"/></svg></button>
+      </div>`;
+    }).join('');
+    $$('#reminder-list [data-done]').forEach(b => b.addEventListener('click', () => completeReminder(b.dataset.done)));
+
+    $('#vaccine-list').innerHTML = S.vaccines.map(v => `
+      <div class="vaccine">
+        <svg><use href="#i-${v.valid ? 'check' : 'warn'}"/></svg>
+        <b>${v.name}</b>
+        <small>${new Date(v.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
+      </div>`).join('');
+  }
+  function completeReminder(id) {
+    const r = S.reminders.find(x => x.id === id);
+    if (!r) return;
+    r.last = Date.now();
+    if (!r.interval) { S.reminders = S.reminders.filter(x => x.id !== id); toast('Курс завершён', { icon: '💊', kind: 'ok' }); }
+    else { r.next = Date.now() + r.interval * DAY; toast(`Отмечено. Следующее — через ${r.interval} дн.`, { icon: '✅', kind: 'ok' }); }
+    store.save(); renderHealth();
+  }
+  let remType = 'ticks';
+  $$('#reminder-types .seg').forEach(s => s.addEventListener('click', () => {
+    remType = s.dataset.rt;
+    $$('#reminder-types .seg').forEach(x => x.classList.toggle('active', x === s));
+    const defaults = { ticks: ['Обработка от клещей', 30], vaccine: ['Вакцинация', 365], meds: ['Курс лекарств', 0] };
+    $('#r-title').value = defaults[remType][0];
+    $('#r-interval').value = defaults[remType][1];
+  }));
+  $('#btn-add-reminder').addEventListener('click', () => {
+    const d = { ticks: ['Обработка от клещей', 30], vaccine: ['Вакцинация', 365], meds: ['Курс лекарств', 0] }[remType];
+    $('#r-title').value = d[0]; $('#r-interval').value = d[1];
+    $('#r-start').value = isoDay(Date.now() + 1000 * 60 * 60 * 24 * 30);
+    openModal('modal-reminder');
+  });
+  $('#btn-save-reminder').addEventListener('click', () => {
+    const title = $('#r-title').value.trim() || 'Напоминание';
+    const interval = Math.max(0, parseInt($('#r-interval').value, 10) || 0);
+    const start = $('#r-start').value ? new Date($('#r-start').value + 'T10:00:00').getTime() : Date.now() + 30 * DAY;
+    S.reminders.push({ id: uid('rm'), type: remType, title, interval, last: Date.now(), next: start });
+    store.save(); closeModal('modal-reminder'); renderHealth();
+    toast('Напоминание добавлено', { icon: '🔔', kind: 'ok', stack: '#toast-stack-health' });
+  });
+
+  let petAvatar = S.pet.avatar;
+  function openProfile() {
+    $('#avatar-picker').innerHTML = D.DOG_AVATARS.map(a => `<button class="avatar-opt ${a === S.pet.avatar ? 'sel' : ''}" data-avatar="${a}">${a}</button>`).join('');
+    $('#avatar-picker').querySelectorAll('[data-avatar]').forEach(b => b.addEventListener('click', () => {
+      petAvatar = b.dataset.avatar;
+      $('#avatar-picker').querySelectorAll('.avatar-opt').forEach(x => x.classList.toggle('sel', x === b));
+    }));
+    petAvatar = S.pet.avatar;
+    $('#p-name').value = S.pet.name;
+    $('#p-breed').value = S.pet.breed;
+    $('#p-age').value = S.pet.age;
+    $('#p-weight').value = S.pet.weight;
+    $('#p-gender').value = S.pet.gender;
+    $('#p-note').value = S.pet.note;
+    openModal('modal-profile');
+  }
+  $('#btn-edit-pet').addEventListener('click', openProfile);
+  $('#btn-pet-note').addEventListener('click', () => {
+    toast(`<b>Только для вас.</b> ${S.pet.note}`, { icon: '🔒', time: 5200, stack: '#toast-stack-health' });
+  });
+  $('#btn-save-profile').addEventListener('click', () => {
+    Object.assign(S.pet, {
+      avatar: petAvatar, name: $('#p-name').value.trim() || 'Собака', breed: $('#p-breed').value.trim() || '—',
+      age: $('#p-age').value.trim() || '—', weight: $('#p-weight').value.trim() || '—',
+      gender: $('#p-gender').value, note: $('#p-note').value.trim()
+    });
+    store.save(); closeModal('modal-profile'); renderHealth();
+    toast('Профиль обновлён', { icon: '✅', kind: 'ok', stack: '#toast-stack-health' });
+  });
+
+  /* PDF-справка о прививках (печатная версия, сохраняется как PDF из браузера) */
+  function exportPDF() {
+    const p = S.pet;
+    const rows = S.vaccines.map(v => `<tr><td>${v.name}</td><td>${new Date(v.date).toLocaleDateString('ru-RU')}</td><td>${v.valid ? 'действительна' : 'требует обновления'}</td></tr>`).join('');
+    const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Справка о прививках — ${p.name}</title>
+      <style>
+        @page { size: A4; margin: 18mm; }
+        body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color:#15241D; margin:0; }
+        .head { display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #1F6B4E; padding-bottom:14px; }
+        .brand { font-size:22px; font-weight:800; letter-spacing:-.02em; }
+        .brand small { display:block; font-size:11px; color:#7B877F; font-weight:600; margin-top:3px; letter-spacing:0; }
+        .paw { font-size:34px; }
+        h1 { font-size:19px; margin:22px 0 4px; }
+        .muted { color:#7B877F; font-size:11px; }
+        .pet { display:flex; gap:18px; align-items:center; margin:16px 0 22px; padding:14px; border:1px solid #E4E1D8; border-radius:12px; }
+        .pet .ava { width:56px; height:56px; border-radius:14px; background:#FBE7C7; display:grid; place-items:center; font-size:30px; }
+        .pet b { font-size:17px; }
+        table { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; }
+        th, td { text-align:left; padding:9px 8px; border-bottom:1px solid #E9E6DD; }
+        th { font-size:10px; text-transform:uppercase; letter-spacing:.08em; color:#7B877F; }
+        .foot { margin-top:30px; display:flex; justify-content:space-between; font-size:10.5px; color:#7B877F; }
+        .sign { margin-top:40px; border-top:1px solid #B9B4A6; width:220px; padding-top:6px; font-size:10.5px; }
+        @media print { .no-print { display:none } }
+      </style></head><body>
+      <div class="head"><div class="brand">Хвост Рядом<small>справка о вакцинации питомца</small></div><div class="paw">🐾</div></div>
+      <h1>Ветеринарный паспорт</h1>
+      <div class="muted">Сформировано ${new Date().toLocaleString('ru-RU')} · документ для отеля, передержки и перевозки</div>
+      <div class="pet"><div class="ava">${p.avatar}</div><div><b>${p.name}</b><div class="muted">${p.breed} · ${p.age} · ${p.weight} кг · ${p.gender}</div></div></div>
+      <table><thead><tr><th>Вакцина</th><th>Дата</th><th>Статус</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="muted" style="margin-top:14px">Обработка от клещей: ${S.reminders.find(r => r.type === 'ticks') ? new Date(S.reminders.find(r => r.type === 'ticks').last).toLocaleDateString('ru-RU') : '—'}</div>
+      <div class="sign">Подпись и печать ветеринарного врача</div>
+      <div class="foot"><span>Хвост Рядом · демо-версия MVP</span><span>${p.name} · ${new Date().getFullYear()}</span></div>
+      <div class="no-print"><button onclick="window.print()" style="margin-top:20px;padding:12px 18px;border-radius:10px;border:0;background:#1F6B4E;color:#fff;font-size:13px;font-weight:700;cursor:pointer">Сохранить как PDF</button></div>
+      <script>setTimeout(function(){ window.print(); }, 350);</script>
+      </body></html>`;
+    let win = null;
+    try { win = window.open('', '_blank'); } catch {}
+    if (!win) {
+      const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `privivki-${S.pet.name}.html`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+      toast('Справка сохранена файлом · откройте и выберите «Печать → PDF»', { icon: '📄', kind: 'ok', stack: '#toast-stack-health', time: 5000 });
+      return;
+    }
+    win.document.write(html); win.document.close();
+    toast('Справка сформирована · печать → «Сохранить как PDF»', { icon: '📄', kind: 'ok', stack: '#toast-stack-health' });
+  }
+  ['#btn-export', '#btn-export-2', '#btn-export-3'].forEach(sel => $(sel).addEventListener('click', exportPDF));
+
+  /* ---------------- справочник ---------------- */
+  const FIRST_AID = [
+    { title: 'Отравление', steps: ['Не вызывайте рвоту без указания врача — при кислотах и осколках это опасно.', 'Уберите остатки из пасти и сохраните образец для анализа.', 'Сразу позвоните в клинику 24/7, назовите вес и время приёма.', 'Не давайте молоко и активированный уголь «на глаз».'], warn: 'Не давайте еду и воду насильно; не оставляйте собаку без присмотра.' },
+    { title: 'Порез лапы', steps: ['Промойте чистой водой, удалите видимые осколки пинцетом.', 'Прижмите стерильной салфеткой на 3–5 минут.', 'Забинтуйте, не затягивая, и наденьте носок.', 'В клинику — если кровь не останавливается 10 минут.'], warn: 'Не используйте вату — ворсинки остаются в ране.' },
+    { title: 'Укус клеща', steps: ['Не капайте масло и не жгите клеща.', 'Захватите клеща как можно ближе к коже и выкрутите по часовой стрелке.', 'Обработайте место антисептиком.', 'Сохраните клеща в баночке и сдайте на анализ в течение 2 суток.'], warn: 'Следите за температурой 2 недели после укуса.' },
+    { title: 'Тепловой удар', steps: ['Перенесите собаку в тень или прохладное помещение.', 'Смочите живот, лапы и уши прохладной водой.', 'Давайте пить маленькими порциями.', 'В клинику — при температуре выше 40 °C или вялости.'], warn: 'Не используйте ледяную воду — возможен спазм сосудов.' },
+    { title: 'Судороги', steps: ['Уберите мебель и острые предметы, не прижимайте собаку.', 'Засеките длительность приступа.', 'Погасите яркий свет и уберите громкие звуки.', 'Если приступ дольше 2 минут — экстренно в клинику.'], warn: 'Не разжимайте пасть руками и не кладите предметы между зубов.' }
+  ];
+  let toxQuery = '';
+  function renderGuide() {
+    renderToxins();
+    renderClinics();
+    renderFirstAid();
+  }
+  function renderToxins() {
+    const q = toxQuery.trim().toLowerCase();
+    const list = D.TOXINS.filter(t => !q || t.name.toLowerCase().includes(q) || t.aliases.some(a => a.includes(q)));
+    $('#toxin-list').innerHTML = list.map(t => `
+      <button class="toxin-card" data-tox="${t.id}">
+        <span class="t-emoji">${t.icon}</span>
+        <span class="t-main"><b>${t.name}</b><small>${t.summary}</small></span>
+        <span class="level-pill l${t.level}">${t.level === 3 ? 'смертельно' : t.level === 2 ? 'высокая' : 'умеренно'}</span>
+      </button>`).join('');
+    $('#toxin-empty').classList.toggle('hidden', !!list.length);
+    $('#toxin-list').querySelectorAll('[data-tox]').forEach(b => b.addEventListener('click', () => openToxin(b.dataset.tox)));
+  }
+  function openToxin(id) {
+    const t = D.TOXINS.find(x => x.id === id);
+    if (!t) return;
+    $('#tox-group').textContent = `${t.group} · проверено ветеринаром`;
+    $('#tox-name').textContent = t.icon + ' ' + t.name;
+    $('#tox-body').innerHTML = `
+      <div class="tox-hero"><span>${t.icon}</span><p>${t.summary}</p></div>
+      <h3>Симптомы</h3>
+      <div class="tox-symptoms">${t.symptoms.map(s => `<span>${s}</span>`).join('')}</div>
+      <div class="firstaid-box"><h3 style="margin-top:0">Что делать</h3><p>${t.firstAid}</p></div>
+      <div class="dose">⚠️ Опасная доза: ${t.dangerDose}</div>`;
+    openModal('modal-toxin');
+  }
+  $('#toxin-search').addEventListener('input', e => {
+    toxQuery = e.target.value;
+    $('#search-clear').classList.toggle('hidden', !toxQuery);
+    renderToxins();
+  });
+  $('#search-clear').addEventListener('click', () => {
+    toxQuery = ''; $('#toxin-search').value = ''; $('#search-clear').classList.add('hidden'); renderToxins();
+  });
+  $$('#guide-tabs .seg').forEach(s => s.addEventListener('click', () => {
+    $$('#guide-tabs .seg').forEach(x => x.classList.toggle('active', x === s));
+    ['toxins', 'clinics', 'firstaid'].forEach(p => $('#panel-' + p).classList.toggle('hidden', p !== s.dataset.gtab));
+  }));
+  function renderClinics() {
+    $('#clinic-list').innerHTML = D.CLINICS.map(c => `
+      <div class="clinic-card">
+        <div class="clinic-top">
+          <div><b>${c.name}</b><p>${c.address} · ~${c.distance} м</p><p class="clinic-note">${c.note}</p></div>
+          ${c.verified ? '<span class="verified">проверено</span>' : ''}
+        </div>
+        <div class="clinic-actions">
+          <a class="call" href="tel:${c.phone.replace(/\s/g, '')}"><svg><use href="#i-phone"/></svg>${c.phone}</a>
+          <button class="map" data-vet="${c.id}"><svg><use href="#i-map"/></svg>На карте</button>
+        </div>
+      </div>`).join('');
+    $$('#clinic-list [data-vet]').forEach(b => b.addEventListener('click', () => {
+      const c = D.CLINICS.find(x => x.id === b.dataset.vet);
+      goto('map');
+      setTimeout(() => map.flyTo(c.lat, c.lng, 5), 120);
+      toast(`${c.name} · ${c.hours}`, { icon: '✚', stack: '#toast-stack', time: 3200 });
+    }));
+    $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: '🛡', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
+  }
+  function renderFirstAid() {
+    $('#firstaid-list').innerHTML = FIRST_AID.map((f, i) => `
+      <div class="fa-card">
+        <b><span>${['⚠️', '🩹', '🕷', '🌡', '🧠'][i]}</span>${f.title}</b>
+        <ol>${f.steps.map(s => `<li>${s}</li>`).join('')}</ol>
+        <p class="warn-text">${f.warn}</p>
+      </div>`).join('');
+  }
+
+  /* ---------------- настройки / офлайн ---------------- */
+  function openSettings() {
+    $('#set-push').checked = S.settings.push;
+    $('#set-offline').checked = isOffline();
+    $('#set-balanced').checked = S.settings.balanced;
+    openModal('modal-settings');
+  }
+  $('#set-push').addEventListener('change', e => { S.settings.push = e.target.checked; store.save(); });
+  $('#set-balanced').addEventListener('change', e => {
+    S.settings.balanced = e.target.checked; store.save();
+    toast(e.target.checked ? 'Фон: balanced — экономия заряда' : 'Фон: high accuracy — точнее, но больше расход', { icon: '🔋', stack: '#toast-stack', time: 2600 });
+  });
+  $('#set-offline').addEventListener('change', e => {
+    if (e.target.checked) { localStorage.setItem(OFFLINE, '1'); }
+    else { localStorage.removeItem(OFFLINE); flushQueue(); }
+    updateOfflineUI();
+  });
+  function updateOfflineUI() {
+    const off = isOffline();
+    $('#offline-chip').classList.toggle('hidden', !off);
+    $('#net-dot').classList.toggle('off', off);
+    if (off) renderQueueChip();
+  }
+  function renderQueueChip() {
+    const q = S.hazards.filter(h => h.queued).length;
+    $('#offline-queue').textContent = q ? `${q} в очереди` : '';
+    if (!q && isOffline()) $('#offline-queue').textContent = 'всё синхронизировано';
+  }
+  function flushQueue() {
+    const q = S.hazards.filter(h => h.queued);
+    if (!q.length) return;
+    q.forEach(h => delete h.queued);
+    store.save(); syncMap();
+    toast(`Синхронизировано меток: ${q.length}`, { icon: '☁️', kind: 'ok', stack: '#toast-stack', time: 3400 });
+  }
+  $('#btn-enable-push').addEventListener('click', async () => {
+    if (!('Notification' in window)) { toast('Уведомления недоступны в этом браузере', { icon: '⚠️' }); return; }
+    const res = await Notification.requestPermission();
+    toast(res === 'granted' ? 'Уведомления включены' : 'Уведомления не разрешены', { icon: res === 'granted' ? '🔔' : '🙈', kind: res === 'granted' ? 'ok' : '' });
+  });
+  $('#btn-reset').addEventListener('click', () => {
+    localStorage.removeItem(KEY); localStorage.removeItem(OFFLINE);
+    location.reload();
+  });
+  window.addEventListener('online', () => { if (!isOffline()) { updateOfflineUI(); flushQueue(); } });
+  window.addEventListener('offline', () => toast('Сеть пропала · метки сохранятся и отправятся позже', { icon: '📴', kind: 'warn' }));
+
+  /* ---------------- старт ---------------- */
+  $('#btn-onboard-start').addEventListener('click', () => {
+    S.onboarded = true; store.save(); closeModal('modal-onboard');
+    toast('Добро пожаловать! Отмечайте опасности — помогайте соседям', { icon: '🐾', kind: 'ok', time: 4200 });
+  });
+
+  function greeting() {
+    const h = new Date().getHours();
+    if (h < 5) return 'Доброй ночи';
+    if (h < 12) return 'Доброе утро';
+    if (h < 18) return 'Добрый день';
+    return 'Добрый вечер';
+  }
+
+  function init() {
+    $('#map-greeting').textContent = greeting();
+    $('#map-dog-avatar').textContent = S.pet.avatar;
+    map.setData({ hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS, dogs: [], user: USER });
+    map.centerOn(USER.lat - 0.0011, USER.lng, 0.95);
+    map.start();
+    walkMap.setData({ hazards: [], places: [], vets: [], user: SERVICE_USER(), route: null });
+    walkMap.fitBounds([[55.7300, 37.5780], [55.7400, 37.5900]], 16);
+    syncMap();
+    renderWalk();
+    renderNearby();
+    renderHealth();
+    renderGuide();
+    updateOfflineUI();
+    if (!S.onboarded) openModal('modal-onboard');
+    window.addEventListener('resize', () => { map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { map.active = false; map.stop(); }
+      else { map.active = true; map.start(); }
+    });
+    // первый визит: предупреждение о демо-природе данных
+    if (!localStorage.getItem('tail-welcome')) {
+      localStorage.setItem('tail-welcome', '1');
+    }
+    // QR / deep link: #map, #walk ...
+    const hash = location.hash.replace('#', '');
+    if (hash && ['map', 'walk', 'nearby', 'health', 'guide'].includes(hash)) goto(hash);
+  }
+  function SERVICE_USER() { return { lat: USER.lat, lng: USER.lng }; }
+
+  init();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  }
+  window.TailApp = { S, map, syncMap, goto, toast };
+})();

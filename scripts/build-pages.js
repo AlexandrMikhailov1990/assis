@@ -9,6 +9,7 @@ const out = path.join(root, '_site');
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(src, out, { recursive: true });
 fs.cpSync(path.join(root, 'game'), path.join(out, 'game'), { recursive: true });
+fs.cpSync(path.join(root, 'tail'), path.join(out, 'tail'), { recursive: true });
 
 const indexPath = path.join(out, 'index.html');
 let html = fs.readFileSync(indexPath, 'utf8');
