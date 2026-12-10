@@ -806,8 +806,17 @@
     ctx.beginPath(); ctx.arc(0, 0, 4.4 * k, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(-1.8 * k, -2.4 * k); ctx.lineTo(-1.8 * k, 2.4 * k); ctx.lineTo(1.8 * k, -2.4 * k); ctx.lineTo(1.8 * k, 2.4 * k); ctx.stroke();
   }
-  const PLACE_GLYPH = { vet: glyphVet, shop: glyphShop, grooming: glyphGroom, park: glyphPark, water: glyphWater, metro: glyphMetro };
-  const PLACE_COLOR = { vet: '#B3261E', shop: '#8A5A2B', grooming: '#8A6CC7', park: '#1F6B4E', water: '#2C6E9B', metro: '#B3261E' };
+  function glyphDogpark(ctx, k) {
+    // огороженная площадка: контур с калиткой и след лапы внутри
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * k; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(-5.4 * k, -4.4 * k, 10.8 * k, 8.8 * k, 2 * k)
+      : ctx.rect(-5.4 * k, -4.4 * k, 10.8 * k, 8.8 * k);
+    ctx.stroke();
+    drawPawIcon(ctx, 0, 0.5 * k, 2.5 * k, '#fff');
+  }
+  const PLACE_GLYPH = { vet: glyphVet, shop: glyphShop, grooming: glyphGroom, park: glyphPark, dogpark: glyphDogpark, water: glyphWater, metro: glyphMetro };
+  const PLACE_COLOR = { vet: '#B3261E', shop: '#8A5A2B', grooming: '#8A6CC7', park: '#1F6B4E', dogpark: '#0E7C6B', water: '#2C6E9B', metro: '#B3261E' };
 
   function hexA(hex, a) {
     const n = parseInt(hex.replace('#', ''), 16);

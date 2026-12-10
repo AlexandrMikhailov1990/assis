@@ -49,6 +49,7 @@
     <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3 21 21"/><path d="M10 5.2A9 9 0 0 1 21 12a16 16 0 0 1-3.2 4M6.6 6.7A16 16 0 0 0 3 12c2 3.6 5.2 6 9 6a9 9 0 0 0 4.2-1"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V3m-4 4 4-4 4 4"/><path d="M5 12v8h14v-8"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 3 10l7 3 3 8 8-18Z"/><path d="m10 13 5-5"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16v4Z"/><path d="m14 6 4 4"/></symbol>
@@ -98,7 +99,8 @@
       <button class="chip chip-sm" data-pfilter="vet"><span><svg><use href="#i-cross"/></svg></span> Ветклиники</button>
       <button class="chip chip-sm" data-pfilter="shop"><span><svg><use href="#i-bag"/></svg></span> Зоомагазины</button>
       <button class="chip chip-sm" data-pfilter="grooming"><span><svg><use href="#i-scissors"/></svg></span> Груминг</button>
-      <button class="chip chip-sm" data-pfilter="park"><span><svg><use href="#i-tree"/></svg></span> Площадки</button>
+      <button class="chip chip-sm" data-pfilter="dogpark"><span><svg><use href="#i-paw"/></svg></span> Выгул</button>
+      <button class="chip chip-sm" data-pfilter="park"><span><svg><use href="#i-tree"/></svg></span> Парки</button>
       <button class="chip chip-sm" data-pfilter="water"><span><svg><use href="#i-drop"/></svg></span> Вода</button>
     </div>
 
@@ -142,6 +144,7 @@
       <span><b style="color:#B3261E">✚</b>вет</span>
       <span><b style="color:#8A5A2B">▾</b>магазин</span>
       <span><b style="color:#8A6CC7">✂</b>груминг</span>
+      <span><i style="background:#0E7C6B;border-radius:4px"></i>выгул собак</span>
     </div>
 
     <div class="sheet map-sheet" id="map-sheet">
@@ -173,6 +176,7 @@
       <div>
         <span class="eyebrow">Трекер прогулки</span>
         <h1 id="walk-title">Готовы гулять?</h1>
+        <button class="walk-pet" id="btn-walk-pet" aria-label="Сменить питомца"><span id="walk-pet-avatar">🐕</span><b id="walk-pet-name">Бублик</b><svg><use href="#i-chevron-down"/></svg></button>
       </div>
       <button class="icon-btn" id="btn-walk-settings" aria-label="Настройки трекинга"><svg><use href="#i-battery"/></svg></button>
     </header>
@@ -217,6 +221,7 @@
 
     <div class="block">
       <div class="block-head"><h2>Дневник прогулок</h2><span class="muted" id="diary-total"></span></div>
+      <div class="pet-totals" id="pet-totals"></div>
       <div class="diary" id="diary-list"></div>
     </div>
     <div class="toast-stack" id="toast-stack-walk"></div>
@@ -266,6 +271,8 @@
       <div><span class="eyebrow">Профиль и уход</span><h1>Здоровье</h1></div>
       <button class="icon-btn" id="btn-export" aria-label="Экспорт PDF"><svg><use href="#i-doc"/></svg></button>
     </header>
+
+    <div class="pet-switch" id="pet-switch" role="tablist" aria-label="Питомцы"></div>
 
     <div class="pet-card" id="pet-card">
       <div class="pet-photo" id="pet-photo">🐕</div>
@@ -336,7 +343,8 @@
         <button class="seg active" data-ptab="all">Все</button>
         <button class="seg" data-ptab="shop">Магазины</button>
         <button class="seg" data-ptab="grooming">Груминг</button>
-        <button class="seg" data-ptab="park">Площадки</button>
+        <button class="seg" data-ptab="dogpark">Выгул</button>
+        <button class="seg" data-ptab="park">Парки</button>
       </div>
       <div class="clinic-list" id="place-list"></div>
       <button class="btn-ghost wide" id="btn-suggest-place"><svg><use href="#i-plus"/></svg> Добавить место (модерация)</button>
@@ -403,6 +411,38 @@
   </div>
 </div>
 
+<div class="modal" id="modal-pets" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">С кем гуляем</span><h2>Мои питомцы</h2></div>
+      <button class="icon-btn" data-close="modal-pets" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="pet-list" id="pet-list"></div>
+    <p class="data-note" style="margin-top:10px">Прогулки, маршруты, напоминания и прививки ведутся отдельно для каждого питомца.</p>
+  </div>
+</div>
+
+<div class="modal" id="modal-pet-new" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Новый питомец</span><h2>Добавить собаку</h2></div>
+      <button class="icon-btn" data-close="modal-pet-new" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="avatar-picker" id="new-avatar-picker"></div>
+    <div class="field"><label for="np-name">Кличка</label><input id="np-name" maxlength="24" placeholder="Лаки"></div>
+    <div class="field-row">
+      <div class="field"><label for="np-breed">Порода</label><input id="np-breed" maxlength="30" placeholder="Джек-рассел"></div>
+      <div class="field"><label for="np-age">Возраст</label><input id="np-age" maxlength="10" placeholder="1 год"></div>
+    </div>
+    <div class="field-row">
+      <div class="field"><label for="np-weight">Вес, кг</label><input id="np-weight" inputmode="decimal" maxlength="5" placeholder="6"></div>
+      <div class="field"><label for="np-gender">Пол</label><select id="np-gender"><option>Мальчик</option><option>Девочка</option></select></div>
+    </div>
+    <div class="field"><label for="np-note">Особенности <span class="muted">— видно только вам</span></label><textarea id="np-note" rows="2" maxlength="220" placeholder="Тянет поводок, не любит крупных собак"></textarea></div>
+    <button class="btn-primary wide" id="btn-add-pet"><svg><use href="#i-plus"/></svg> Добавить питомца</button>
+  </div>
+</div>
+
 <div class="modal" id="modal-profile" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
@@ -421,6 +461,7 @@
     </div>
     <div class="field"><label for="p-note">Особенности: агрессия, страхи <span class="muted">— видно только вам</span></label><textarea id="p-note" rows="3" maxlength="220" placeholder="Боится салютов, не ладит с крупными кобелями"></textarea></div>
     <button class="btn-primary wide" id="btn-save-profile"><svg><use href="#i-check"/></svg> Сохранить</button>
+    <button class="btn-ghost wide danger" id="btn-remove-pet"><svg><use href="#i-close"/></svg> Удалить питомца</button>
   </div>
 </div>
 

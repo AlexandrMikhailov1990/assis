@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-10.9';
+  const BUILD = '2026-12-11.1';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -201,6 +201,59 @@
   };
   const S = store.load();
 
+  /* ---------------- питомцы ----------------
+     В состоянии живёт массив S.pets, а у каждого питомца — свои прогулки,
+     напоминания и прививки. Старые одиночные поля (pet / walks / reminders /
+     vaccines) переносим в первого питомца один раз, чтобы данные не потерялись. */
+  const PET_FIELDS = ['walks', 'reminders', 'vaccines'];
+  function migratePets() {
+    let changed = false;
+    if (!Array.isArray(S.pets) || !S.pets.length) {
+      const base = Object.assign({}, S.pet || {});
+      base.id = base.id || 'pet-1';
+      base.walks = Array.isArray(S.walks) ? S.walks : [];
+      base.reminders = Array.isArray(S.reminders) ? S.reminders : [];
+      base.vaccines = Array.isArray(S.vaccines) ? S.vaccines : [];
+      S.pets = [base];
+      changed = true;
+    }
+    S.pets.forEach((pet, i) => {
+      if (!pet.id) { pet.id = 'pet-' + (i + 1); changed = true; }
+      PET_FIELDS.forEach(f => { if (!Array.isArray(pet[f])) { pet[f] = []; changed = true; } });
+      pet.walks.forEach(w => {
+        if (!w.petId) { w.petId = pet.id; changed = true; }
+      });
+      // напоминания и прививки могли остаться от старых версий без пет-привязки
+      pet.reminders.forEach(r => { if (!r.petId) { r.petId = pet.id; changed = true; } });
+    });
+    if (!S.pets.some(p => p.id === S.petId)) { S.petId = S.pets[0].id; changed = true; }
+    // «прогулки с кем угодно» и старые ссылки: раздаём записи по питомцам
+    if (Array.isArray(S.walks)) {
+      S.walks.forEach(w => {
+        const owner = S.pets.find(p => p.id === w.petId) || S.pets[0];
+        if (!owner.walks.some(x => x.id === w.id)) owner.walks.push(w);
+      });
+      delete S.walks; changed = true;
+    }
+    delete S.pet; delete S.reminders; delete S.vaccines;
+    if (changed) store.save();
+  }
+  migratePets();
+
+  /* активный питомец: S.pet читается как getter, все старые обращения работают */
+  function activePet() { return S.pets.find(p => p.id === S.petId) || S.pets[0]; }
+  function petWalkList(pet) { return (pet || activePet()).walks; }
+  function petsList() { return S.pets; }
+  function petById(id) { return S.pets.find(p => p.id === id) || null; }
+  Object.defineProperty(S, 'pet', { get: activePet, enumerable: false, configurable: true });
+  ['walks', 'reminders', 'vaccines'].forEach(field => {
+    Object.defineProperty(S, field, {
+      get: () => activePet()[field],
+      set: v => { activePet()[field] = Array.isArray(v) ? v : []; },
+      enumerable: false, configurable: true
+    });
+  });
+
   /* ---------------- утилиты ---------------- */
   function sampleRoute(seed) {
     const out = [];
@@ -381,13 +434,20 @@
   function localClinics() { return D.CLINICS.map(c => ({ type: 'vet', ...c })); }
   function localPlaces() { return D.PLACES.map(p => ({ ...p, type: p.type || p.kind })); }
   function chainVets() { return (D.CHAIN_PLACES || []).filter(p => p.type === 'vet'); }
+  function dogAreas() {
+    return (D.DOG_AREAS || []).map(a => ({
+      ...a, type: 'dogpark',
+      open: a.open || 'круглосуточно',
+      note: a.note || ''
+    }));
+  }
   function chainShops() { return (D.CORE_SHOPS || []).concat((D.CHAIN_PLACES || []).filter(p => p.type !== 'vet')); }
-  function allPlaces() { return localClinics().concat(localPlaces(), D.CHAIN_PLACES || []); }
-  function mapPlaces() { return localPlaces().concat(chainShops()); }
+  function allPlaces() { return localClinics().concat(localPlaces(), dogAreas(), D.CHAIN_PLACES || []); }
+  function mapPlaces() { return localPlaces().concat(chainShops(), dogAreas()); }
   function mapVets() { return localClinics().concat(chainVets()); }
   const PLACE_LABEL = {
-    vet: 'Ветклиника', shop: 'Зоомагазин', grooming: 'Груминг', park: 'Прогулка',
-    water: 'Вода', metro: 'Метро'
+    vet: 'Ветклиника', shop: 'Зоомагазин', grooming: 'Груминг', park: 'Парк',
+    dogpark: 'Площадка для выгула', water: 'Вода', metro: 'Метро'
   };
   const PLACE_ICON = { vet: 'i-cross', shop: 'i-bag', grooming: 'i-scissors', park: 'i-tree', water: 'i-drop', metro: 'i-pin' };
 
@@ -835,7 +895,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   function startWalk() {
     if (!GEO.real && 'geolocation' in navigator && window.isSecureContext) askGeo({ silent: true });
     startGeoWatch();
-    S.walk = { id: uid('w'), startedAt: Date.now(), points: [[USER.lat, USER.lng]], distance: 0, photos: [], lastTick: Date.now() };
+    S.walk = { id: uid('w'), petId: activePet().id, startedAt: Date.now(), points: [[USER.lat, USER.lng]], distance: 0, photos: [], lastTick: Date.now() };
     store.save();
     $('#rec-badge').classList.remove('hidden');
     $('#btn-walk-toggle').classList.add('recording');
@@ -855,8 +915,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       // слишком короткая — просто сбрасываем
       S.walk = null; store.save(); resetWalkUI(); return;
     }
-    const rec = { id: w.id, startedAt: w.startedAt, duration, distance: Math.max(0.02, w.distance), points: w.points.slice(), photos: w.photos.slice(), recorded: true, safeRoute: false };
-    S.walks.unshift(rec);
+    const rec = { id: w.id, petId: w.petId || activePet().id, startedAt: w.startedAt, duration, distance: Math.max(0.02, w.distance), points: w.points.slice(), photos: w.photos.slice(), recorded: true, safeRoute: false };
+    const owner = petById(rec.petId) || activePet();
+    owner.walks.unshift(rec);
     S.walk = null; store.save();
     resetWalkUI();
     toast(`Прогулка сохранена: ${fmt(rec.distance)} км за ${dur(duration)}`, { icon: 'ok', kind: 'ok', stack: '#toast-stack-walk' });
@@ -1046,10 +1107,32 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
 
   /* дневник */
+  function walksWord(n) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return 'записей';
+    if (b === 1) return 'запись';
+    if (b >= 2 && b <= 4) return 'записи';
+    return 'записей';
+  }
+  function renderPetTotals() {
+    const box = $('#pet-totals');
+    if (!box) return;
+    const pet = S.pet;
+    const walks = pet.walks;
+    const km = walks.reduce((a, w) => a + (w.distance || 0), 0);
+    const secs = walks.reduce((a, w) => a + (w.duration || 0), 0);
+    const week = walks.filter(w => Date.now() - w.startedAt < 7 * DAY).length;
+    box.innerHTML = walks.length ? `
+      <div><b>${fmt(km)}</b><small>км всего</small></div>
+      <div><b>${dur(secs)}</b><small>всего в пути</small></div>
+      <div><b>${week}</b><small>за неделю</small></div>
+      <div class="wide2"><svg><use href="#i-paw"/></svg> гул${pet.gender === 'Девочка' ? 'яла' : 'ял'} ${pet.name} · ${pet.breed}</div>` : '';
+  }
   function renderDiary() {
     const box = $('#diary-list');
-    $('#diary-total').textContent = S.walks.length ? `${S.walks.length} записей` : '';
-    if (!S.walks.length) { box.innerHTML = '<p class="empty-note">Пока пусто. Нажмите «Старт» — маршрут запишется автоматически.</p>'; return; }
+    renderPetTotals();
+    $('#diary-total').textContent = S.walks.length ? `${S.pet.name} · ${S.walks.length} ${walksWord(S.walks.length)}` : '';
+    if (!S.walks.length) { (box).innerHTML = `<p class="empty-note">У ${S.pet.name} пока нет прогулок. Нажмите «Старт» — маршрут запишется автоматически.</p>`; return; }
     box.innerHTML = S.walks.map(w => `
       <button class="diary-card" data-walk="${w.id}">
         <span class="diary-top"><b>${dayLabel(w.startedAt)}, ${timeLabel(w.startedAt)}</b><small>${w.safeRoute ? '★ безопасный маршрут' : 'запись трекера'}</small></span>
@@ -1258,12 +1341,48 @@ nearbyMap.layers.dogs = true;
   });
 
   /* ---------------- здоровье ---------------- */
+  function petSwitchHTML() {
+    return S.pets.map(pet => `<button class="pet-pill ${pet.id === S.petId ? 'active' : ''}" data-pet="${pet.id}" role="tab">
+        <i>${pet.avatar}</i>
+        <span>${pet.name}<small>${pet.walks.length ? pet.walks.length + ' ' + walksWord(pet.walks.length) : 'нет прогулок'}</small></span>
+      </button>`).join('')
+      + '<button class="pet-pill add" id="btn-add-pet-pill"><svg><use href="#i-plus"/></svg> Питомец</button>';
+  }
+  function renderPetSwitch() {
+    const box = $('#pet-switch');
+    if (!box) return;
+    box.innerHTML = petSwitchHTML();
+    box.querySelectorAll('[data-pet]').forEach(b => b.addEventListener('click', () => setActivePet(b.dataset.pet)));
+    const addBtn = $('#btn-add-pet-pill');
+    if (addBtn) addBtn.addEventListener('click', openPetList);
+    // активный питомец на экране прогулки
+    const pet = S.pet;
+    if ($('#walk-pet-avatar')) $('#walk-pet-avatar').textContent = pet.avatar;
+    if ($('#walk-pet-name')) $('#walk-pet-name').textContent = pet.name;
+  }
+  function setActivePet(id) {
+    if (S.walk) { toast('Сначала завершите прогулку — потом можно сменить питомца', { icon: 'warn', kind: 'warn', stack: '#toast-stack-walk' }); return; }
+    const pet = petById(id);
+    if (!pet) { closeModal('modal-pets'); return; }
+    if (pet.id === S.petId) { openPetList(); return; }
+    S.petId = pet.id; store.save();
+    closeModal('modal-pets');
+    renderPetSwitch(); renderHealth(); renderWalk(); renderNearby();
+    if ($('#map-dog-avatar')) $('#map-dog-avatar').textContent = pet.avatar;
+    toast(`Гуляем с ${pet.name}`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-walk' });
+  }
   function renderHealth() {
     const p = S.pet;
+    renderPetSwitch();
     $('#pet-name').textContent = p.name;
     $('#pet-photo').textContent = p.avatar;
     $('#pet-breed').textContent = `${p.breed} · ${p.age} · ${p.weight} кг`;
     $('#map-dog-avatar').textContent = p.avatar;
+    // если питомцев несколько, переключатель выше карточки — прокрутим к активному
+    if (S.pets.length > 1 && currentScreen === 'health') {
+      const act = $('#pet-switch .pet-pill.active');
+      if (act && act.scrollIntoView) { try { act.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch {} }
+    }
     const due = S.reminders.filter(r => r.next - Date.now() < 0).length;
     $('#pet-tags').innerHTML = [
       p.gender,
@@ -1352,8 +1471,84 @@ nearbyMap.layers.dogs = true;
       age: $('#p-age').value.trim() || '—', weight: $('#p-weight').value.trim() || '—',
       gender: $('#p-gender').value, note: $('#p-note').value.trim()
     });
-    store.save(); closeModal('modal-profile'); renderHealth();
+    store.save(); closeModal('modal-profile'); renderHealth(); renderWalk(); renderNearby();
+    $('#map-dog-avatar').textContent = S.pet.avatar;
     toast('Профиль обновлён', { icon: 'ok', kind: 'ok', stack: '#toast-stack-health' });
+  });
+
+  /* ---- добавить ещё одного питомца ---- */
+  let newAvatar = D.DOG_AVATARS[1] || '🐩';
+  function openNewPet() {
+    newAvatar = D.DOG_AVATARS[Math.floor(Math.random() * D.DOG_AVATARS.length)];
+    const picker = $('#new-avatar-picker');
+    const drawPicker = () => {
+      picker.innerHTML = D.DOG_AVATARS.map(a => `<button class="avatar-opt ${a === newAvatar ? 'sel' : ''}" data-avatar="${a}">${a}</button>`).join('');
+      picker.querySelectorAll('[data-avatar]').forEach(b => b.addEventListener('click', () => {
+        newAvatar = b.dataset.avatar;
+        picker.querySelectorAll('.avatar-opt').forEach(x => x.classList.toggle('sel', x === b));
+      }));
+    };
+    drawPicker();
+    $('#np-name').value = ''; $('#np-breed').value = ''; $('#np-age').value = '';
+    $('#np-weight').value = ''; $('#np-gender').value = 'Мальчик'; $('#np-note').value = '';
+    closeModal('modal-pets');
+    openModal('modal-pet-new');
+    setTimeout(() => $('#np-name').focus(), 220);
+  }
+  function createPet() {
+    const name = $('#np-name').value.trim();
+    if (!name) { toast('Введите кличку питомца', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health' }); $('#np-name').focus(); return; }
+    const pet = {
+      id: uid('pet'), avatar: newAvatar, name,
+      breed: $('#np-breed').value.trim() || '—',
+      age: $('#np-age').value.trim() || '—',
+      weight: $('#np-weight').value.trim() || '—',
+      gender: $('#np-gender').value,
+      note: $('#np-note').value.trim(),
+      walks: [], reminders: [], vaccines: []
+    };
+    S.pets.push(pet);
+    if (!S.walk) S.petId = pet.id;
+    store.save(); closeModal('modal-pet-new');
+    renderPetSwitch(); renderHealth(); renderWalk();
+    $('#map-dog-avatar').textContent = S.pet.avatar;
+    toast(`${pet.name} добавлен${pet.gender === 'Девочка' ? 'а' : ''} · прогулки теперь ведутся отдельно`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-health', time: 4200 });
+  }
+  $('#btn-add-pet').addEventListener('click', createPet);
+
+  function openPetList() {
+    const box = $('#pet-list');
+    box.innerHTML = S.pets.map(pet => `
+      <button class="pet-row ${pet.id === S.petId ? 'active' : ''}" data-pick="${pet.id}">
+        <span class="i-ava">${pet.avatar}</span>
+        <span class="i-main"><b>${pet.name}</b><small>${pet.breed} · ${pet.walks.length ? pet.walks.length + ' ' + walksWord(pet.walks.length) : 'прогулок пока нет'}</small></span>
+        ${pet.id === S.petId ? '<svg class="i-check"><use href="#i-check"/></svg>' : ''}
+        <span class="i-edit-pet" data-edit="${pet.id}"><svg><use href="#i-edit"/></svg></span>
+      </button>`).join('')
+      + '<button class="pet-row" data-new-pet><span class="i-ava"><svg style="width:18px;height:18px;color:#1F6B4E"><use href="#i-plus"/></svg></span><span class="i-main"><b>Добавить питомца</b><small>отдельные прогулки и статистика</small></span></button>';
+    box.querySelectorAll('[data-new-pet]').forEach(b => b.addEventListener('click', openNewPet));
+    box.querySelectorAll('[data-pick]').forEach(b => b.addEventListener('click', e => {
+      if (e.target.closest('[data-edit]')) { setActivePet(b.dataset.pick); setTimeout(openProfile, 240); return; }
+      setActivePet(b.dataset.pick);
+    }));
+    openModal('modal-pets');
+  }
+  $('#btn-walk-pet').addEventListener('click', openPetList);
+
+  $('#btn-remove-pet').addEventListener('click', () => {
+    if (S.pets.length < 2) {
+      toast('Нельзя удалить единственного питомца', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health' });
+      return;
+    }
+    const pet = S.pet;
+    if (S.walk && S.walk.petId === pet.id) { toast('Сначала завершите прогулку', { icon: 'warn', kind: 'warn', stack: '#toast-stack-health' }); return; }
+    if (!window.confirm(`Удалить ${pet.name} и все прогулки этого питомца?`)) return;
+    S.pets = S.pets.filter(p => p.id !== pet.id);
+    S.petId = S.pets[0].id;
+    store.save(); closeModal('modal-profile');
+    renderPetSwitch(); renderHealth(); renderWalk();
+    $('#map-dog-avatar').textContent = S.pet.avatar;
+    toast(`Профиль ${pet.name} удалён`, { icon: 'ok', kind: 'ok', stack: '#toast-stack-health' });
   });
 
   /* PDF-справка о прививках (печатная версия, сохраняется как PDF из браузера) */
@@ -1469,7 +1664,7 @@ nearbyMap.layers.dogs = true;
           <div>
             <b>${p.name}</b>
             <p>${p.address}${p.metro ? ' · ' + p.metro : ''}${p._d != null ? ' · ' + distLabel(p._d) : ''}</p>
-            <p class="clinic-note">${p.note || ''}</p>
+            <p class="clinic-note">${p.note || ''}${kind === 'dogpark' ? ' · ' + (p.fenced ? 'огорожено' : 'открытая зона') + (p.lighting ? ', с освещением' : '') : ''}</p>
           </div>
           <span class="place-tag ${kind}">${p.round ? '24/7' : (p.open || '')}</span>
         </div>
@@ -1516,15 +1711,20 @@ nearbyMap.layers.dogs = true;
   }
   let placeTab = 'all';
   function renderPlaces() {
-    const all = localPlaces().concat(chainShops()).filter(p => placeTab === 'all' || p.type === placeTab);
+    const dogs = dogAreas().filter(p => placeTab === 'all' || placeTab === 'dogpark');
+    const all = localPlaces().filter(p => p.type !== 'dogpark')
+      .concat(chainShops())
+      .filter(p => placeTab === 'all' || p.type === placeTab);
     const near = byDistance(all.filter(p => (p.chain ? 1 : 0) === 0));
     const net = byDistance(all.filter(p => !!p.chain));
-    const list = near.concat(net);
-    $('#place-list').innerHTML = list.length
-      ? near.map(p => placeCard(p)).join('') +
-        (net.length ? '<p class="list-title">Сети по Москве · ' + net.length + '</p>' : '') +
-        net.map(p => placeCard(p)).join('')
-      : '<p class="empty-note">Пока нет мест в этой категории.</p>';
+    const dogNear = byDistance(dogs).slice(0, placeTab === 'dogpark' ? 60 : 12);
+    let html = '';
+    if (dogNear.length) {
+      html += '<p class="list-title">Площадки для выгула · ' + dogNear.length + '</p>' + dogNear.map(p => placeCard(p)).join('');
+    }
+    if (near.length) html += (dogNear.length ? '<p class="list-title">Рядом с вами</p>' : '') + near.map(p => placeCard(p)).join('');
+    if (net.length) html += '<p class="list-title">Сети по Москве · ' + net.length + '</p>' + net.map(p => placeCard(p)).join('');
+    $('#place-list').innerHTML = html || '<p class="empty-note">Пока нет мест в этой категории.</p>';
     bindPlaceCards('#place-list');
   }
   $$('#place-tabs .seg').forEach(b => b.addEventListener('click', () => {
@@ -1547,6 +1747,7 @@ nearbyMap.layers.dogs = true;
         <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || 'Москва, Хамовники'}</small></div></div>
         <div class="place-row"><svg><use href="#i-clock"/></svg><div><b>${p.open || 'уточняется'}</b><small>часы работы</small></div></div>
         ${p.phone ? `<div class="place-row"><svg><use href="#i-phone"/></svg><div><b>${p.phone}</b><small>телефон</small></div></div>` : ''}
+        ${kind === 'dogpark' ? `<div class="place-row"><svg><use href="#i-shield"/></svg><div><b>${p.fenced ? 'Огороженная площадка' : 'Открытая зона'}</b><small>${p.lighting ? 'есть освещение' : 'без освещения'}${p.size ? ' · ' + p.size : ''}</small></div></div>` : ''}
         ${p.note ? `<p class="place-note">${p.note}</p>` : ''}
         ${p.verified ? '<p class="place-verified">Проверено сообществом</p>' : ''}
       </div>`;
