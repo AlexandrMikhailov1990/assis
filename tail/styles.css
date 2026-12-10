@@ -868,3 +868,5 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .switch-row.danger b { color: var(--red); }
 .chat-day { align-self: center; font-size: 10px; font-weight: 800; color: var(--muted); background: #F1EEE6; padding: 3px 9px; border-radius: 999px; margin: 2px 0; }
 .chat-empty { text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); padding: 26px 10px; }
+.seg.nudge { animation: nudge .5s ease 2; }
+@keyframes nudge { 0%,100% { transform: translateX(0); } 50% { transform: translateX(3px); box-shadow: 0 0 0 2px rgba(191,64,64,.25); } }

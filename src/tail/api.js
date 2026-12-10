@@ -77,6 +77,10 @@ const q = {
   addReport: db.prepare('INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, ?, ?, ?)'),
   block: db.prepare('INSERT OR IGNORE INTO blocks (owner_id, blocked_pet) VALUES (?, ?)'),
   blockedByOther: db.prepare('SELECT 1 FROM blocks WHERE owner_id = ? AND blocked_pet = ?'),
+
+  purgeMessages: db.prepare('DELETE FROM messages WHERE created_at < ?'),
+  purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
+  purgePresence: db.prepare("DELETE FROM presence WHERE until < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
 };
 
 /* ---------- утилиты ---------- */
@@ -145,6 +149,21 @@ function tailRouter() {
   r.use(express.json({ limit: '32kb' }));
 
   const ip = (req) => (req.ip || req.socket.remoteAddress || 'unknown');
+
+  /* Сроки хранения (обещаны в интерфейсе): сообщения — 90 дней, истёкшие
+     сессии и статусы «рядом» убираем сразу. Чистим при старте и раз в 6 часов. */
+  const RETENTION_MS = 90 * 24 * 3600e3;
+  const purge = () => {
+    const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
+    try {
+      q.purgeMessages.run(cutoff);
+      q.purgeSessions.run();
+      q.purgePresence.run();
+    } catch (e) { console.error('[tail] purge', e.message); }
+  };
+  purge();
+  const purgeTimer = setInterval(purge, 6 * 3600e3);
+  if (purgeTimer.unref) purgeTimer.unref();
 
   /* Регистрация: email + пароль + первый питомец. */
   r.post('/auth/register', h((req, res) => {

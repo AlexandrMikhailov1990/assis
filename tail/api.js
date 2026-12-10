@@ -39,17 +39,38 @@
       if (this.state) return this.state;
       try { this.state = JSON.parse(localStorage.getItem(DEMO_KEY)); } catch { this.state = null; }
       if (!this.state) {
-        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10 }, owner: null, password: null, pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [] };
+        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10 }, owner: null, accounts: [], pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [] };
         this.save();
       }
+      // старый формат (один аккаунт прямо в состоянии) — переносим в accounts
+      if (!Array.isArray(this.state.accounts)) this.state.accounts = [];
+      if (this.state.owner && this.state.password && !this.state.accounts.some(a => a.email === this.state.owner.email)) {
+        this.state.accounts.push({ id: 'acc1', email: this.state.owner.email, password: this.state.password, pets: this.state.pets || [] });
+        this.state.ownerId = this.state.ownerId || 'acc1';
+      }
+      if (this.state.owner && !this.state.ownerId) {
+        const acc = this.state.accounts.find(a => a.email === this.state.owner.email);
+        if (acc) this.state.ownerId = acc.id;
+      }
+      delete this.state.password;
       return this.state;
+    },
+    /** Аккаунт в «базе» демо-сервера: регистрация остаётся после выхода. */
+    account(email) { return this.load().accounts.find(a => a.email === email) || null; },
+    accountById(id) { return this.load().accounts.find(a => a.id === id) || null; },
+    /** Питомцы активного аккаунта (все данные — только этого демо-владельца). */
+    myPets() {
+      const s = this.load();
+      const acc = s.ownerId ? this.accountById(s.ownerId) : null;
+      if (acc) return acc.pets || [];
+      return s.pets || [];
     },
     save() { try { localStorage.setItem(DEMO_KEY, JSON.stringify(this.state)); } catch {} },
     next(k) { const s = this.load(); s.seq[k] = (s.seq[k] || 0) + 1; return s.seq[k]; },
     mePets() {
       const s = this.load();
       if (!s.owner) return [];
-      return s.pets.filter(p => p.owner_id === 'me').map(p => {
+      return this.myPets().map(p => {
         const pres = s.presence.find(x => x.pet_id === p.id && new Date(x.until) > new Date());
         return Object.assign({}, p, { presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null });
       });
@@ -88,35 +109,50 @@
       const email = clean(body.email, 160).toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw bad('Введите корректный email');
       if (String(body.password || '').length < 8) throw bad('Пароль короче 8 символов');
-      if (s.owner && s.owner.email === email) throw bad('Такая почта уже зарегистрирована. Войдите в аккаунт', 409);
+      if (demo.account(email)) throw bad('Такая почта уже зарегистрирована. Войдите в аккаунт', 409);
       const pet = body.pet || {};
-      s.owner = { email };
-      s.password = String(body.password); // в демо «сервер» живёт в браузере — это не настоящий пароль
-      s.pets = [];
       const id = demo.next('pet');
-      s.pets.push({ id, owner_id: 'me', name: clean(pet.name, 24) || 'Собака', breed: clean(pet.breed, 30), gender: clean(pet.gender, 12), avatar: AVATARS.includes(pet.avatar) ? pet.avatar : '🐕', note_public: clean(pet.note_public, 120) || null });
+      const account = {
+        id: 'acc' + demo.next('owner'),
+        email,
+        password: String(body.password), // демо: «сервер» живёт в браузере, это не настоящий пароль
+        pets: [{
+          id, owner_id: 'me', name: clean(pet.name, 24) || 'Собака', breed: clean(pet.breed, 30),
+          gender: clean(pet.gender, 12), avatar: AVATARS.includes(pet.avatar) ? pet.avatar : '🐕',
+          note_public: clean(pet.note_public, 120) || null,
+        }],
+      };
+      s.accounts.push(account);
+      s.ownerId = account.id;
+      s.owner = { email };
       demo.save();
-      return { owner: { id: 'me', email }, pets: demo.mePets(), pet_id: id, demo: true };
+      return { owner: { id: account.id, email }, pets: demo.mePets(), pet_id: id, demo: true };
     }
 
     if (route === '/auth/login' && method === 'POST') {
       const email = clean(body.email, 160).toLowerCase();
-      if (!s.owner || s.owner.email !== email || s.password !== String(body.password)) {
-        // в демо тоже не подсказываем, что именно неверно
-        if (!s.owner) throw bad('В демо-режиме сначала создайте демо-аккаунт', 401);
-        throw bad('Неверная почта или пароль', 401);
+      const account = demo.account(email);
+      // в демо тоже не подсказываем, что именно неверно
+      if (!account) {
+        if (!s.accounts.length) throw bad('В этом браузере ещё нет аккаунта — откройте вкладку «Регистрация»', 401);
+        throw bad('Неверная почта или пароль. В демо-режиме аккаунт живёт только в том браузере, где его создали', 401);
       }
-      return { owner: { id: 'me', email }, pets: demo.mePets(), demo: true };
+      if (account.password !== String(body.password)) throw bad('Неверная почта или пароль', 401);
+      s.ownerId = account.id;
+      s.owner = { email: account.email };
+      demo.save();
+      return { owner: { id: account.id, email: account.email }, pets: demo.mePets(), demo: true };
     }
 
-    if (route === '/auth/logout' && method === 'POST') { s.owner = null; demo.save(); return { ok: true }; }
+    // выход закрывает только сессию: аккаунт, питомцы и переписка остаются в браузере
+    if (route === '/auth/logout' && method === 'POST') { s.owner = null; s.ownerId = null; demo.save(); return { ok: true }; }
 
     if (route === '/pets' && method === 'POST') {
       need();
-      const mine = s.pets.filter(p => p.owner_id === 'me');
+      const mine = demo.myPets();
       if (mine.length >= 5) throw bad('В демо-аккаунте до 5 питомцев');
       const id = demo.next('pet');
-      s.pets.push({ id, owner_id: 'me', name: clean(body.name, 24) || 'Собака', breed: clean(body.breed, 30), gender: clean(body.gender, 12), avatar: AVATARS.includes(body.avatar) ? body.avatar : '🐶', note_public: clean(body.note_public, 120) || null });
+      demo.myPets().push({ id, owner_id: 'me', name: clean(body.name, 24) || 'Собака', breed: clean(body.breed, 30), gender: clean(body.gender, 12), avatar: AVATARS.includes(body.avatar) ? body.avatar : '🐶', note_public: clean(body.note_public, 120) || null });
       demo.save();
       return { pets: demo.mePets(), pet_id: id, demo: true };
     }
@@ -124,7 +160,7 @@
     if (/^\/pets\/\d+$/.test(route) && method === 'PATCH') {
       need();
       const id = Number(route.split('/')[2]);
-      const pet = s.pets.find(p => p.id === id && p.owner_id === 'me');
+      const pet = demo.myPets().find(p => p.id === id && p.owner_id === 'me');
       if (!pet) throw bad('Это не ваш питомец', 403);
       Object.assign(pet, {
         name: clean(body.name, 24) || pet.name, breed: clean(body.breed, 30),
@@ -137,7 +173,7 @@
 
     if (route === '/presence' && method === 'POST') {
       need();
-      const pet = s.pets.find(p => p.id === body.pet_id && p.owner_id === 'me');
+      const pet = demo.myPets().find(p => p.id === body.pet_id && p.owner_id === 'me');
       if (!pet) throw bad('Это не ваш питомец', 403);
       const lat = Number(body.lat), lng = Number(body.lng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
@@ -168,7 +204,7 @@
 
     if (route === '/threads' && method === 'GET') {
       need();
-      const mine = s.pets.filter(p => p.owner_id === 'me');
+      const mine = demo.myPets();
       const out = s.threads.filter(t => mine.some(p => p.id === t.pet_a || p.id === t.pet_b)).map(t => {
         const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);
         const peer = t.peer;
@@ -184,7 +220,7 @@
 
     if (route === '/threads' && method === 'POST') {
       need();
-      const mine = s.pets.find(p => p.id === body.pet_id && p.owner_id === 'me');
+      const mine = demo.myPets().find(p => p.id === body.pet_id && p.owner_id === 'me');
       if (!mine) throw bad('Это не ваш питомец', 403);
       const peerId = body.peer_pet_id;
       let t = s.threads.find(x => x.peer && x.peer.pet_id === peerId && (x.pet_a === mine.id || x.pet_b === mine.id));
@@ -204,7 +240,7 @@
     if (m && method === 'GET') {
       need();
       const id = Number(m[1]);
-      const mine = s.pets.filter(p => p.owner_id === 'me');
+      const mine = demo.myPets();
       const t = s.threads.find(x => x.id === id && mine.some(p => p.id === x.pet_a || p.id === x.pet_b));
       if (!t) throw bad('Нет доступа к переписке', 403);
       const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);
@@ -218,7 +254,7 @@
     if (m && method === 'POST') {
       need();
       const id = Number(m[1]);
-      const mine = s.pets.filter(p => p.owner_id === 'me');
+      const mine = demo.myPets();
       const t = s.threads.find(x => x.id === id && mine.some(p => p.id === x.pet_a || p.id === x.pet_b));
       if (!t) throw bad('Нет доступа к переписке', 403);
       const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);

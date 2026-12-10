@@ -10,9 +10,13 @@ const fs = require('fs');
 const Database = require('better-sqlite3');
 
 const dbPath = path.resolve(process.env.TAIL_DB_PATH || path.join(__dirname, '..', '..', 'data', 'tail.db'));
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+// база содержит email и переписку: каталог 0700, файл 0600 — читает только владелец процесса
+fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
 
 const db = new Database(dbPath);
+for (const suffix of ['', '-wal', '-shm']) {
+  try { fs.chmodSync(dbPath + suffix, 0o600); } catch { /* файла ещё нет — создастся позже */ }
+}
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
