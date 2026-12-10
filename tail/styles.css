@@ -151,7 +151,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .chip.active span { opacity: 1; }
 .chip:active { transform: scale(.96); }
 
-.map-tools { position: absolute; right: 14px; top: 46%; z-index: 3; display: flex; flex-direction: column; gap: 10px; align-items: flex-end; }
+.map-tools {
+  position: absolute; right: 14px; z-index: 3; display: flex; flex-direction: column; gap: 10px; align-items: flex-end;
+  bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--sheet-h, 200px) + 12px);
+  transition: bottom .3s cubic-bezier(.2,.8,.25,1);
+}
+.map-tools.low { bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 52px); }
 .tool-btn {
   width: 46px; height: 46px; border-radius: 16px; display: grid; place-items: center;
   background: rgba(255,255,255,.94); color: var(--ink-2); box-shadow: var(--shadow); border: 1px solid rgba(255,255,255,.7);
@@ -177,7 +182,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .offline-chip #offline-queue { background: rgba(255,255,255,.16); padding: 1px 7px; border-radius: 8px; }
 
 .map-legend {
-  position: absolute; left: 14px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 190px); z-index: 3;
+  position: absolute; left: 14px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + var(--sheet-h, 200px) + 10px); z-index: 3;
   display: flex; flex-wrap: wrap; gap: 4px 10px; max-width: 250px;
   padding: 8px 11px; border-radius: 13px; background: rgba(255,255,255,.9);
   backdrop-filter: blur(10px); box-shadow: var(--shadow); font-size: 10.5px; font-weight: 600; color: var(--ink-2);
@@ -608,6 +613,15 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .toast.warn .t-ico { background: rgba(255,255,255,.16); }
 .toast.ok { background: var(--green-deep); }
 .toast.alert { background: #4A110D; }
+@media (max-height: 700px) {
+  .tool-primary em { display: none; }
+  .tool-primary { width: 46px; height: 46px; padding: 0; justify-content: center; }
+  .map-legend { max-width: 168px; font-size: 10px; }
+  .sheet-sub { display: none; }
+  .map-sheet { padding-bottom: 10px; }
+  .safety-banner p { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .walk-stage { min-height: 300px; }
+}
 .toast-float {
   position: fixed; top: 0; left: 50%; transform: translate(-50%, -120%); z-index: 90;
   max-width: 420px; width: calc(100% - 28px); padding: 13px 15px; border-radius: 16px;

@@ -215,6 +215,17 @@
     else if (mk.kind === 'vet') toast(`✚ <b>${mk.ref.name}</b> · ${mk.ref.phone}`, { icon: 'cross', time: 4200 });
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
+  function syncSheetMetrics() {
+    const sheet = $('#map-sheet');
+    if (!sheet) return;
+    const down = sheet.classList.contains('down');
+    $('#map-legend').classList.toggle('hide', down);
+    $('#map-tools-row') && $('#map-tools-row').classList.remove('low');
+    document.querySelector('.map-tools').classList.toggle('low', down);
+    const h = Math.round(sheet.getBoundingClientRect().height);
+    if (h > 10) document.documentElement.style.setProperty('--sheet-h', h + 'px');
+  }
+
   let recoverTries = 0;
   function ensureMapSized() {
     const box = $('#map-canvas').getBoundingClientRect();
@@ -255,6 +266,7 @@
       $('#safety-text').textContent = 'Маршрут чист. Отмечайте опасности — помогите соседям.';
     }
     renderQueueChip();
+    syncSheetMetrics();
   }
 
   /* слои */
@@ -281,7 +293,7 @@
   $('#btn-walk-flag').addEventListener('click', openRoutes);
   $('#map-sheet-grab').addEventListener('click', () => {
     $('#map-sheet').classList.toggle('down');
-    $('#map-legend').classList.toggle('hide', $('#map-sheet').classList.contains('down'));
+    syncSheetMetrics();
   });
   $('#btn-settings').addEventListener('click', openSettings);
   $('#btn-goto-walk').addEventListener('click', () => goto('walk'));
@@ -1088,7 +1100,7 @@ nearbyMap.layers.dogs = true;
     map.centerOn(USER.lat - 0.0011, USER.lng, 0.95);
     map.start();
     // контейнер мог быть ещё не измерен (шрифты/анимация/старый iOS) — доводим размер
-    [0, 60, 200, 600, 1500].forEach(ms => setTimeout(ensureMapSized, ms));
+    [0, 60, 200, 600, 1500].forEach(ms => setTimeout(() => { ensureMapSized(); syncSheetMetrics(); }, ms));
     if (window.ResizeObserver) {
       try { new ResizeObserver(() => { map.resize(); if (currentScreen === 'map') map.draw(); }).observe($('#screen-map')); } catch {}
     }
