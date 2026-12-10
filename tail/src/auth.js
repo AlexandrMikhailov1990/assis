@@ -120,6 +120,38 @@ function cleanText(value, max) {
     .slice(0, max);
 }
 
+/** Сравнение секретов без утечки по времени. */
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  if (left.length !== right.length) return false;
+  return crypto.timingSafeEqual(left, right);
+}
+
+/**
+ * Ник (он же логин). Разрешены латиница, цифры, точка, дефис и подчёркивание —
+ * чтобы ник нельзя было использовать как почту или телефон и он не выглядел
+ * персональными данными. Кириллица не поддерживается: одинаковые по написанию
+ * ники легко подделать похожими буквами.
+ */
+function isValidNick(nick) {
+  return /^[a-z0-9][a-z0-9._-]{2,19}$/.test(String(nick || ''));
+}
+
+/* Код восстановления: 4 группы по 4 символа, без похожих 0/O/1/I. */
+function newRecoveryCode() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const pick = () => crypto.randomBytes(1)[0] % alphabet.length;
+  const block = () => Array.from({ length: 4 }, () => alphabet[pick()]).join('');
+  return [block(), block(), block(), block()].join('-');
+}
+
+/* Храним только хеш кода: утечка базы не даёт возможности угнать аккаунт. */
+function hashRecoveryCode(code) {
+  const normalized = String(code || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return crypto.scryptSync(normalized, 'tail-recovery', 32).toString('hex');
+}
+
 function isValidEmail(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '')) && String(email).length <= 160;
 }
@@ -127,5 +159,6 @@ function isValidEmail(email) {
 module.exports = {
   AVATARS, STICKERS, SESSION_COOKIE, SESSION_TTL_MS, ZONE_DEG,
   hashPassword, verifyPassword, newToken, parseCookies, sessionCookie, clearCookie,
+  isValidNick, newRecoveryCode, hashRecoveryCode, safeEqual,
   toZone, zoneCoord, zoneDistanceM, rateLimit, cleanText, isValidEmail,
 };

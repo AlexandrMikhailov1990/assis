@@ -6,7 +6,7 @@
  *      запросы обслуживает localStorage-«сервер» с теми же методами и проверками
  *      приватности. Демо-режим явно помечается в интерфейсе.
  *
- * Наружу не уходит ничего, кроме: email, хеш-пароля (по HTTPS), витрины питомца,
+ * Наружу не уходит ничего, кроме: ника, хеш-пароля (по HTTPS), витрины питомца,
  * центра приблизительной зоны ~200 м и текста сообщений.
  */
 (function () {
@@ -48,19 +48,27 @@
       }
       // старый формат (один аккаунт прямо в состоянии) — переносим в accounts
       if (!Array.isArray(this.state.accounts)) this.state.accounts = [];
-      if (this.state.owner && this.state.password && !this.state.accounts.some(a => a.email === this.state.owner.email)) {
-        this.state.accounts.push({ id: 'acc1', email: this.state.owner.email, password: this.state.password, pets: this.state.pets || [] });
+      // старые демо-аккаунты заводились с email — переводим логин в ник и стираем почту
+      this.state.accounts.forEach((a) => {
+        if (!a.nick && a.email) a.nick = String(a.email).split('@')[0].toLowerCase().replace(/[^.a-z0-9_-]/g, '') || 'owner';
+        delete a.email;
+      });
+      if (this.state.owner && this.state.owner.email && !this.state.owner.nick) {
+        this.state.owner = { nick: String(this.state.owner.email).split('@')[0].toLowerCase() };
+      }
+      if (this.state.owner && this.state.password && !this.state.accounts.some(a => a.nick === this.state.owner.nick)) {
+        this.state.accounts.push({ id: 'acc1', nick: this.state.owner.nick, password: this.state.password, pets: this.state.pets || [] });
         this.state.ownerId = this.state.ownerId || 'acc1';
       }
       if (this.state.owner && !this.state.ownerId) {
-        const acc = this.state.accounts.find(a => a.email === this.state.owner.email);
+        const acc = this.state.accounts.find(a => a.nick === this.state.owner.nick);
         if (acc) this.state.ownerId = acc.id;
       }
       delete this.state.password;
       return this.state;
     },
     /** Аккаунт в «базе» демо-сервера: регистрация остаётся после выхода. */
-    account(email) { return this.load().accounts.find(a => a.email === email) || null; },
+    account(nick) { return this.load().accounts.find(a => a.nick === nick) || null; },
     accountById(id) { return this.load().accounts.find(a => a.id === id) || null; },
     /** Питомцы активного аккаунта (все данные — только этого демо-владельца). */
     myPets() {
@@ -110,7 +118,7 @@
     if (route === '/me' && method === 'GET') {
       const acc = accNow();
       return {
-        owner: s.owner ? { id: s.ownerId || 'me', email: s.owner.email } : null,
+        owner: s.owner ? { id: s.ownerId || 'me', nick: s.owner.nick } : null,
         pets: demo.mePets(), stickers: STICKERS, demo: true,
         consent_at: (acc && acc.consent_at) || null,
         delete_requested_at: (acc && acc.delete_requested_at) || null,
@@ -136,7 +144,7 @@
       }));
       return {
         exported_at: new Date().toISOString(),
-        account: { email: acc.email, consent_at: acc.consent_at || null, consent_version: acc.consent_ver || null, delete_requested_at: acc.delete_requested_at || null },
+        account: { nick: acc.nick, consent_at: acc.consent_at || null, consent_version: acc.consent_ver || null, delete_requested_at: acc.delete_requested_at || null },
         pets: demo.mePets(), threads, reports: s.reports, demo: true,
         note: 'Демо-режим: данные лежат в localStorage этого браузера.',
       };
@@ -159,15 +167,19 @@
     }
 
     if (route === '/auth/register' && method === 'POST') {
-      const email = clean(body.email, 160).toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw bad('Введите корректный email');
+      const nick = clean(body.nick, 20).toLowerCase();
+      if (!/^[a-z0-9][a-z0-9._-]{2,19}$/.test(nick)) throw bad('Ник: 3–20 символов, латиница, цифры, точка, дефис или подчёркивание');
       if (String(body.password || '').length < 8) throw bad('Пароль короче 8 символов');
-      if (demo.account(email)) throw bad('Такая почта уже зарегистрирована. Войдите в аккаунт', 409);
+      if (demo.account(nick)) throw bad('Этот ник уже занят, придумайте другой', 409);
       const pet = body.pet || {};
       const id = demo.next('pet');
+      // демо-режим: «код восстановления» тоже выдаём, чтобы сценарий совпадал с сервером
+      const recovery = (Math.random().toString(36).slice(2, 6) + '-' + Math.random().toString(36).slice(2, 6) + '-' +
+        Math.random().toString(36).slice(2, 6) + '-' + Math.random().toString(36).slice(2, 6)).toLowerCase();
       const account = {
         id: 'acc' + demo.next('owner'),
-        email,
+        nick,
+        recovery,
         consent_at: body.consent ? new Date().toISOString() : null,
         consent_ver: body.consent ? (clean(body.consent_version, 40) || CONSENT_VERSION) : null,
         delete_requested_at: null,
@@ -180,28 +192,49 @@
       };
       s.accounts.push(account);
       s.ownerId = account.id;
-      s.owner = { email };
+      s.owner = { nick };
       demo.save();
-      return { owner: { id: account.id, email }, pets: demo.mePets(), pet_id: id, consent_at: account.consent_at, delete_requested_at: null, demo: true };
+      return {
+        owner: { id: account.id, nick }, pets: demo.mePets(), pet_id: id,
+        recovery_code: account.recovery,
+        consent_at: account.consent_at, delete_requested_at: null, demo: true,
+      };
     }
 
     if (route === '/auth/login' && method === 'POST') {
-      const email = clean(body.email, 160).toLowerCase();
-      const account = demo.account(email);
+      const nick = clean(body.nick, 20).toLowerCase();
+      const account = demo.account(nick);
       // в демо тоже не подсказываем, что именно неверно
       if (!account) {
         if (!s.accounts.length) throw bad('В этом браузере ещё нет аккаунта — откройте вкладку «Регистрация»', 401);
-        throw bad('Неверная почта или пароль. В демо-режиме аккаунт живёт только в том браузере, где его создали', 401);
+        throw bad('Неверный ник или пароль. В демо-режиме аккаунт живёт только в том браузере, где его создали', 401);
       }
-      if (account.password !== String(body.password)) throw bad('Неверная почта или пароль', 401);
+      if (account.password !== String(body.password)) throw bad('Неверный ник или пароль', 401);
       s.ownerId = account.id;
-      s.owner = { email: account.email };
+      s.owner = { nick: account.nick };
       demo.save();
       return {
-        owner: { id: account.id, email: account.email }, pets: demo.mePets(), demo: true,
+        owner: { id: account.id, nick: account.nick }, pets: demo.mePets(), demo: true,
         consent_at: account.consent_at || null,
         delete_requested_at: account.delete_requested_at || null,
       };
+    }
+
+    // восстановление по коду — как на сервере
+    if (route === '/auth/recover' && method === 'POST') {
+      const nick = clean(body.nick, 20).toLowerCase();
+      const account = demo.account(nick);
+      if (!account || !account.recovery || account.recovery !== String(body.recovery_code || '').toLowerCase()) {
+        throw bad('Ник или код восстановления не подошли', 401);
+      }
+      if (String(body.password || '').length < 8) throw bad('Пароль короче 8 символов');
+      account.password = String(body.password);
+      account.recovery = (Math.random().toString(36).slice(2, 6) + '-' + Math.random().toString(36).slice(2, 6) + '-' +
+        Math.random().toString(36).slice(2, 6) + '-' + Math.random().toString(36).slice(2, 6)).toLowerCase();
+      s.owner = null;
+      s.ownerId = null;
+      demo.save();
+      return { owner: { id: account.id, nick: account.nick }, recovery_code: account.recovery, demo: true };
     }
 
     // выход закрывает только сессию: аккаунт, питомцы и переписка остаются в браузере
@@ -399,8 +432,9 @@
     get isDemo() { return mode === 'demo'; },
     init() { ready = probe(); return ready; },
     me: () => call('GET', '/me'),
-    register: (email, password, pet, consent) => call('POST', '/auth/register', { email, password, pet, consent: !!consent }),
-    login: (email, password) => call('POST', '/auth/login', { email, password }),
+    register: (nick, password, pet, consent) => call('POST', '/auth/register', { nick, password, pet, consent: !!consent }),
+    login: (nick, password) => call('POST', '/auth/login', { nick, password }),
+    recover: (nick, recovery_code, password) => call('POST', '/auth/recover', { nick, recovery_code, password }),
     logout: () => call('POST', '/auth/logout'),
     addPet: pet => call('POST', '/pets', pet),
     savePet: (id, pet) => call('PATCH', '/pets/' + id, pet),

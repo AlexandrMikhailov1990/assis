@@ -1242,7 +1242,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
 
   const relay = {
     ready: false,
-    owner: null,          // { id, email }
+    owner: null,          // { id, nick }
     pets: [],             // мои питомцы с сервера
     nearby: [],           // кто гуляет рядом
     threads: [],          // список диалогов
@@ -1402,15 +1402,16 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       $$('#acc-tabs .seg').forEach(b => b.classList.toggle('active', b.dataset.atab === accTab));
       $('#acc-register-only').classList.toggle('hidden', accTab !== 'register');
       $('#acc-consent-row').classList.toggle('hidden', accTab !== 'register');
+      $('#acc-recover-row').classList.toggle('hidden', accTab !== 'login');
       $('#acc-submit-label').textContent = accTab === 'register' ? 'Создать аккаунт' : 'Войти';
       $('#acc-password').setAttribute('autocomplete', accTab === 'register' ? 'new-password' : 'current-password');
       $('#acc-mode-note').innerHTML = API.isDemo
-        ? '<span class="demo-pill">Демо-режим</span> сервер недоступен: аккаунт и переписка хранятся только в этом браузере. После выхода входите той же почтой и паролем — вкладка «Вход».'
+        ? '<span class="demo-pill">Демо-режим</span> сервер недоступен: аккаунт и переписка хранятся только в этом браузере. После выхода входите тем же ником и паролем — вкладка «Вход».'
         : 'Пароль уходит по HTTPS, на сервере хранится только scrypt-хеш.';
       return;
     }
 
-    $('#acc-email-label').textContent = relay.owner.email;
+    $('#acc-nick-label').textContent = '@' + relay.owner.nick;
     $('#acc-mode').textContent = API.isDemo ? 'демо-режим · данные в браузере' : 'аккаунт на сервере · сообщения доступны с других устройств';
     accPetId = currentAccPetId();
     const active = serverPet(accPetId);
@@ -1429,6 +1430,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
 
   function openAccount() {
+    $('#acc-recover-panel').classList.add('hidden');
+    $('#acc-main-panel').classList.remove('hidden');
     renderAccount();
     openModal('modal-account');
   }
@@ -1460,14 +1463,19 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   function updateAccountHint() {
     const el = $('#set-account-name');
     if (!el) return;
-    el.textContent = relay.owner ? relay.owner.email : 'войти, чтобы общаться с соседями';
+    el.textContent = relay.owner ? '@' + relay.owner.nick : 'войти, чтобы общаться с соседями';
   }
 
   function submitAccount() {
     if (accBusy) return;
-    const email = $('#acc-email').value.trim();
+    const nick = $('#acc-nick').value.trim().toLowerCase();
     const password = $('#acc-password').value;
-    if (!email) { toast('Введите email', { icon: 'warn', kind: 'warn' }); $('#acc-email').focus(); return; }
+    if (!nick) { toast('Введите ник', { icon: 'warn', kind: 'warn' }); $('#acc-nick').focus(); return; }
+    if (accTab === 'register' && !/^[a-z0-9][a-z0-9._-]{2,19}$/.test(nick)) {
+      toast('Ник: 3–20 символов, латиница, цифры, точка, дефис или подчёркивание', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+      $('#acc-nick').focus();
+      return;
+    }
     if (password.length < 8) { toast('Пароль короче 8 символов', { icon: 'warn', kind: 'warn' }); $('#acc-password').focus(); return; }
     if (accTab === 'register' && !$('#acc-consent').checked) {
       toast('Нужно согласие на обработку персональных данных', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 4200 });
@@ -1479,28 +1487,36 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     accBusy = true;
     btn.disabled = true;
     const req = accTab === 'register'
-      ? API.register(email, password, { name: $('#acc-pet-name').value.trim() || S.pet.name, breed: $('#acc-pet-breed').value.trim() || S.pet.breed, gender: S.pet.gender, avatar: accAvatar }, $('#acc-consent').checked)
-      : API.login(email, password);
+      ? API.register(nick, password, { name: $('#acc-pet-name').value.trim() || S.pet.name, breed: $('#acc-pet-breed').value.trim() || S.pet.breed, gender: S.pet.gender, avatar: accAvatar }, $('#acc-consent').checked)
+      : API.login(nick, password);
     req.then(res => {
-      relay.owner = res.owner;
+      relay.owner = Object.assign({}, res.owner, { consentAt: res.consent_at || null });
       relay.pets = res.pets || [];
       relay.lastNearbyAt = 0;
       relay.deleteRequestedAt = res.delete_requested_at || null;
       relay.token = 's' + Date.now();
       accPetId = relay.pets[0] ? relay.pets[0].id : null;
       $('#acc-password').value = '';
-      closeModal('modal-account');
+      // Если сервер выдал код восстановления — окно оставляем открытым:
+      // он показывается на его месте, и его нужно успеть сохранить.
+      if (!res.recovery_code) closeModal('modal-account');
       renderNearby();
       updateAccountHint();
       renderAccount();
       fetchThreads();
       startRelayPolling();
+      if (res.recovery_code) {
+        // код восстановления показывается ОДИН раз: второй раз сервер его не отдаст
+        showRecoveryCode(res.recovery_code, accTab === 'register' ? 'Аккаунт создан' : 'Пароль изменён');
+      } else if (accTab === 'register') {
+        toast(`Аккаунт создан · @${relay.owner.nick}`, { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby', time: 4200 });
+      } else {
+        toast(`С возвращением, @${relay.owner.nick}`, { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby', time: 4200 });
+      }
       if (res.consent_at == null) {
         // аккаунт создан до появления согласия: предлагаем дать его явно
         relay.needsConsent = true;
         setTimeout(() => { openDataScreen(); toast('Подтвердите согласие на обработку данных', { icon: 'shield', kind: 'warn', stack: '#toast-stack-nearby', time: 4600 }); }, 500);
-      } else {
-        toast(accTab === 'register' ? `Аккаунт создан · ${relay.owner.email}` : `С возвращением, ${relay.owner.email}`, { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby', time: 4200 });
       }
       if (isNearbyOn()) syncPresenceOnServer(S.nearbyDuration);
     }).catch(err => {
@@ -1508,6 +1524,62 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (accTab === 'login' && API.isDemo) $('#acc-tabs [data-atab="register"]').classList.add('nudge');
       setTimeout(() => { const b = $('#acc-tabs [data-atab="register"]'); if (b) b.classList.remove('nudge'); }, 1600);
     }).finally(() => { accBusy = false; btn.disabled = false; renderAccount(); });
+  }
+
+  /** Показывает код восстановления и блокирует остальной экран, пока его не сохранят. */
+  function showRecoveryCode(code, title) {
+    // Код живёт вне формы: после регистрации форма прячется, а код должен остаться
+    // на экране, пока его не сохранят.
+    // после регистрации показываем код вместо формы; после восстановления
+    // пользователь не вошёл — экран восстановления прячем, а код кладём в форму
+    const wasRegister = accTab === 'register' && !!relay.owner;
+    $('#acc-recover-panel').classList.add('hidden');
+    $('#acc-main-panel').classList.remove('hidden');
+    $('#acc-auth').classList.toggle('hidden', wasRegister);
+    $('#recovery-sheet').classList.toggle('hidden', !wasRegister);
+    $('#recovery-sheet-code').textContent = wasRegister ? code : '';
+    if (!wasRegister) return rememberAfterRecover(code);
+    $('#recovery-sheet').scrollIntoView({ block: 'center', behavior: 'smooth' });
+    toast(`${title}. Сохраните код восстановления`, { icon: 'shield', kind: 'warn', stack: '#toast-stack-nearby', time: 6000 });
+  }
+
+  /** После восстановления пользователь не вошёл: показываем код отдельным окном. */
+  function rememberAfterRecover(code) {
+    closeModal('modal-account');
+    $('#recovery-modal-code').textContent = code;
+    setTimeout(() => openModal('modal-recovery'), 200);
+  }
+
+  /** Восстановление пароля по нику и коду: почты у нас нет, это единственный путь. */
+  function openRecoverScreen() {
+    $('#acc-main-panel').classList.add('hidden');
+    $('#acc-recover-panel').classList.remove('hidden');
+    const nick = $('#acc-nick').value.trim().toLowerCase();
+    if (nick) $('#rec-nick').value = nick;
+    $('#rec-nick').focus();
+  }
+
+  function submitRecover() {
+    if (accBusy) return;
+    const nick = $('#rec-nick').value.trim().toLowerCase();
+    const code = $('#rec-code').value.trim();
+    const password = $('#rec-password').value;
+    if (!nick || !code) { toast('Введите ник и код восстановления', { icon: 'warn', kind: 'warn' }); return; }
+    if (password.length < 8) { toast('Пароль короче 8 символов', { icon: 'warn', kind: 'warn' }); $('#rec-password').focus(); return; }
+    const btn = $('#btn-recover-submit');
+    accBusy = true;
+    btn.disabled = true;
+    API.recover(nick, code, password).then(res => {
+      $('#rec-code').value = '';
+      $('#rec-password').value = '';
+      $('#acc-recover-panel').classList.add('hidden');
+      $('#acc-main-panel').classList.remove('hidden');
+      accTab = 'login';
+      showRecoveryCode(res.recovery_code, 'Пароль изменён');
+      setTimeout(() => toast('Войдите с новым паролем', { icon: 'lock', kind: 'ok', stack: '#toast-stack-nearby' }), 600);
+    }).catch(err => {
+      toast(err.message || 'Не получилось восстановить', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+    }).finally(() => { accBusy = false; btn.disabled = false; });
   }
 
   function logoutAccount() {
@@ -1533,6 +1605,37 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       }));
     }
     $('#btn-acc-submit').addEventListener('click', submitAccount);
+    // Код восстановления: показываем один раз, пока пользователь не подтвердит
+    $('#btn-recovery-done').addEventListener('click', () => {
+      $('#recovery-sheet').classList.add('hidden');
+      $('#recovery-sheet-code').textContent = '';
+      $('#acc-auth').classList.remove('hidden');
+      closeModal('modal-account');
+      setTimeout(() => {
+        if (relay.needsConsent || !(relay.owner && relay.owner.consentAt)) openDataScreen();
+      }, 200);
+    });
+    $('#btn-recovery-copy').addEventListener('click', () => {
+      const code = $('#recovery-sheet-code').textContent;
+      const fallback = () => {
+        const ta = document.createElement('textarea');
+        ta.value = code;
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); } catch {}
+        ta.remove();
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(code).catch(fallback);
+      } else fallback();
+      toast('Код скопирован', { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby' });
+    });
+    $('#btn-open-recover').addEventListener('click', openRecoverScreen);
+    $('#btn-recover-submit').addEventListener('click', submitRecover);
+    $('#btn-recover-cancel').addEventListener('click', () => {
+      $('#acc-recover-panel').classList.add('hidden');
+      $('#acc-main-panel').classList.remove('hidden');
+    });
     $('#acc-password').addEventListener('keydown', e => { if (e.key === 'Enter') submitAccount(); });
     $('#btn-acc-logout').addEventListener('click', logoutAccount);
     $('#acc-open-nearby').addEventListener('click', () => {
@@ -1555,7 +1658,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         <p>Оператор — владелец приложения «Хвост Рядом» (${location.host}). Контакт для запросов по персональным данным: <a href="mailto:privacy@tail-nearby.ru">privacy@tail-nearby.ru</a>.</p>
         <h3>2. Какие данные обрабатываются</h3>
         <ul>
-          <li>email и пароль (хранится только как scrypt-хеш);</li>
+          <li>ник (выдуманный логин) и пароль (хранится только как scrypt-хеш);</li>
           <li>витрина питомца: кличка, порода, пол, аватар, публичная заметка;</li>
           <li>приблизительная зона ~200 м (центр ячейки сетки, без точного адреса) и срок статуса «открыт к компании»;</li>
           <li>переписка между владельцами: текст сообщений, стикеры, время;</li>
@@ -1603,7 +1706,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         <p class="doc-meta">Редакция от 10.12.2026 · версия ${(API.CONSENT_VERSION || '2026-12-10')}</p>
         <p>Отмечая галочку при регистрации, я свободно, своей волей и в своём интересе даю согласие на обработку моих персональных данных оператору приложения «Хвост Рядом» (${location.host}).</p>
         <h3>Состав данных</h3>
-        <p>Email, пароль (в виде хеша), кличка и витрина питомца, приблизительная зона ~200 м, текст сообщений, жалобы и блокировки.</p>
+        <p>Ник, пароль (в виде хеша), кличка и витрина питомца, приблизительная зона ~200 м, текст сообщений, жалобы и блокировки. Почта, телефон и иные контактные данные не запрашиваются.</p>
         <h3>Цели</h3>
         <p>Создание аккаунта, вход, показ владельцев рядом, переписка между владельцами, модерация и защита от злоупотреблений.</p>
         <h3>Действия</h3>
@@ -1631,8 +1734,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#acc-data-sub').textContent = until ? 'аккаунт удаляется — можно отменить' : 'выгрузка и удаление аккаунта';
     const missing = $('#data-consent-missing');
     if (missing) {
-      missing.classList.toggle('hidden', !relay.needsConsent);
-      $('#btn-give-consent').classList.toggle('hidden', !relay.needsConsent);
+      // показываем блок, если согласие не зафиксировано — независимо от того,
+      // как пользователь сюда попал (регистрация, вход, старый аккаунт)
+      const needsConsent = !!(relay.needsConsent || !(relay.owner && relay.owner.consentAt));
+      missing.classList.toggle('hidden', !needsConsent);
+      $('#btn-give-consent').classList.toggle('hidden', !needsConsent);
     }
     if (until) {
       $('#data-note').textContent = `Запрос на удаление от ${dayLabel(new Date(until).getTime())}. Данные стираются через 30 дней; вход до этой даты отменяет удаление.`;

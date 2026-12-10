@@ -28,7 +28,7 @@ Amvera — российский PaaS: `git push` → сборка Docker → к�
 | `tail/amvera.yaml` | `containerPort: 3000`, `persistenceMount: /data` |
 | `tail/Dockerfile` | node:22, нативная сборка `better-sqlite3`, только приложение (без рассылок) |
 | `tail/src/server.js` | сервер: статика в корне домена + API в `/api` |
-| `tail/src/api.js`, `tail/src/db.js`, `tail/src/auth.js` | аккаунты, «кто рядом», переписка, ПДн |
+| `tail/src/api.js`, `tail/src/db.js`, `tail/src/auth.js` | аккаунты по нику, «кто рядом», переписка, ПДн |
 | `TAIL_DB_PATH=/data/tail.db` | база аккаунтов и переписки на постоянном диске |
 | `TAIL_SECURE_COOKIE=1` | cookie сессии только по HTTPS (Amvera даёт HTTPS автоматически) |
 

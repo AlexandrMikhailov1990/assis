@@ -12,7 +12,7 @@ const fs = require('fs');
 const Database = require('better-sqlite3');
 
 const dbPath = path.resolve(process.env.TAIL_DB_PATH || path.join(__dirname, '..', 'data', 'tail.db'));
-// база содержит email и переписку: каталог 0700, файл 0600 — читает только владелец процесса
+// база содержит ники, питомцев и переписку: каталог 0700, файл 0600 — читает только владелец процесса
 fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
 
 const db = new Database(dbPath);
@@ -24,9 +24,14 @@ db.pragma('foreign_keys = ON');
 
 db.exec(`
 -- Аккаунт владельца. Пароль — только хеш (scrypt), token — для cookie-сессии.
+--
+-- Персональных данных минимум: вместо email — придуманный ник (логин), вместо
+-- телефона — ничего. Восстановление пароля — через код восстановления, который
+-- показывается один раз при регистрации и хранится только как хеш.
 CREATE TABLE IF NOT EXISTS owners (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  nick          TEXT UNIQUE COLLATE NOCASE,
+  recovery_hash TEXT,
   password_hash TEXT NOT NULL,
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   last_seen_at  TEXT,
@@ -118,5 +123,60 @@ function ensureColumn(table, column, ddl) {
 ensureColumn('owners', 'consent_at', 'TEXT');
 ensureColumn('owners', 'consent_ver', 'TEXT');
 ensureColumn('owners', 'delete_requested_at', 'TEXT');
+ensureColumn('owners', 'nick', 'TEXT');
+ensureColumn('owners', 'recovery_hash', 'TEXT');
+
+/*
+ * Миграция старых баз: раньше логином была почта (NOT NULL), теперь — ник.
+ * SQLite не умеет менять ограничения ALTER'ом, поэтому, если колонка email
+ * ещё обязательная, пересобираем таблицу: email -> ник (часть до @),
+ * дубликаты получают суффикс, сама почта стирается — её больше не храним.
+ */
+const ownerCols = db.prepare('PRAGMA table_info(owners)').all();
+const emailCol = ownerCols.find((c) => c.name === 'email');
+if (emailCol && emailCol.notnull) {
+  db.pragma('foreign_keys = OFF');
+  db.transaction(() => {
+    db.exec(`CREATE TABLE owners_migrated (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      nick          TEXT UNIQUE COLLATE NOCASE,
+      recovery_hash TEXT,
+      password_hash TEXT NOT NULL,
+      created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      last_seen_at  TEXT,
+      consent_at    TEXT,
+      consent_ver   TEXT,
+      delete_requested_at TEXT
+    )`);
+    const rows = db.prepare('SELECT * FROM owners').all();
+    const used = new Set();
+    const insert = db.prepare(`INSERT INTO owners_migrated
+      (id, nick, password_hash, created_at, last_seen_at, consent_at, consent_ver, delete_requested_at)
+      VALUES (@id, @nick, @password_hash, @created_at, @last_seen_at, @consent_at, @consent_ver, @delete_requested_at)`);
+    for (const r of rows) {
+      let base = String(r.email || 'owner').split('@')[0].replace(/[^.\w-]/g, '').slice(0, 20) || 'owner';
+      if (base.length < 3) base = `${base}_user`;
+      let nick = base;
+      let n = 2;
+      while (used.has(nick.toLowerCase())) { nick = `${base}${n}`; n += 1; }
+      used.add(nick.toLowerCase());
+      insert.run({
+        id: r.id,
+        nick,
+        password_hash: r.password_hash,
+        created_at: r.created_at,
+        last_seen_at: r.last_seen_at ?? null,
+        consent_at: r.consent_at ?? null,
+        consent_ver: r.consent_ver ?? null,
+        delete_requested_at: r.delete_requested_at ?? null,
+      });
+    }
+    db.exec('DROP TABLE owners');
+    db.exec('ALTER TABLE owners_migrated RENAME TO owners');
+    db.exec('CREATE INDEX IF NOT EXISTS owners_nick ON owners(nick)');
+  })();
+  db.pragma('foreign_keys = ON');
+  console.log('[tail] owners: email заменён на ник, почты удалены');
+}
 
 module.exports = { db, dbPath };
