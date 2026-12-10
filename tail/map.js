@@ -98,8 +98,14 @@
 
     resize() {
       const rect = this.canvas.getBoundingClientRect();
+      const parent = this.canvas.parentElement ? this.canvas.parentElement.getBoundingClientRect() : rect;
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-      const w = Math.max(1, Math.round(rect.width)), h = Math.max(1, Math.round(rect.height));
+      let w = Math.round(rect.width || parent.width || 0);
+      let h = Math.round(rect.height || parent.height || 0);
+      if (!w) w = Math.round(window.innerWidth || 390);
+      if (!h) h = Math.round(window.innerHeight || 700);
+      this.misfit = !rect.width || !rect.height;   /* контейнер схлопнулся — показать фолбэк */
+      w = Math.max(1, w); h = Math.max(1, h);
       this.w = w; this.h = h; this.dpr = dpr;
       this.canvas.width = Math.round(w * dpr);
       this.canvas.height = Math.round(h * dpr);

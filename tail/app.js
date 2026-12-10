@@ -4,6 +4,15 @@
 (function () {
   'use strict';
 
+  if (!window.TAIL_DATA || !window.TailMap) {
+    const fb = document.getElementById('map-fallback');
+    if (fb) {
+      fb.classList.add('on');
+      fb.innerHTML = '<em>🐾</em><div>Не загрузился движок приложения.<br>Проверьте связь и обновите страницу.</div><button class="btn-ghost" onclick="location.reload()">Обновить</button>';
+    }
+    return;
+  }
+
   const D = window.TAIL_DATA;
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
@@ -103,7 +112,9 @@
     return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   }
   function dur(sec) {
+    if (sec < 60) return Math.round(sec) + ' сек';
     const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60);
+    if (!h && m < 1) return '< 1 мин';
     return h ? h + ' ч ' + m + ' мин' : m + ' мин';
   }
   function daysWord(n) {
@@ -125,13 +136,17 @@
   function isOffline() { return !!localStorage.getItem(OFFLINE); }
 
   /* ---------------- тосты ---------------- */
+  function toastIcon(kind) {
+    const name = { ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-eyeoff', plus: 'i-plus' }[kind] || 'i-paw';
+    return `<svg><use href="#${name}"/></svg>`;
+  }
   function toast(msg, opts) {
     opts = opts || {};
     const stack = document.querySelector(opts.float ? '#toast-global' : (opts.stack || '#toast-global'));
     if (!stack) return;
     const el = document.createElement('div');
     el.className = 'toast ' + (opts.kind || '');
-    el.innerHTML = `<span class="t-ico">${opts.icon || '🐾'}</span><span>${msg}</span>`;
+    el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span>${msg}</span>`;
     stack.appendChild(el);
     setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, opts.time || 3200);
   }
@@ -139,7 +154,7 @@
   function hazardBanner(hz, dist) {
     const box = $('#toast-float');
     const type = D.HAZARD_TYPES[hz.type];
-    box.innerHTML = `<span class="t-ico">${type.icon}</span><div><b>Опасность в ${Math.round(dist)} м</b>${type.label}${hz.comment ? ' · ' + hz.comment : ''}</div>`;
+    box.innerHTML = `<span class="t-ico">${toastIcon('warn')}</span><div><b>Опасность в ${Math.round(dist)} м</b>${type.label}${hz.comment ? ' · ' + hz.comment : ''}</div>`;
     box.classList.add('on');
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(() => box.classList.remove('on'), 5200);
@@ -196,10 +211,26 @@
   map.onBackground = () => { map.selectedId = null; map.draw(); };
   map.onMarker = mk => {
     if (mk.kind === 'hazard') openHazardDetail(mk.ref);
-    else if (mk.kind === 'place') toast(`🌳 <b>${mk.ref.name}</b> · ${mk.ref.open}<br>${mk.ref.note}`, { icon: '🌳', time: 4200 });
-    else if (mk.kind === 'vet') toast(`✚ <b>${mk.ref.name}</b> · ${mk.ref.phone}`, { icon: '✚', time: 4200 });
+    else if (mk.kind === 'place') toast(`🌳 <b>${mk.ref.name}</b> · ${mk.ref.open}<br>${mk.ref.note}`, { icon: 'tree', time: 4200 });
+    else if (mk.kind === 'vet') toast(`✚ <b>${mk.ref.name}</b> · ${mk.ref.phone}`, { icon: 'cross', time: 4200 });
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
+  let recoverTries = 0;
+  function ensureMapSized() {
+    const box = $('#map-canvas').getBoundingClientRect();
+    if (box.width > 1 && box.height > 1) {
+      map.resize();
+      $('#map-fallback') && $('#map-fallback').classList.remove('on');
+      return true;
+    }
+    if (recoverTries++ > 12) {
+      const fb = $('#map-fallback');
+      if (fb) fb.classList.add('on');
+      return true;
+    }
+    return false;
+  }
+
   function syncMap() {
     const live = liveHazards();
     map.setData({
@@ -234,7 +265,7 @@
     chip.classList.toggle('active', layers[l]);
     map.setLayers({ [l]: layers[l] });
     if (l === 'dogs') {
-      if (layers.dogs && !isNearbyOn()) { toast('Включите «Открыт к компании» на вкладке «Рядом»', { icon: '🐾' }); }
+      if (layers.dogs && !isNearbyOn()) { toast('Включите «Открыт к компании» на вкладке «Рядом»', { icon: 'paw' }); }
       syncMap();
     }
   }));
@@ -242,7 +273,7 @@
   $('#btn-locate').addEventListener('click', () => {
     map.flyTo(USER.lat, USER.lng, 2.0);
     spawnLivePoint();
-    toast('Ваше местоположение · Хамовники', { icon: '📍', stack: '#toast-stack', time: 2200 });
+    toast('Ваше местоположение · Хамовники', { icon: 'loc', stack: '#toast-stack', time: 2200 });
   });
   $('#btn-zoom-in').addEventListener('click', () => { map.zoomAt(map.w / 2, map.h / 2, 1.45); map.draw(); });
   $('#btn-zoom-out').addEventListener('click', () => { map.zoomAt(map.w / 2, map.h / 2, 0.68); map.draw(); });
@@ -287,7 +318,7 @@
   $('#btn-add-hazard').addEventListener('click', openHazardModal);
   $('#btn-walk-hazard').addEventListener('click', openHazardModal);
   $('#hazard-submit').addEventListener('click', () => {
-    if (!pendingType) { toast('Выберите тип опасности', { icon: '⚠️' }); return; }
+    if (!pendingType) { toast('Выберите тип опасности', { icon: 'warn' }); return; }
     const type = D.HAZARD_TYPES[pendingType];
     const hz = {
       id: uid('h'), type: pendingType, lat: USER.lat + (Math.random() - .5) * 0.0002,
@@ -296,7 +327,7 @@
     };
     if (isOffline()) {
       hz.queued = true; S.queue = (S.queue || 0) + 1;
-      toast(`Метка сохранена офлайн. Отправится при восстановлении связи`, { icon: '📴', kind: 'warn' });
+      toast(`Метка сохранена офлайн. Отправится при восстановлении связи`, { icon: 'off', kind: 'warn' });
     } else {
       toast(`Метка «${type.short}» поставлена. Спасибо!`, { icon: type.icon, kind: 'ok' });
     }
@@ -322,7 +353,7 @@
     $('#hd-reasons').innerHTML = ['Не актуально', 'Не по теме', 'Спам', 'Опасно для сообщества'].map(r => `<button class="reason-chip" data-r="${r}">${r}</button>`).join('');
     $('#hd-reasons').querySelectorAll('.reason-chip').forEach(b => b.addEventListener('click', () => {
       S.reports++;
-      toast('Жалоба отправлена на модерацию', { icon: '🛡', kind: 'ok' });
+      toast('Жалоба отправлена на модерацию', { icon: 'shield', kind: 'ok' });
       closeModal('modal-hazard-detail');
       hz.hiddenForModeration = true;
       store.save(); syncMap();
@@ -330,7 +361,7 @@
     $('#hd-confirm').onclick = () => {
       hz.confirms++; hz.createdAt = Math.max(hz.createdAt, Date.now() - 20 * HOUR);
       store.save(); syncMap();
-      toast('Спасибо! Метка продлена на 72 часа', { icon: '✅', kind: 'ok' });
+      toast('Спасибо! Метка продлена на 72 часа', { icon: 'ok', kind: 'ok' });
       closeModal('modal-hazard-detail');
     };
     $('#hd-report').onclick = () => $('#hd-report-box').classList.toggle('hidden');
@@ -340,7 +371,8 @@
   }
 
   /* ---------------- прогулка ---------------- */
-  const walkMap = new M.MapView($('#walk-map'), { interactive: false, pins: false, scale: false });
+  const walkMap = new M.MapView($('#walk-map'), { interactive: false, pins: true, scale: false });
+walkMap.layers.places = true; walkMap.layers.vets = true;
   let liveWalk = null; // несохранённая активная прогулка
   const walk = {
     get active() { return !!S.walk; },
@@ -357,7 +389,7 @@
     $('#walk-title').textContent = 'Прогулка идёт';
     $('#tab-walk-live').classList.remove('hidden');
     $('#walk-accuracy').innerHTML = '<svg><use href="#i-battery"/></svg> ' + (S.settings.balanced ? 'balanced в фоне' : 'high accuracy');
-    toast('Запись маршрута началась', { icon: '🐾', kind: 'ok', stack: '#toast-stack-walk' });
+    toast('Запись маршрута началась', { icon: 'paw', kind: 'ok', stack: '#toast-stack-walk' });
     renderWalk();
   }
   function stopWalk() {
@@ -372,7 +404,7 @@
     S.walks.unshift(rec);
     S.walk = null; store.save();
     resetWalkUI();
-    toast(`Прогулка сохранена: ${fmt(rec.distance)} км за ${dur(duration)}`, { icon: '✅', kind: 'ok', stack: '#toast-stack-walk' });
+    toast(`Прогулка сохранена: ${fmt(rec.distance)} км за ${dur(duration)}`, { icon: 'ok', kind: 'ok', stack: '#toast-stack-walk' });
     renderWalk();
     setTimeout(() => openWalkDetail(rec.id), 500);
   }
@@ -422,11 +454,19 @@
       route: pts && pts.length > 1 ? { points: pts } : null, follow: true
     });
     if (S.walk) {
-      const last = S.walk.points[S.walk.points.length - 1];
-      walkMap.center = { lat: last[0] - 0.00042, lng: last[1] };
-      walkMap.zoom = 2.4;
-      walkMap.follow = false;
-      walkMap.draw();
+      const pts = S.walk.points;
+      const last = pts[pts.length - 1];
+      const first = pts[0];
+      const span = M.metersBetween(first[0], first[1], last[0], last[1]);
+      if (span < 120) {
+        // короткий трек: показываем окрестности с метками и местами, точку — ниже центра
+        walkMap.follow = false;
+        walkMap.center = { lat: last[0] - 0.00048, lng: last[1] };
+        walkMap.zoom = 2.1;
+        walkMap.draw();
+      } else {
+        walkMap.fitBounds(pts, 34);
+      }
     }
   }
 
@@ -520,7 +560,7 @@
       map.flyTo(r.points[Math.floor(r.points.length / 2)][0], r.points[Math.floor(r.points.length / 2)][1], 3.4);
       map.route = { points: r.points }; map.draw();
       map.fitBounds(r.points, 40);
-      toast(`Маршрут «${r.name}» · ${fmt(r.distance)} км, просмотр без навигации`, { icon: '🗺', stack: '#toast-stack', time: 4200 });
+      toast(`Маршрут «${r.name}» · ${fmt(r.distance)} км, просмотр без навигации`, { icon: 'route', stack: '#toast-stack', time: 4200 });
     }, 120);
   }
   function openRoutes() {
@@ -600,14 +640,14 @@
       w.safeRoute = true;
       store.save(); closeModal('modal-walk-detail');
       renderRoutes(); renderDiary();
-      toast('Маршрут сохранён для соседей. Только просмотр, без навигации', { icon: '★', kind: 'ok' });
+      toast('Маршрут сохранён для соседей. Только просмотр, без навигации', { icon: 'star', kind: 'ok' });
     };
   }
 
   /* фото к прогулке (локально) */
   let photoTarget = null;
   function openPhotoPicker(walkId) {
-    if (!walkId) { toast('Сначала завершите прогулку', { icon: '🐾' }); return; }
+    if (!walkId) { toast('Сначала завершите прогулку', { icon: 'paw' }); return; }
     photoTarget = walkId;
     const w = S.walks.find(x => x.id === walkId);
     renderPhotoGrid();
@@ -661,8 +701,8 @@ nearbyMap.layers.dogs = true;
     }
     store.save();
     renderNearby(); syncMap();
-    if (min) toast(`Открыт к компании на ${min} минут · видна только зона 200 м`, { icon: '🐾', kind: 'ok', stack: '#toast-stack-nearby' });
-    else toast('Статус скрыт', { icon: '🙈', stack: '#toast-stack-nearby' });
+    if (min) toast(`Открыт к компании на ${min} минут · видна только зона 200 м`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-nearby' });
+    else toast('Статус скрыт', { icon: 'eyeoff', stack: '#toast-stack-nearby' });
   }
   function renderNearby() {
     const on = isNearbyOn();
@@ -791,8 +831,8 @@ nearbyMap.layers.dogs = true;
     const r = S.reminders.find(x => x.id === id);
     if (!r) return;
     r.last = Date.now();
-    if (!r.interval) { S.reminders = S.reminders.filter(x => x.id !== id); toast('Курс завершён', { icon: '💊', kind: 'ok' }); }
-    else { r.next = Date.now() + r.interval * DAY; toast(`Отмечено. Следующее — через ${r.interval} дн.`, { icon: '✅', kind: 'ok' }); }
+    if (!r.interval) { S.reminders = S.reminders.filter(x => x.id !== id); toast('Курс завершён', { icon: 'pill', kind: 'ok' }); }
+    else { r.next = Date.now() + r.interval * DAY; toast(`Отмечено. Следующее — через ${r.interval} дн.`, { icon: 'ok', kind: 'ok' }); }
     store.save(); renderHealth();
   }
   let remType = 'ticks';
@@ -815,7 +855,7 @@ nearbyMap.layers.dogs = true;
     const start = $('#r-start').value ? new Date($('#r-start').value + 'T10:00:00').getTime() : Date.now() + 30 * DAY;
     S.reminders.push({ id: uid('rm'), type: remType, title, interval, last: Date.now(), next: start });
     store.save(); closeModal('modal-reminder'); renderHealth();
-    toast('Напоминание добавлено', { icon: '🔔', kind: 'ok', stack: '#toast-stack-health' });
+    toast('Напоминание добавлено', { icon: 'bell', kind: 'ok', stack: '#toast-stack-health' });
   });
 
   let petAvatar = S.pet.avatar;
@@ -836,7 +876,7 @@ nearbyMap.layers.dogs = true;
   }
   $('#btn-edit-pet').addEventListener('click', openProfile);
   $('#btn-pet-note').addEventListener('click', () => {
-    toast(`<b>Только для вас.</b> ${S.pet.note}`, { icon: '🔒', time: 5200, stack: '#toast-stack-health' });
+    toast(`<b>Только для вас.</b> ${S.pet.note}`, { icon: 'lock', time: 5200, stack: '#toast-stack-health' });
   });
   $('#btn-save-profile').addEventListener('click', () => {
     Object.assign(S.pet, {
@@ -845,7 +885,7 @@ nearbyMap.layers.dogs = true;
       gender: $('#p-gender').value, note: $('#p-note').value.trim()
     });
     store.save(); closeModal('modal-profile'); renderHealth();
-    toast('Профиль обновлён', { icon: '✅', kind: 'ok', stack: '#toast-stack-health' });
+    toast('Профиль обновлён', { icon: 'ok', kind: 'ok', stack: '#toast-stack-health' });
   });
 
   /* PDF-справка о прививках (печатная версия, сохраняется как PDF из браузера) */
@@ -892,11 +932,11 @@ nearbyMap.layers.dogs = true;
       a.download = `privivki-${S.pet.name}.html`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-      toast('Справка сохранена файлом · откройте и выберите «Печать → PDF»', { icon: '📄', kind: 'ok', stack: '#toast-stack-health', time: 5000 });
+      toast('Справка сохранена файлом · откройте и выберите «Печать → PDF»', { icon: 'doc', kind: 'ok', stack: '#toast-stack-health', time: 5000 });
       return;
     }
     win.document.write(html); win.document.close();
-    toast('Справка сформирована · печать → «Сохранить как PDF»', { icon: '📄', kind: 'ok', stack: '#toast-stack-health' });
+    toast('Справка сформирована · печать → «Сохранить как PDF»', { icon: 'doc', kind: 'ok', stack: '#toast-stack-health' });
   }
   ['#btn-export', '#btn-export-2', '#btn-export-3'].forEach(sel => $(sel).addEventListener('click', exportPDF));
 
@@ -967,9 +1007,9 @@ nearbyMap.layers.dogs = true;
       const c = D.CLINICS.find(x => x.id === b.dataset.vet);
       goto('map');
       setTimeout(() => map.flyTo(c.lat, c.lng, 5), 120);
-      toast(`${c.name} · ${c.hours}`, { icon: '✚', stack: '#toast-stack', time: 3200 });
+      toast(`${c.name} · ${c.hours}`, { icon: 'cross', stack: '#toast-stack', time: 3200 });
     }));
-    $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: '🛡', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
+    $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
   }
   function renderFirstAid() {
     $('#firstaid-list').innerHTML = FIRST_AID.map((f, i) => `
@@ -990,7 +1030,7 @@ nearbyMap.layers.dogs = true;
   $('#set-push').addEventListener('change', e => { S.settings.push = e.target.checked; store.save(); });
   $('#set-balanced').addEventListener('change', e => {
     S.settings.balanced = e.target.checked; store.save();
-    toast(e.target.checked ? 'Фон: balanced — экономия заряда' : 'Фон: high accuracy — точнее, но больше расход', { icon: '🔋', stack: '#toast-stack', time: 2600 });
+    toast(e.target.checked ? 'Фон: balanced — экономия заряда' : 'Фон: high accuracy — точнее, но больше расход', { icon: 'battery', stack: '#toast-stack', time: 2600 });
   });
   $('#set-offline').addEventListener('change', e => {
     if (e.target.checked) { localStorage.setItem(OFFLINE, '1'); }
@@ -1013,10 +1053,10 @@ nearbyMap.layers.dogs = true;
     if (!q.length) return;
     q.forEach(h => delete h.queued);
     store.save(); syncMap();
-    toast(`Синхронизировано меток: ${q.length}`, { icon: '☁️', kind: 'ok', stack: '#toast-stack', time: 3400 });
+    toast(`Синхронизировано меток: ${q.length}`, { icon: 'cloud', kind: 'ok', stack: '#toast-stack', time: 3400 });
   }
   $('#btn-enable-push').addEventListener('click', async () => {
-    if (!('Notification' in window)) { toast('Уведомления недоступны в этом браузере', { icon: '⚠️' }); return; }
+    if (!('Notification' in window)) { toast('Уведомления недоступны в этом браузере', { icon: 'warn' }); return; }
     const res = await Notification.requestPermission();
     toast(res === 'granted' ? 'Уведомления включены' : 'Уведомления не разрешены', { icon: res === 'granted' ? '🔔' : '🙈', kind: res === 'granted' ? 'ok' : '' });
   });
@@ -1025,12 +1065,12 @@ nearbyMap.layers.dogs = true;
     location.reload();
   });
   window.addEventListener('online', () => { if (!isOffline()) { updateOfflineUI(); flushQueue(); } });
-  window.addEventListener('offline', () => toast('Сеть пропала · метки сохранятся и отправятся позже', { icon: '📴', kind: 'warn' }));
+  window.addEventListener('offline', () => toast('Сеть пропала · метки сохранятся и отправятся позже', { icon: 'off', kind: 'warn' }));
 
   /* ---------------- старт ---------------- */
   $('#btn-onboard-start').addEventListener('click', () => {
     S.onboarded = true; store.save(); closeModal('modal-onboard');
-    toast('Добро пожаловать! Отмечайте опасности — помогайте соседям', { icon: '🐾', kind: 'ok', time: 4200 });
+    toast('Добро пожаловать! Отмечайте опасности — помогайте соседям', { icon: 'paw', kind: 'ok', time: 4200 });
   });
 
   function greeting() {
@@ -1047,6 +1087,11 @@ nearbyMap.layers.dogs = true;
     map.setData({ hazards: liveHazards().filter(h => !h.queued), places: D.PLACES, vets: D.CLINICS, dogs: [], user: USER });
     map.centerOn(USER.lat - 0.0011, USER.lng, 0.95);
     map.start();
+    // контейнер мог быть ещё не измерен (шрифты/анимация/старый iOS) — доводим размер
+    [0, 60, 200, 600, 1500].forEach(ms => setTimeout(ensureMapSized, ms));
+    if (window.ResizeObserver) {
+      try { new ResizeObserver(() => { map.resize(); if (currentScreen === 'map') map.draw(); }).observe($('#screen-map')); } catch {}
+    }
     walkMap.setData({ hazards: [], places: [], vets: [], user: SERVICE_USER(), route: null });
     walkMap.fitBounds([[55.7300, 37.5780], [55.7400, 37.5900]], 16);
     syncMap();
@@ -1075,5 +1120,5 @@ nearbyMap.layers.dogs = true;
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
   }
-  window.TailApp = { S, map, syncMap, goto, toast };
+  window.TailApp = { S, map, walkMap, nearbyMap, syncMap, goto, toast };
 })();

@@ -55,6 +55,8 @@
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7v14h12V7M10 11v6m4-6v6"/></symbol>
     <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M3 3l18 18M9 17a4 4 0 0 1 6 0M5.5 12.5a11 11 0 0 1 3-1.8M14 10.3a11 11 0 0 1 4.5 2.2M2.5 8.5A16 16 0 0 1 7 6.2M17.5 6.5a16 16 0 0 1 4 2"/><circle cx="12" cy="20" r="1"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 19h16"/></symbol>
+    <symbol id="i-tree" viewBox="0 0 24 24"><path d="M12 3 5 14h4l-3 6h12l-3-6h4L12 3Z"/><path d="M12 20v2"/></symbol>
+    <symbol id="i-cross" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.9 6.2.8-4.6 4.4 1.2 6.4L12 17.4 6.4 20.5l1.2-6.4L3 9.7l6.2-.8L12 3Z"/></symbol>
   </defs>
 </svg>
@@ -65,6 +67,11 @@
   <!-- ================== КАРТА ================== -->
   <section class="screen screen-map active" id="screen-map" data-screen="map">
     <canvas id="map-canvas" class="map-canvas" aria-label="Карта безопасности района"></canvas>
+    <div class="map-fallback" id="map-fallback">
+      <em>🐾</em>
+      <div>Карта не загрузилась.</div>
+      <button class="btn-ghost" onclick="location.reload()">Обновить</button>
+    </div>
 
     <header class="map-head">
       <div class="map-greet">
@@ -78,10 +85,10 @@
     </header>
 
     <div class="chips-row" id="layer-chips">
-      <button class="chip active" data-layer="hazards"><span>⚠️</span> Опасности</button>
-      <button class="chip active" data-layer="places"><span>🌳</span> Dog-friendly</button>
-      <button class="chip active" data-layer="vets"><span>✚</span> Вет 24/7</button>
-      <button class="chip" data-layer="dogs"><span>🐾</span> Рядом гуляют</button>
+      <button class="chip active" data-layer="hazards"><span><svg><use href="#i-warn"/></svg></span> Опасности</button>
+      <button class="chip active" data-layer="places"><span><svg><use href="#i-tree"/></svg></span> Dog-friendly</button>
+      <button class="chip active" data-layer="vets"><span><svg><use href="#i-cross"/></svg></span> Вет 24/7</button>
+      <button class="chip" data-layer="dogs"><span><svg><use href="#i-paw"/></svg></span> Рядом гуляют</button>
     </div>
 
     <div class="map-tools">
@@ -165,9 +172,9 @@
     </div>
 
     <div class="quick-grid">
-      <button class="quick-card" id="btn-walk-hazard"><span class="q-ico warn">⚠️</span><b>Отметить опасность</b><small>за 3 тапа</small></button>
-      <button class="quick-card" id="btn-walk-open"><span class="q-ico green">🐾</span><b>Открыт к компании</b><small id="walk-open-sub">на 60 минут</small></button>
-      <button class="quick-card" id="btn-walk-photo"><span class="q-ico amber">📷</span><b>Фото прогулки</b><small>1–3 снимка</small></button>
+      <button class="quick-card" id="btn-walk-hazard"><span class="q-ico warn"><svg><use href="#i-warn"/></svg></span><b>Отметить опасность</b><small>за 3 тапа</small></button>
+      <button class="quick-card" id="btn-walk-open"><span class="q-ico green"><svg><use href="#i-paw"/></svg></span><b>Открыт к компании</b><small id="walk-open-sub">на 60 минут</small></button>
+      <button class="quick-card" id="btn-walk-photo"><span class="q-ico amber"><svg><use href="#i-camera"/></svg></span><b>Фото прогулки</b><small>1–3 снимка</small></button>
     </div>
 
     <div class="block">
@@ -463,7 +470,6 @@
     <button class="btn-primary wide" id="wd-save-route"><svg><use href="#i-route"/></svg> Сохранить как безопасный маршрут</button>
   </div>
 </div>
-
 <div class="modal" id="modal-toxin" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
@@ -481,10 +487,10 @@
     <h2>Хвост Рядом</h2>
     <p class="onboard-lead">Карта безопасности, трекер прогулок и здоровье собаки — в одном приложении.</p>
     <ul class="onboard-list">
-      <li><span>⚠️</span><div><b>Метки опасностей</b><small>приманки, стекло, собака за забором · 72 часа</small></div></li>
-      <li><span>🐾</span><div><b>Прогулка в один тап</b><small>трек, дистанция, дневник и фото</small></div></li>
-      <li><span>🩺</span><div><b>Здоровье под контролем</b><small>клещи, прививки, PDF-справка</small></div></li>
-      <li><span>🔒</span><div><b>Приватность по умолчанию</b><small>никаких точных адресов и имён</small></div></li>
+      <li><span><svg><use href="#i-warn"/></svg></span><div><b>Метки опасностей</b><small>приманки, стекло, собака за забором · 72 часа</small></div></li>
+      <li><span><svg><use href="#i-paw"/></svg></span><div><b>Прогулка в один тап</b><small>трек, дистанция, дневник и фото</small></div></li>
+      <li><span><svg><use href="#i-health"/></svg></span><div><b>Здоровье под контролем</b><small>клещи, прививки, PDF-справка</small></div></li>
+      <li><span><svg><use href="#i-eyeoff"/></svg></span><div><b>Приватность по умолчанию</b><small>никаких точных адресов и имён</small></div></li>
     </ul>
     <button class="btn-primary wide" id="btn-onboard-start">Начать</button>
     <p class="micro">Демо-режим: данные хранятся на устройстве</p>
@@ -494,6 +500,7 @@
 <div class="toast-stack toast-global" id="toast-global"></div>
 
 <script src="data.js"></script>
+<script src="map.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
