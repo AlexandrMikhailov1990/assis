@@ -18,7 +18,7 @@
   const KEY = 'tail-nearby-v1';
   const OFFLINE = 'tail-offline';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-11.3';
+  const BUILD = '2026-12-11.4';
 
   /* Местоположение: стартовое значение — центр демо-района (Хамовники),
      реальные координаты подставляются после разрешения геолокации. */
@@ -1403,7 +1403,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       $('#acc-submit-label').textContent = accTab === 'register' ? 'Создать аккаунт' : 'Войти';
       $('#acc-password').setAttribute('autocomplete', accTab === 'register' ? 'new-password' : 'current-password');
       $('#acc-mode-note').innerHTML = API.isDemo
-        ? '<span class="demo-pill">Демо-режим</span> сервер недоступен — аккаунт и переписка живут только в этом браузере'
+        ? '<span class="demo-pill">Демо-режим</span> сервер недоступен: аккаунт и переписка хранятся только в этом браузере. После выхода входите той же почтой и паролем — вкладка «Вход».'
         : 'Пароль уходит по HTTPS, на сервере хранится только scrypt-хеш.';
       return;
     }
@@ -1489,7 +1489,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       toast(accTab === 'register' ? `Аккаунт создан · ${relay.owner.email}` : `С возвращением, ${relay.owner.email}`, { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby', time: 4200 });
       if (isNearbyOn()) syncPresenceOnServer(S.nearbyDuration);
     }).catch(err => {
-      toast(err.message || 'Не получилось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 4600 });
+      toast(err.message || 'Не получилось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+      if (accTab === 'login' && API.isDemo) $('#acc-tabs [data-atab="register"]').classList.add('nudge');
+      setTimeout(() => { const b = $('#acc-tabs [data-atab="register"]'); if (b) b.classList.remove('nudge'); }, 1600);
     }).finally(() => { accBusy = false; btn.disabled = false; renderAccount(); });
   }
 
