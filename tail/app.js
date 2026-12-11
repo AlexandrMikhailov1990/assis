@@ -34,36 +34,24 @@
   const geoFmt = (v) => v.toFixed(5).replace('.', ',');
 
   /*
-   * Подпись места в шапке карты. Ждёт район с сервера (он спрашивает
-   * OpenStreetMap и кэширует ответ), пока ответа нет — честно показывает
-   * координаты. Никаких «зашитых» Хамовников, кроме демо-режима.
+   * PLACE — только район для карточки места. В шапке карты места нет:
+   * по IP и грубому GPS он определялся неверно, а координаты в приветствии
+   * выглядели как ошибка приложения.
    */
   const PLACE = { district: '', at: 0, asked: false, cell: '', pending: null };
-
-  function placeFallback(lat, lng) {
-    const km = M.metersBetween(DEMO_USER.lat, DEMO_USER.lng, lat, lng) / 1000;
-    if (km < 0.6) return 'Хамовники · демо-район';
-    return geoFmt(lat) + ', ' + geoFmt(lng);
-  }
 
   /** Район по координатам: кэш на ~1 км ячейку, не чаще раза в 15 минут. */
   function refreshPlace(lat, lng, opts) {
     const o = Object.assign({ force: false }, opts || {});
     const cell = lat.toFixed(2) + ',' + lng.toFixed(2);
-    // «пустой» ответ не кэшируем как успех: при следующем фиксе спросим снова
     if (!o.force && PLACE.district && cell === PLACE.cell && Date.now() - PLACE.at < 15 * 60e3) return Promise.resolve(PLACE.district);
-    // второй фикс, пока первый запрос в пути, не должен дублировать сеть
     if (!o.force && PLACE.pending && cell === PLACE.cell) return PLACE.pending;
     PLACE.cell = cell;
     PLACE.at = Date.now();
-    const written = () => {
-      if (PLACE.district && $('#map-location')) $('#map-location').textContent = PLACE.district;
-    };
     if (!window.TailApi || !window.TailApi.district) { PLACE.district = ''; return Promise.resolve(''); }
     PLACE.pending = window.TailApi.district(lat, lng)
       .then(res => {
         PLACE.district = res && res.district ? res.district : '';
-        if (PLACE.district) written();
         return PLACE.district;
       })
       .catch(() => { PLACE.district = ''; return ''; })
@@ -76,13 +64,6 @@
     if (!box) return;
     box.textContent = text;
     box.className = 'geo-status' + (kind ? ' ' + kind : '');
-  }
-
-  /** Единая подпись места: район, если он уже известен, иначе координаты. */
-  function renderPlace() {
-    const el = $('#map-location');
-    if (!el) return;
-    el.textContent = PLACE.district || placeFallback(USER.lat, USER.lng);
   }
 
   function applyPosition(pos, source) {
@@ -113,8 +94,7 @@
       fetchNearby(true);
     }
     // сначала координаты (мгновенно), затем район с сервера — как только придёт
-    renderPlace();
-    refreshPlace(lat, lng).then(renderPlace);
+    refreshPlace(lat, lng);
     const acc = GEO.accuracy ? ` ±${GEO.accuracy} м` : '';
     setGeoStatus(`Геолокация включена${acc}${source === 'watch' ? ' · слежение' : ''}`, 'ok');
     map.setData({ user: { lat, lng }, places: mapPlaces(), vets: mapVets() });
@@ -150,9 +130,8 @@
     setGeoStatus(msg, 'err');
     syncGeoRow();
     try { renderNearby(); } catch (e) {} // экран «Рядом» объясняет, что нужна геолокация
-    // без геолокации показываем именно демо-район, без выдуманного адреса
+    // без геолокации никакого «района» не показываем вовсе
     PLACE.district = ''; PLACE.cell = '';
-    if ($('#map-location')) $('#map-location').textContent = 'Демо-район · Хамовники';
     if (err && err.code === 1 && !S.settings.geoAsked) {
       S.settings.geoAsked = true; store.save();
       toast('Геолокация запрещена — карта показывает демо-район', { icon: 'warn', kind: 'warn' });
@@ -800,7 +779,7 @@
     map.follow = true;
     map.draw();
     // район мог не ответить при первом фиксе — пробуем ещё раз по нажатию
-    refreshPlace(USER.lat, USER.lng).then(renderPlace);
+    refreshPlace(USER.lat, USER.lng);
     spawnLivePoint();
     setTimeout(() => btn.classList.remove('pulse'), 900);
     toast(GEO.accuracy ? `Вы здесь · точность ±${GEO.accuracy} м` : 'Вы здесь', { icon: 'loc', stack: '#toast-stack', time: 2200 });
@@ -3269,6 +3248,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     syncViewportHeight();
     fitTabLabels();
     $('#map-greeting').textContent = greeting();
+    // приветствие зависит от часов: обновляем, если приложение открыто долго
+    setInterval(() => {
+      const el = $('#map-greeting');
+      if (el) el.textContent = greeting();
+    }, 10 * 60e3);
     $('#map-dog-avatar').textContent = S.pet.avatar;
     map.setData({ hazards: liveHazards().filter(h => !h.queued), places: mapPlaces(), vets: mapVets(), dogs: [], user: USER });
     if (!S.settings.geoAsked || !GEO.real) setTimeout(() => fitPlaces('all'), 260);
