@@ -1298,6 +1298,59 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   width: 7px; height: 7px; border-radius: 50%; background: var(--red);
   display: inline-block; flex: 0 0 auto;
 }
+/* Счётчик уведомлений в списке «Моё» — числом, а не точкой: видно, сколько */
+.me-count {
+  min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px;
+  background: var(--red); color: #fff; font-size: 10px; font-weight: 800;
+  display: inline-grid; place-items: center; font-style: normal;
+}
+
+/* ---------- уведомления (рассылки) в личном кабинете ---------- */
+.map-head-right { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
+.alert-btn {
+  position: relative; pointer-events: auto; flex: 0 0 auto;
+  width: 44px; height: 44px; border-radius: 15px; display: grid; place-items: center;
+  background: linear-gradient(150deg, #fff 0%, #F0EADB 100%);
+  border: 1px solid rgba(255,255,255,.7); box-shadow: var(--shadow); color: var(--ink);
+}
+.alert-btn svg { width: 20px; height: 20px; color: var(--green-deep); }
+.alert-btn.has-new { background: linear-gradient(150deg, #fff 0%, var(--green-soft) 100%); border-color: var(--green); }
+.alert-badge {
+  position: absolute; top: -3px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 999px; background: var(--red); color: #fff; font-size: 10px; font-weight: 800;
+  font-style: normal; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg);
+}
+.alerts-actions { display: flex; gap: 8px; margin-bottom: 10px; }
+.btn-micro {
+  font: inherit; font-size: 11.5px; font-weight: 800; color: var(--green-deep);
+  padding: 7px 11px; border-radius: 10px; background: var(--green-soft);
+  border: 1px solid transparent;
+}
+.btn-micro:active { border-color: var(--green); }
+.btn-micro.muted-act { color: var(--muted); background: #F2EFE7; }
+.alerts-list { display: flex; flex-direction: column; gap: 8px; }
+.alert-card {
+  display: flex; gap: 10px; padding: 12px; border-radius: 16px;
+  background: var(--card); border: 1px solid var(--line);
+}
+.alert-card.unread { background: var(--green-soft); border-color: rgba(31,107,78,.28); }
+.alert-card .ac-ico {
+  width: 34px; height: 34px; flex: 0 0 auto; border-radius: 11px; display: grid; place-items: center;
+  background: #fff; border: 1px solid var(--line); font-size: 17px;
+}
+.alert-card .ac-main { min-width: 0; flex: 1 1 auto; }
+.alert-card .ac-title { font-size: 13px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.alert-card .ac-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--red); flex: 0 0 auto; }
+.alert-card .ac-body { font-size: 12.5px; line-height: 1.45; color: var(--ink-2); margin-top: 3px; word-break: break-word; }
+.alert-card .ac-time { font-size: 10.5px; font-weight: 700; color: var(--muted); margin-top: 5px; }
+.alert-card .ac-actions { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
+.alert-card .ac-btn {
+  width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center;
+  background: #fff; border: 1px solid var(--line); color: var(--green-deep);
+}
+.alert-card .ac-btn svg { width: 15px; height: 15px; }
+.alert-card .ac-btn.danger { color: var(--red); }
+.alerts-empty { text-align: center; padding: 22px 10px; color: var(--muted); font-size: 12.5px; font-weight: 700; }
 
 /* Настройки: компактные группы вместо простыни переключателей */
 .set-group { margin-bottom: 14px; }

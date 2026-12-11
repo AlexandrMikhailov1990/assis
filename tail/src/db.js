@@ -262,6 +262,29 @@ CREATE TABLE IF NOT EXISTS admin_broadcasts (
   created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS admin_broadcasts_created ON admin_broadcasts(created_at);
+
+/*
+ * Уведомление в личном кабинете: то, что человек увидел пушем, должно
+ * остаться в приложении, пока он сам его не прочитал или не удалил.
+ *
+ * Одна рассылка = одна строка на получателя (так «удалить» и «прочитано»
+ * у каждого свои). Текст хранится копией: если запись в журнале рассылок
+ * когда-нибудь почистят, у человека уведомление не исчезнет.
+ */
+CREATE TABLE IF NOT EXISTS owner_alerts (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id     INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  kind         TEXT NOT NULL DEFAULT 'broadcast',
+  ref_id       INTEGER,
+  title        TEXT NOT NULL,
+  body         TEXT NOT NULL,
+  url          TEXT,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  read_at      TEXT,
+  dismissed_at TEXT,
+  UNIQUE (owner_id, kind, ref_id)
+);
+CREATE INDEX IF NOT EXISTS owner_alerts_owner ON owner_alerts(owner_id, id);
 `);
 
 /*

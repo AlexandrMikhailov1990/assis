@@ -85,11 +85,18 @@
         <span class="map-greet-line" id="map-greeting">Доброе утро</span>
       </div>
       <!-- Одна кнопка вместо двух: аватар + ник = профиль и настройки -->
-      <button class="account-chip profile-btn" id="btn-profile" aria-label="Профиль и настройки" aria-haspopup="dialog">
-        <span class="account-chip-ava" id="account-chip-ava">🐕</span>
-        <span class="account-chip-nick" id="account-chip-nick">Вход</span>
-        <span class="dot-online" id="net-dot"></span>
-      </button>
+      <div class="map-head-right">
+        <!-- Значок уведомлений: сюда «складываются» рассылки, которые человек
+             увидел пушем. Виден, пока он сам не прочитает или не удалит. -->
+        <button class="alert-btn hidden" id="btn-alerts" aria-label="Уведомления" aria-haspopup="dialog">
+          <svg><use href="#i-bell"/></svg><i class="alert-badge hidden" id="alert-badge">1</i>
+        </button>
+        <button class="account-chip profile-btn" id="btn-profile" aria-label="Профиль и настройки" aria-haspopup="dialog">
+          <span class="account-chip-ava" id="account-chip-ava">🐕</span>
+          <span class="account-chip-nick" id="account-chip-nick">Вход</span>
+          <span class="dot-online" id="net-dot"></span>
+        </button>
+      </div>
       <span id="map-dog-avatar" hidden>🐕</span>
     </header>
 
@@ -214,6 +221,9 @@
     <header class="page-head">
       <div><span class="eyebrow">Социализация</span><h1>Рядом гуляют</h1></div>
       <div class="nearby-head-right">
+        <button class="alert-btn hidden" id="btn-alerts-nearby" aria-label="Уведомления" aria-haspopup="dialog">
+          <svg><use href="#i-bell"/></svg><i class="alert-badge hidden" id="alert-badge-nearby">1</i>
+        </button>
         <button class="account-chip" id="nearby-account" aria-label="Мой аккаунт">
           <span class="account-chip-ava" id="nearby-account-ava">🐕</span>
           <span class="account-chip-nick" id="nearby-account-nick">Войти</span>
@@ -623,6 +633,21 @@
   </div>
 </div>
 
+<div class="modal" id="modal-alerts" role="dialog" aria-modal="true" aria-labelledby="alerts-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Личный кабинет</span><h2 id="alerts-title">Уведомления</h2></div>
+      <button class="icon-btn" data-close="modal-alerts" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="alerts-actions">
+      <button class="btn-micro" id="alerts-read-all">Прочитать все</button>
+      <button class="btn-micro" id="alerts-clear-all">Удалить все</button>
+    </div>
+    <div class="alerts-list" id="alerts-list"></div>
+    <p class="micro" id="alerts-note">Уведомления от приложения хранятся здесь 90 дней. Удалённые не возвращаются.</p>
+  </div>
+</div>
+
 <div class="modal" id="modal-threads" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
@@ -768,6 +793,11 @@
       <button class="me-row" id="me-account">
         <span class="me-ico"><svg><use href="#i-lock"/></svg></span>
         <span class="me-main"><b>Личный кабинет</b><small>питомец и мои данные</small></span>
+        <svg class="me-chev"><use href="#i-chevron"/></svg>
+      </button>
+      <button class="me-row" id="me-alerts">
+        <span class="me-ico"><svg><use href="#i-bell"/></svg></span>
+        <span class="me-main"><b>Уведомления<i class="me-count hidden" id="me-alerts-badge"></i></b><small id="me-alerts-sub">сообщения от приложения</small></span>
         <svg class="me-chev"><use href="#i-chevron"/></svg>
       </button>
       <button class="me-row" id="me-people">

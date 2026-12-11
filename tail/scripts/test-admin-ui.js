@@ -232,6 +232,30 @@ async function login(nick, pass) {
     ok(last && last.devices === 2 && last.recipients === 1, 'ушло ровно одному человеку (2 устройства)', last && { devices: last.devices, recipients: last.recipients });
     ok(/anya/.test(last.audience), 'в истории записано, кому именно', last.audience);
 
+    /*
+     * Уведомления в личном кабинете: пуш увидели на телефоне — тот же текст
+     * должен ждать в приложении, пока человек сам его не прочитает/удалит.
+     */
+    const anyaCookie = await login('anya', 'пароль12345');
+    const notesRes = await fetch(BASE + '/api/tail/notifications', { headers: { Cookie: anyaCookie } });
+    const notes = await notesRes.json();
+    ok(notesRes.status === 200 && notes.unread === 1 && notes.items.length === 1,
+      'после рассылки у получателя есть уведомление в кабинете', notes);
+    ok(notes.items[0] && /Проверка адресной рассылки/.test(notes.items[0].body), 'в кабинете тот же текст, что в пушe', notes.items[0]);
+    const petyaNotes = await (await fetch(BASE + '/api/tail/notifications', { headers: { Cookie: await login('petya', 'пароль12345') } })).json();
+    ok(petyaNotes.total === 0, 'у кого галочки не было — уведомления нет', petyaNotes);
+
+    // в приложении есть куда его показать: значок в шапке, строка в «Моём», список
+    const indexHtml = await (await fetch(BASE + '/index.html')).text();
+    ok(/id="btn-alerts"/.test(indexHtml) && /id="alert-badge"/.test(indexHtml), 'в шапке приложения есть значок уведомлений');
+    ok(/id="modal-alerts"/.test(indexHtml) && /id="alerts-list"/.test(indexHtml), 'есть экран со списком уведомлений');
+    ok(/id="me-alerts"/.test(indexHtml), 'в профиле есть пункт «Уведомления»');
+    const appJs = await (await fetch(BASE + '/app.js')).text();
+    ok(/API\.notifications\(/.test(appJs) && /function openAlerts\(/.test(appJs), 'приложение запрашивает и открывает уведомления');
+    ok(/open === 'alerts'|get\('open'\) === 'alerts'/.test(appJs), 'клик по пушу открывает уведомления кабинета');
+    const swJs = await (await fetch(BASE + '/sw.js')).text();
+    ok(/tail-open-alerts/.test(swJs) && /open=alerts/.test(swJs), 'service worker ведёт клик по рассылке в кабинет');
+
     ok(errors.length === 0, 'ошибок JS в панели нет', errors.join(' | ').slice(0, 200));
 
     // скролл: CSS должен разрешать прокрутку документа панели

@@ -1,7 +1,7 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v33';
+const CACHE = 'tail-nearby-v34';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './data-ru.js', './data-regions.js', './osm-shared.js', './map.js', './api.js', './app.js',
@@ -68,6 +68,10 @@ self.addEventListener('notificationclick', event => {
       if (c.url.startsWith(new URL('./', self.location.href).href)) {
         await c.focus();
         try { c.postMessage({ type: 'tail-open-thread', thread_id: data.thread_id }); } catch {}
+        // клик по рассылке: не только фокусируем приложение, но и открываем уведомления
+        if (data.open === 'alerts' || data.type === 'tail-broadcast') {
+          try { c.postMessage({ type: 'tail-open-alerts' }); } catch {}
+        }
         return;
       }
     }
@@ -134,6 +138,9 @@ self.addEventListener('push', event => {
   let payload = {};
   try { payload = event.data ? event.data.json() : {}; } catch (e) {}
   const isMessage = (payload.type || 'tail-message') === 'tail-message';
+  // рассылка ведёт в уведомления кабинета — там её текст ждёт, пока не прочитают
+  const isAlert = payload.alerts === true || payload.type === 'tail-broadcast';
+  const openUrl = payload.url || (isAlert ? './?open=alerts' : './#nearby');
   const title = payload.title || 'Хвост Рядом';
   const options = {
     body: payload.body || 'Новое сообщение',
@@ -143,7 +150,12 @@ self.addEventListener('push', event => {
     icon: 'assets/icon-192.png',
     badge: 'assets/icon-192.png',
     timestamp: Date.now(),
-    data: { url: payload.url || './#nearby', thread_id: payload.thread_id || null },
+    data: {
+      url: openUrl,
+      thread_id: payload.thread_id || null,
+      // «open=alerts» — приложение откроет список уведомлений из личного кабинета
+      open: isAlert ? 'alerts' : null,
+    },
     // на Android — кнопка «Открыть», она же ведёт в переписку
     actions: isMessage ? [{ action: 'open', title: 'Открыть' }] : [],
     // вибро — только для сообщений, не для служебных
