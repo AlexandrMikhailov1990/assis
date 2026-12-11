@@ -523,6 +523,9 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(/Панель владельца/.test(admHtml) && /admin\.js/.test(admHtml), 'admin.html — это панель, а не главная страница');
     // пропавший файл должен давать 404, а не «главную страницу»: иначе
     // отсутствие файла в сборке выглядит как «перекинуло на карту»
+    // и страницы не кэшируются: иначе старый ответ продолжает «открывать карту»
+    const cc = (await fetch(`http://127.0.0.1:${PORT}/admin.html`)).headers.get('cache-control') || '';
+    ok(/no-cache/i.test(cc), 'admin.html отдаётся с no-cache', cc);
     const miss = await fetch(`http://127.0.0.1:${PORT}/no-such-file.js`);
     ok(miss.status === 404 && !/<!doctype html>/i.test((await miss.text()).trim()), 'пропавший файл — 404, а не index.html', miss.status);
 
