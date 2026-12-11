@@ -621,6 +621,23 @@ async function pushProbe(base, ownerId, cookieClient) {
       const par = await fakeOsm.places(55.7705, 49.2405, 6, {});
       ok(par.places.some(p => p.addrApprox) && houseStartedBeforePlacesDone, 'дома запрашиваются параллельно с местами, а не в конце', houseStartedBeforePlacesDone);
 
+      // дома нужны по всему городу: клиника на другом конце тоже получает адрес
+      let houseQueries = 0;
+      global.fetch = async (url, init) => {
+        const body = String(init && init.body || '');
+        if (/addr:housenumber/.test(body)) {
+          houseQueries += 1;
+          return reply([{ type: 'node', id: 920, lat: 55.7548, lon: 49.2151, tags: { 'addr:street': 'проспект Победы', 'addr:housenumber': '43' } }]);
+        }
+        // клиника в дальнем углу города: в первой группе плиток её нет
+        if (/veterinary/.test(body)) return reply([{ type: 'node', id: 921, lat: 55.7543, lon: 49.2140, tags: { amenity: 'veterinary', name: 'Дальняя' } }]);
+        return reply([]);
+      };
+      const corner = await fakeOsm.places(55.8401, 49.2601, 12, {});
+      const farClinic = corner.places.find(p => p.type === 'vet');
+      ok(houseQueries > 1, 'дома спрашиваем по всем группам плиток, а не по первой', houseQueries);
+      ok(farClinic && farClinic.addrApprox, 'клиника на другом конце города тоже получает адрес', farClinic && farClinic.address);
+
       global.fetch = async (url, init) => {
         const body = String(init && init.body || '');
         if (/addr:housenumber/.test(body)) return reply([{ type: 'node', id: 900, lat: 55.7548, lon: 49.2151, tags: { 'addr:street': 'проспект Победы', 'addr:housenumber': '43' } }]);
