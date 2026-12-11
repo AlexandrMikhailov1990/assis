@@ -81,6 +81,19 @@
     return groups;
   }
 
+  /* Дома с номерами внутри той же рамки: нужны, чтобы подписать клиники без
+     addr:* («около проспект Победы, 43»). Только точки — контуры зданий не
+     нужны, их и так много. */
+  function queryAddresses(lat, lng, radiusKm, box) {
+    const boxes = (Array.isArray(box) ? box : [box]).filter(Boolean);
+    if (!boxes.length) boxes.push(bbox(lat, lng, Math.max(1, Math.min(50, Number(radiusKm) || 15))));
+    const parts = [];
+    boxes.forEach((b) => {
+      parts.push(`node["addr:housenumber"]["addr:street"](${b});`);
+    });
+    return `[out:json][timeout:20];(${parts.join('')});out 400;`;
+  }
+
   /* Запрос по одному типу мест и одной рамке (или пачке рамок). Точный радиус
      всё равно отсекает pick(), поэтому bbox — только грубая рамка. */
   function queryOne(lat, lng, radiusKm, type, box) {
@@ -136,6 +149,47 @@
     if (tags['addr:street']) parts.push(tags['addr:street']);
     if (tags['addr:housenumber']) parts.push(tags['addr:housenumber']);
     return parts.join(', ');
+  }
+
+  /* Клиника в OSM часто стоит точкой посреди квартала без addr:* — адрес
+     восстанавливаем по ближайшему дому с номером. Это честно: «рядом с домом
+     таким-то», а не выдуманный точный адрес. Дома дальше 150 м не берём:
+     через дорогу — это уже другой дом. */
+  function nearAddress(place, houses) {
+    if (!place || !isFinite(place.lat) || !isFinite(place.lng)) return null;
+    let best = null;
+    (houses || []).forEach((h) => {
+      if (!h || !h.street || !h.house) return;
+      if (!isFinite(h.lat) || !isFinite(h.lng)) return;
+      const d = metersBetween(place.lat, place.lng, h.lat, h.lng);
+      if (!best || d < best.d) best = { street: h.street, house: h.house, d };
+    });
+    if (!best || best.d > 150) return null;
+    const where = `${best.street}, ${best.house}`;
+    return {
+      address: where,
+      approx: true,
+      distance: Math.round(best.d),
+      label: best.d <= 60 ? `рядом с домом ${where}` : `около ${where}`,
+    };
+  }
+
+  /* Дома из ответа Overpass: addr:street + addr:housenumber. Нужны только
+     координаты и адрес, ничего больше. */
+  function houses(json) {
+    const out = [];
+    ((json && json.elements) || []).forEach((el) => {
+      const t = el.tags || {};
+      const st = t['addr:street'];
+      const hn = t['addr:housenumber'];
+      if (!st || !hn) return;
+      const c = el.center || {};
+      const lat = el.lat != null ? el.lat : c.lat;
+      const lng = el.lon != null ? el.lon : (el.lng != null ? el.lng : c.lon);
+      if (!isFinite(lat) || !isFinite(lng)) return;
+      out.push({ street: st, house: hn, lat, lng });
+    });
+    return out;
   }
 
   /* Часы OSM обычно в виде «Mo-Su 10:00-22:00» — переводим дни на русский.
@@ -266,5 +320,5 @@
       });
   }
 
-  return { SOURCES, query, queryOne, bbox, tiles, tileGroups, parse, pick, toPlace, opening, phone, metersBetween };
+  return { SOURCES, query, queryOne, bbox, tiles, tileGroups, queryAddresses, parse, pick, toPlace, opening, phone, metersBetween, nearAddress, houses };
 });

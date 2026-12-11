@@ -100,7 +100,32 @@ async function cityRows(city) {
       Number(lat.toFixed(7)), Number(lng.toFixed(7)),
     ]);
   });
+  if (rows.length) fillAddresses(rows, await housesAround(city));
   return rows.length ? rows : null;
+}
+
+/* Дома вокруг центра города: по ним подписываем объекты без addr:*. Дома
+   дальше 150 м не берём — это уже другой адрес. */
+async function housesAround(city) {
+  const json = await fetchOverpass(`[out:json][timeout:60];node["addr:housenumber"]["addr:street"](${bbox(city.lat, city.lng, 0.05)});out 400;`);
+  return OSM.houses(json);
+}
+
+/* Заполняет улицу и дом у строк без адреса. Возвращает, скольким помогло. */
+function fillAddresses(rows, houses) {
+  if (!houses || !houses.length) return 0;
+  let filled = 0;
+  rows.forEach((r) => {
+    if (r[3]) return;
+    const hit = OSM.nearAddress({ lat: r[7], lng: r[8] }, houses);
+    if (!hit) return;
+    // помечаем приблизительность, чтобы интерфейс не выдавал это за точный адрес
+    r[3] = hit.approx ? hit.address.split(', ')[0] : hit.address;
+    r[4] = hit.approx ? hit.address.split(', ').slice(1).join(', ') : '';
+    r[9] = true;
+    filled += 1;
+  });
+  return filled;
 }
 
 const q1 = (v) => `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
@@ -121,7 +146,8 @@ function render(cities, rows) {
   lines.push(' * показывает базовый набор сразу, а живой запрос добавляет остальное —');
   lines.push(' * дедупликация в uniqPlaces() не даст задвоить.');
   lines.push(' *');
-  lines.push(' * Формат строки: [osm id, тип, название, улица, дом, телефон, часы, широта, долгота]');
+  lines.push(' * Формат строки: [osm id, тип, название, улица, дом, телефон, часы, широта, долгота, приблизительный адрес?]');
+  lines.push(' *   последний элемент 1 — адрес восстановлен по ближайшему дому OSM, а не указан у объекта');
   lines.push(' *   тип: v — клиника, s — зоомагазин, g — груминг');
   lines.push(' * Часы уже переведены из формата OSM (Mo-Su 10:00-22:00 → ежедневно 10:00–22:00).');
   lines.push(' */');
@@ -143,7 +169,8 @@ function render(cities, rows) {
   ids.forEach((id) => {
     lines.push(`    ${id}: [`);
     rows[id].forEach((r) => {
-      lines.push('      [' + [r[0], q1(r[1]), q1(r[2]), q1(r[3]), q1(r[4]), q1(r[5]), q1(r[6]), r[7], r[8]].join(',') + '],');
+      const tail = r[9] ? ', 1' : '';
+      lines.push('      [' + [r[0], q1(r[1]), q1(r[2]), q1(r[3]), q1(r[4]), q1(r[5]), q1(r[6]), r[7], r[8]].join(',') + tail + '],');
     });
     lines.push('    ],');
   });
@@ -166,6 +193,7 @@ function render(cities, rows) {
   lines.push("        phone: r[5] || '',");
   lines.push("        note: type === 'dogpark' ? 'Площадка для выгула по данным OpenStreetMap' : '',");
   lines.push("        round: /круглосуточно/.test(r[6] || ''),");
+  lines.push('        addrApprox: r[9] === 1 || undefined,');
   lines.push('        lat: r[7],');
   lines.push('        lng: r[8],');
   lines.push('      });');

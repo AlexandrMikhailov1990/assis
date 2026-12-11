@@ -789,7 +789,17 @@
       });
       if (!elements.length) throw lastErr || new Error('overpass недоступен');
       const missing = types.filter(t => !answered[t] || failed[t]);
-      const parsed = OSM.pick(OSM.parse({ elements }, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 });
+      // адрес клиники без addr:* — по ближайшему дому; не пришёл, значит просто нет
+      let near = [];
+      try {
+        near = OSM.houses(await osmDirect(OSM.queryAddresses(lat, lng, radius)));
+      } catch (e) { near = []; }
+      const parsed = OSM.pick(OSM.parse({ elements }, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 })
+        .map((p) => {
+          if (!/^адрес не указан/.test(p.address) || !near.length) return p;
+          const hit = OSM.nearAddress(p, near);
+          return hit ? { ...p, address: hit.address, addrApprox: true, addrDist: hit.distance } : p;
+        });
       if (parsed.length && !missing.length) placesCache.write(cell, parsed);
       return { places: parsed, available: true, cached: false, partial: !!missing.length, missing };
     } catch (e) {

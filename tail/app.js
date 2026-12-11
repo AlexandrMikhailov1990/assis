@@ -735,8 +735,16 @@
      нет, показываем город и подпись, что адрес уточняется по телефону. */
   function withAddress(p) {
     if (!p) return p;
+    /* Адрес добыт по соседнему дому OSM — так и подписываем: «около …».
+       Точный адрес клиники мы не знаем и выдумывать не будем. */
+    if (p.addrApprox) return { ...p, address: `${p.address} · около, по дому` };
     if (p.address && !/^адрес не указан/.test(p.address)) return p;
     const city = p.cityName || p.district || cityName();
+    /* Координаты есть — значит объект на карте найдётся, даже если улицы в
+       OSM нет. Пишем это прямо, а не «адрес уточняется» без всякой пользы. */
+    if (isFinite(p.lat) && isFinite(p.lng) && p.src === 'osm') {
+      return { ...p, address: city ? `${city} · точку смотрите на карте` : 'точку смотрите на карте' };
+    }
     return { ...p, address: city ? `${city} · адрес уточняется` : 'адрес уточняется' };
   }
   function uniqPlaces(list) {
@@ -757,9 +765,22 @@
       if (hit < 0) { out.push(p); return; }
       // оставляем запись, где больше полезного: район, телефон, заметка
       const old = out[hit];
+      /* Точный адрес весомее всего: снимок часто знает улицу и дом, а живой
+         ответ — нет (клиника в OSM «висит» точкой без addr:*). */
+      const exactAddr = x => !!x.address && !/^адрес (не указан|уточняется)|точку смотрите|около/.test(x.address);
       const score = x => (typeOf(x) === 'dogpark' ? 4 : 0) + (x.district ? 2 : 0)
-        + (x.phone ? 1 : 0) + (x.note ? 1 : 0) + (x.metro ? 1 : 0);
-      const winner = score(p) > score(old) ? p : old;
+        + (x.phone ? 1 : 0) + (x.note ? 1 : 0) + (x.metro ? 1 : 0)
+        + (exactAddr(x) ? 6 : 0) + (x.addrApprox ? 1 : 0);
+      const winner = score(p) > score(old) ? { ...p } : { ...old };
+      // добираем то, чего у победителя нет: телефон, часы, сайт, точный адрес
+      const other = score(p) > score(old) ? old : p;
+      if (!winner.phone && other.phone) winner.phone = other.phone;
+      if (!winner.open && other.open) winner.open = other.open;
+      if (!winner.site && other.site) winner.site = other.site;
+      if (exactAddr(other) && !exactAddr(winner)) {
+        winner.address = other.address;
+        delete winner.addrApprox;
+      }
       const keep = [old, p].filter(x => x._d != null);
       if (keep.length) winner._d = keep.length > 1 ? Math.min(old._d, p._d) : keep[0]._d;
       out[hit] = winner;
