@@ -7,10 +7,17 @@ on:
     branches: [main]
     paths:
       - 'tail/**'
+      - 'src/server.js'
+      - 'docker-entrypoint.sh'
       - '.github/workflows/tail-images.yml'
   pull_request:
     paths:
       - 'tail/**'
+      # корневая сборка тоже поднимает сервер «Хвоста» (/api/tail) — и в ней
+      # живут переменные владельца и путь к базе, их нельзя ломать молча
+      - 'src/server.js'
+      - 'docker-entrypoint.sh'
+      - '.github/workflows/tail-images.yml'
   workflow_dispatch:
 
 jobs:
