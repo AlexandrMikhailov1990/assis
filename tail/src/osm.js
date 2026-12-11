@@ -153,6 +153,41 @@ async function fetchEveryType(lat, lng, radiusKm) {
   };
   const answers = await mapLimit(jobs, PARALLEL, ([t, b]) => ask(t, b));
 
+  /* Группа из четырёх плиток — это четверть города. Если такая пачка упала
+     (зеркало всё-таки не тянет несколько рамок), переспрашиваем плитки по
+     одной: четыре маленьких запроса лучше, чем целая окраина без клиник.
+     Группа считается ответившей, только если ответили все её плитки. */
+  const tileOk = new Map();
+  jobs.forEach(([t, b], i) => {
+    const a = answers[i];
+    if (a && a.ok && a.v && Array.isArray(a.v.elements)) tileOk.set(t + '|' + i, a.v.elements);
+  });
+  const retry = [];
+  jobs.forEach(([t, b], i) => {
+    if (tileOk.has(t + '|' + i) || !Array.isArray(b) || b.length < 2) return;
+    b.forEach(tile => retry.push([t, i, tile]));
+  });
+  if (retry.length) {
+    const again = await mapLimit(retry, 4, ([t, , tile]) => ask(t, tile));
+    const byGroup = new Map();
+    again.forEach((a, k) => {
+      const [t, gi] = retry[k];
+      if (!byGroup.has(gi)) byGroup.set(gi, { els: [], ok: 0, total: 0 });
+      const box = byGroup.get(gi);
+      box.total += 1;
+      if (a && a.ok && a.v && Array.isArray(a.v.elements)) {
+        box.ok += 1;
+        box.els.push(...a.v.elements);
+      }
+    });
+    byGroup.forEach((box, gi) => {
+      if (!box.ok) return;                       // вся пачка плиток молчит
+      answers[gi] = { ok: true, v: { elements: box.els } };
+      // часть плиток группы так и не ответила — тип всё равно неполный
+      if (box.ok < box.total) answers[gi].incomplete = true;
+    });
+  }
+
   const elements = [];
   const got = {};
   const answered = {};
@@ -168,6 +203,7 @@ async function fetchEveryType(lat, lng, radiusKm) {
       failed[t] = (failed[t] || 0) + 1;
       if (!firstErr) firstErr = (a && a.e) || new Error('overpass: пустой ответ');
     }
+    if (a && a.incomplete) failed[t] = (failed[t] || 0) + 1;
   });
 
   /* Тип ответил, но ни одного элемента не нашлось — возможно, зеркало отдало

@@ -498,6 +498,11 @@ async function pushProbe(base, ownerId, cookieClient) {
     const boxedQuery = osmShared.queryOne(55.7963, 49.1088, 12, 'vet', cityTiles[0]);
     ok(boxedQuery.includes(cityTiles[0]) && !boxedQuery.includes('49.20'), 'запрос по типу спрашивает именно переданную плитку', boxedQuery.slice(0, 80));
 
+    // демо-путь в браузере режет рамку так же, как сервер
+    const demoApi = await (await fetch(`http://127.0.0.1:${PORT}/api.js`)).text();
+    ok(/tileGroups/.test(demoApi), 'демо-режим тоже режет рамку на плитки');
+    ok(/partial: !!missing\.length/.test(demoApi), 'демо-режим помечает частичный ответ');
+
     const liveSample = osmShared.toPlace({ type: 'node', id: 1, lat: 55.79, lon: 49.11, tags: { amenity: 'veterinary', name: 'Тест', phone: '+78435183911', opening_hours: 'Mo-Fr 08:00-20:00' } });
     ok(liveSample && /^\+7 843 518-39-11$/.test(liveSample.phone) && liveSample.open === 'пн–пт 08:00–20:00', 'живой объект OSM получает нормализованные часы и телефон', liveSample && [liveSample.phone, liveSample.open]);
 
@@ -576,6 +581,21 @@ async function pushProbe(base, ownerId, cookieClient) {
       const tiled = await fakeOsm.places(55.80, 49.11, 40, {});
       ok(tiled.available === true && tiled.places.length > 0, 'если часть плиток отвалилась — всё равно отдаём что нашлось', tiled.places.length);
       ok(tiled.partial === true && tiled.missing.includes('vet'), 'упавшая плитка делает тип неполным', tiled.missing);
+      // группа плиток упала целиком — переспрашиваем плитки по одной
+      let tinyAsks = 0;
+      global.fetch = async (url, init) => {
+        const body = String(init && init.body || '');
+        const boxes = new Set(body.match(/\d+\.\d+,\d+\.\d+,\d+\.\d+,\d+\.\d+/g) || []);
+        if (/veterinary/.test(body) && boxes.size > 1) throw new Error('overpass 504');
+        if (/veterinary/.test(body)) {
+          tinyAsks += 1;
+          return reply([{ type: 'node', id: 47, lat: 55.80, lon: 49.11, tags: { amenity: 'veterinary', name: 'Клиника' } }]);
+        }
+        return reply([{ type: 'node', id: 48, lat: 55.79, lon: 49.11, tags: { name: 'Парк', leisure: 'park' } }]);
+      };
+      const retried = await fakeOsm.places(55.84, 49.16, 40, {});
+      ok(tinyAsks > 0, 'упавшая пачка плиток переспрашивается по одной', tinyAsks);
+      ok(retried.places.some(p => p.type === 'vet'), 'после спуска клиники всё-таки находятся', retried.places.length);
     } finally {
       global.fetch = realFetch;
     }

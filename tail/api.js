@@ -755,29 +755,43 @@
         if (out && Array.isArray(out.places)) {
           // частичный ответ (какой-то тип не успел) не кэшируем: иначе в
           // справочнике останутся одни парки без клиник
-          if (out.places.length && !out.partial) placesCache.write(cell, out.places);
+          if (out.places.length && !out.partial && !out.stale) placesCache.write(cell, out.places);
           return out;
         }
       }
       const OSM = window.TailOsm;
       if (!OSM) return { places: [], available: false };
-      /* По типу — отдельный запрос: зеркало maps.mail.ru отдаёт bbox-выборку
-         по одному типу, а пачку операторов в одном запросе роняет в 504. */
+      /* Те же правила, что на сервере: рамка режется на плитки (зеркало роняет
+         bbox шире ~0,1°), каждый тип — отдельным запросом, тип без ответа или
+         с пустым ответом помечает ответ частичным. Иначе демо на GitHub Pages
+         показывало бы «нет связи» там, где живые данные есть. */
+      const types = OSM.SOURCES.map(src => src.type);
+      const jobs = [];
+      OSM.tileGroups(lat, lng, radius).forEach((g) => { types.forEach(t => jobs.push([t, g])); });
       const answers = await Promise.allSettled(
-        OSM.SOURCES.map(src => osmDirect(OSM.queryOne(lat, lng, radius, src.type))),
+        jobs.map(([t, g]) => osmDirect(OSM.queryOne(lat, lng, radius, t, g))),
       );
       const elements = [];
+      const answered = {};
+      const got = {};
+      const failed = {};
       let lastErr = null;
-      let partial = false;
-      answers.forEach((a) => {
-        if (a.status === 'fulfilled' && a.value && Array.isArray(a.value.elements)) elements.push(...a.value.elements);
-        else if (!lastErr) { partial = true; lastErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ'); }
+      answers.forEach((a, i) => {
+        const t = jobs[i][0];
+        if (a.status === 'fulfilled' && a.value && Array.isArray(a.value.elements)) {
+          elements.push(...a.value.elements);
+          answered[t] = (answered[t] || 0) + 1;
+          got[t] = (got[t] || 0) + a.value.elements.length;
+        } else {
+          failed[t] = (failed[t] || 0) + 1;
+          if (!lastErr) lastErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ');
+        }
       });
       if (!elements.length) throw lastErr || new Error('overpass недоступен');
-      const json = { elements };
-      const parsed = OSM.pick(OSM.parse(json, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 });
-      if (parsed.length && !partial) placesCache.write(cell, parsed);
-      return { places: parsed, available: true, cached: false, partial };
+      const missing = types.filter(t => !answered[t] || failed[t]);
+      const parsed = OSM.pick(OSM.parse({ elements }, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 });
+      if (parsed.length && !missing.length) placesCache.write(cell, parsed);
+      return { places: parsed, available: true, cached: false, partial: !!missing.length, missing };
     } catch (e) {
       // сеть отвалилась, но прошлый ответ есть — показываем его
       return { places: cached ? cached.places : [], available: !!cached, cached: !!cached, error: e && e.message };
