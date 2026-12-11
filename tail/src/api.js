@@ -795,6 +795,8 @@ function tailRouter(opts) {
       places: out.places || [],
       available: out.available !== false,
       cached: !!out.cached,
+      // partial: какой-то тип мест не успел — клиент повторит запрос позже
+      partial: !!out.partial,
       source: 'OpenStreetMap',
     });
   }));
