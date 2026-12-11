@@ -947,6 +947,73 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(!/text/i.test(JSON.stringify(r.data.reports)), 'панель не отдаёт тексты сообщений');
     r = await admin('GET', '/admin/overview?days=999');
     ok(r.status === 200 && r.data.registrations.length <= 30, 'панель: окно дней ограничено', r.data.registrations.length);
+
+    console.log('\nПанель владельца: люди, рассылка, журнал');
+    r = await admin('GET', '/admin/metrics');
+    ok(r.status === 200 && r.data.audience && r.data.audience.total === 8, 'метрики: сколько всего и сколько живых', r.data && r.data.audience);
+    ok(r.data.audience.active_7d >= 1 && r.data.audience.sleeping >= 1, 'метрики: активные и «спящие» различимы', r.data && r.data.audience);
+    ok(r.data.consent && r.data.consent.missing === 0, 'метрики: согласия на ПДн учтены', r.data && r.data.consent);
+    ok(r.data.push && typeof r.data.push.devices === 'number' && r.data.limits.broadcast_max_chars === 160,
+      'метрики: пуши и лимиты рассылки', r.data && r.data.push);
+
+    r = await admin('GET', '/admin/owners?filter=silent');
+    ok(r.status === 200 && r.data.total >= 1 && r.data.owners.every((o) => !o.last_seen_at), 'люди: фильтр «ни разу не заходили»', r.data);
+    r = await admin('GET', '/admin/owners?q=an');
+    ok(r.status === 200 && r.data.owners.length >= 1 && r.data.owners.every((o) => /an/.test(o.nick)), 'люди: поиск по нику', r.data && r.data.total);
+    r = await admin('GET', '/admin/owners?filter=push');
+    ok(r.status === 200 && r.data.owners.every((o) => o.push_devices > 0), 'люди: фильтр «с пушами»', r.data && r.data.total);
+    ok(!/password|hash/i.test(JSON.stringify(r.data)), 'список людей не отдаёт пароли и хеши');
+    r = await admin('GET', '/admin/owners?filter=nonsense');
+    ok(r.status === 200 && r.data.filter === 'all', 'неизвестный фильтр не ломает список', r.data && r.data.filter);
+
+    const anyaId = (await admin('GET', '/admin/owners?q=anya')).data.owners[0].id;
+    r = await admin('GET', '/admin/owner/' + anyaId);
+    ok(r.status === 200 && r.data.owner && Array.isArray(r.data.pets) && Array.isArray(r.data.threads), 'карточка человека', r.data && r.data.owner);
+    ok(!/text/i.test(JSON.stringify(r.data.threads)), 'в карточке нет текстов сообщений');
+
+    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'grant' });
+    ok(r.status === 200 && r.data.role === 'admin', 'роль владельца выдаётся из панели', r.data);
+    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'revoke' });
+    ok(r.status === 200 && r.data.role === 'user', 'роль владельца снимается', r.data);
+    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'revoke' });
+    ok(r.status === 200, 'повторное снятие роли не падает', r.status);
+    const meId = (await admin('GET', '/me')).data.owner.id;
+    r = await admin('POST', '/admin/owner/' + meId + '/action', { action: 'revoke' });
+    ok(r.status === 400, 'нельзя снять роль владельца с самого себя', r.status);
+    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'logout' });
+    ok(r.status === 200 && r.data.closed >= 1, 'сессии человека закрываются из панели', r.data);
+    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'explode' });
+    ok(r.status === 400, 'неизвестное действие отклонено', r.status);
+    r = await admin('GET', '/admin/owner/999999');
+    ok(r.status === 404, 'несуществующий аккаунт — 404', r.status);
+
+    // жалоба: закрыть с пометкой и вернуть в очередь
+    const Database2 = require('better-sqlite3');
+    const raw = new Database2(DB);
+    raw.prepare("INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, NULL, NULL, 'spam')").run(anyaId);
+    const repId = raw.prepare('SELECT MAX(id) AS id FROM reports').get().id;
+    raw.close();
+    r = await admin('POST', '/admin/reports/' + repId, { note: 'предупреждение' });
+    ok(r.status === 200 && r.data.resolved_at, 'жалоба закрывается с пометкой', r.data);
+    r = await admin('POST', '/admin/reports/' + repId, { open: true });
+    ok(r.status === 200 && r.data.resolved_at === null, 'жалоба возвращается в очередь', r.data);
+
+    r = await admin('GET', '/admin/broadcast');
+    ok(r.status === 200 && r.data.enabled === true && Array.isArray(r.data.history), 'состояние рассылки', r.data && r.data.enabled);
+    ok(r.data.audience && typeof r.data.audience.all.devices === 'number', 'рассылка: видно, скольким устройствам уйдёт', r.data && r.data.audience);
+    r = await admin('POST', '/admin/broadcast', { body: 'привет' });
+    ok(r.status === 400, 'рассылка без подтверждения не отправляется', r.status);
+
+    r = await admin('GET', '/admin/audit');
+    ok(r.status === 200 && r.data.actions.length >= 4, 'журнал: действия владельца записаны', r.data && r.data.actions.length);
+    ok(r.data.actions.some((a) => a.action === 'owner.grant') && r.data.actions.some((a) => a.action === 'report.resolve'),
+      'журнал различает действия', r.data && r.data.actions.map((a) => a.action).join(','));
+
+    // гостю и обычному пользователю новые роуты закрыты так же, как старые
+    for (const path of ['/admin/metrics', '/admin/owners', '/admin/broadcast', '/admin/audit']) {
+      const g = await fetch(`http://127.0.0.1:${PORT}/api/tail${path}`);
+      ok(g.status === 401, `гость не видит ${path}`, g.status);
+    }
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
     failures += 1;

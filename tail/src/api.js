@@ -38,6 +38,12 @@ const { createOsm } = require('./osm');
 
 const MAX_MESSAGE = 200;
 const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-10';
+
+/* Рассылка владельца: пауза между отправками и предел длины текста.
+   Пауза нужна не «для порядка»: у push-сервисов есть лимиты на частоту, и
+   серия рассылок подряд приводит к отказам в доставке у всех сразу. */
+const BROADCAST_MIN_INTERVAL_SEC = Number(process.env.TAIL_BROADCAST_INTERVAL_SEC) || 600;
+const BROADCAST_MAX_CHARS = 160;
 const NEARBY_ZONES = 1; // показываем соседей в пределах ±1 ячейки (~400 м)
 
 /* ---------- подготовленные запросы ---------- */
@@ -199,6 +205,131 @@ const q = {
     LEFT JOIN pets p ON p.id = b.blocked_pet
     LEFT JOIN owners ob ON ob.id = COALESCE(b.blocked_owner, (SELECT owner_id FROM pets WHERE id = b.blocked_pet))
     ORDER BY b.created_at DESC LIMIT ?`),
+
+  /* ---- панель владельца: активность и состояние базы ---- */
+
+  // Активность по дням: регистрации, сообщения, входы. Считаем по датам в ISO,
+  // потому что все времена в базе хранятся в UTC-строках.
+  adminMessagesByDay: db.prepare(`SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n
+    FROM messages WHERE created_at >= ? GROUP BY day ORDER BY day`),
+  adminLoginsByDay: db.prepare(`SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n
+    FROM sessions WHERE created_at >= ? GROUP BY day ORDER BY day`),
+
+  // «Живые» и «спящие» аккаунты: сколько людей заходило за последние N дней.
+  adminActiveOwners: db.prepare(`SELECT
+      (SELECT COUNT(*) FROM owners WHERE last_seen_at >= ?) AS active,
+      (SELECT COUNT(*) FROM owners WHERE last_seen_at IS NULL) AS never`),
+
+  // Разбивка по «свежести» последнего визита — 1 / 7 / 30 дней и «спят»
+  adminSeenBuckets: db.prepare(`SELECT
+      (SELECT COUNT(*) FROM owners WHERE last_seen_at >= :d1) AS d1,
+      (SELECT COUNT(*) FROM owners WHERE last_seen_at >= :d7) AS d7,
+      (SELECT COUNT(*) FROM owners WHERE last_seen_at >= :d30) AS d30,
+      (SELECT COUNT(*) FROM owners WHERE last_seen_at IS NULL OR last_seen_at < :d30) AS older,
+      (SELECT COUNT(*) FROM owners) AS total`),
+
+  // Согласие на обработку ПДн: сколько аккаунтов без него (152-ФЗ)
+  adminConsent: db.prepare(`SELECT
+      (SELECT COUNT(*) FROM owners WHERE consent_at IS NULL) AS missing,
+      (SELECT COUNT(*) FROM owners) AS total`),
+
+  // Устройства с пушами: сколько аккаунтов реально можно разбудить
+  adminPushStats: db.prepare(`SELECT
+      (SELECT COUNT(*) FROM push_subs) AS devices,
+      (SELECT COUNT(DISTINCT owner_id) FROM push_subs) AS owners,
+      (SELECT COUNT(*) FROM push_subs WHERE fails > 0) AS failing,
+      (SELECT COUNT(*) FROM push_subs WHERE last_ok_at >= ?) AS ok_recent`),
+
+  // Надёжность доставки пушей за окно — по журналу рассылок
+  adminBroadcastStats: db.prepare(`SELECT
+      COUNT(*) AS total,
+      COALESCE(SUM(sent_ok), 0) AS ok,
+      COALESCE(SUM(sent_fail), 0) AS fail,
+      MAX(created_at) AS last_at
+    FROM admin_broadcasts WHERE created_at >= ?`),
+
+  adminSubsAll: db.prepare('SELECT id, owner_id, endpoint, p256dh, auth FROM push_subs'),
+  adminSubsOfAudience: db.prepare(`SELECT s.id, s.owner_id, s.endpoint, s.p256dh, s.auth
+    FROM push_subs s JOIN owners o ON o.id = s.owner_id
+    WHERE (:audience = 'all' OR (:audience = 'active7' AND o.last_seen_at >= :since))
+    ORDER BY s.owner_id`),
+
+  // Кто ни разу не заходил после регистрации — типичная «мёртвая» регистрация
+  adminSilentOwners: db.prepare(`SELECT COUNT(*) AS n FROM owners WHERE last_seen_at IS NULL`),
+
+  adminOwnersList: db.prepare(`SELECT id, nick, role, privacy,
+      created_at, last_seen_at, delete_requested_at,
+      (consent_at IS NULL) AS no_consent,
+      (SELECT COUNT(*) FROM pets p WHERE p.owner_id = owners.id) AS pets,
+      (SELECT COUNT(*) FROM push_subs s WHERE s.owner_id = owners.id) AS push_devices
+    FROM owners
+    WHERE (:q = '' OR nick LIKE :like)
+      AND (:filter = 'all'
+        OR (:filter = 'active7' AND last_seen_at >= :since)
+        OR (:filter = 'silent' AND last_seen_at IS NULL)
+        OR (:filter = 'push' AND EXISTS (SELECT 1 FROM push_subs s WHERE s.owner_id = owners.id))
+        OR (:filter = 'nopush' AND NOT EXISTS (SELECT 1 FROM push_subs s WHERE s.owner_id = owners.id))
+        OR (:filter = 'noconsent' AND consent_at IS NULL)
+        OR (:filter = 'deleting' AND delete_requested_at IS NOT NULL))
+    ORDER BY id DESC LIMIT :limit OFFSET :offset`),
+  adminOwnersCount: db.prepare(`SELECT COUNT(*) AS n FROM owners
+    WHERE (:q = '' OR nick LIKE :like)
+      AND (:filter = 'all'
+        OR (:filter = 'active7' AND last_seen_at >= :since)
+        OR (:filter = 'silent' AND last_seen_at IS NULL)
+        OR (:filter = 'push' AND EXISTS (SELECT 1 FROM push_subs s WHERE s.owner_id = owners.id))
+        OR (:filter = 'nopush' AND NOT EXISTS (SELECT 1 FROM push_subs s WHERE s.owner_id = owners.id))
+        OR (:filter = 'noconsent' AND consent_at IS NULL)
+        OR (:filter = 'deleting' AND delete_requested_at IS NOT NULL))`),
+
+  adminOwnerById: db.prepare(`SELECT o.id, o.nick, o.role, o.privacy,
+      o.created_at, o.last_seen_at, o.consent_at, o.consent_ver, o.delete_requested_at,
+      (o.consent_at IS NULL) AS no_consent,
+      (SELECT COUNT(*) FROM pets p WHERE p.owner_id = o.id) AS pets,
+      (SELECT COUNT(*) FROM push_subs s WHERE s.owner_id = o.id) AS push_devices,
+      (SELECT COUNT(*) FROM sessions s WHERE s.owner_id = o.id) AS sessions,
+      (SELECT COUNT(*) FROM messages m JOIN threads t ON t.id = m.thread_id
+         JOIN pets p ON p.id IN (t.pet_a, t.pet_b)
+        WHERE p.owner_id = o.id) AS messages,
+      (SELECT MAX(m.created_at) FROM messages m JOIN threads t ON t.id = m.thread_id
+         JOIN pets p ON p.id IN (t.pet_a, t.pet_b)
+        WHERE p.owner_id = o.id) AS last_message_at,
+      (SELECT COUNT(*) FROM reports r WHERE r.owner_id = o.id) AS reports_made,
+      (SELECT COUNT(*) FROM reports r JOIN pets p ON p.id = r.pet_id
+        WHERE p.owner_id = o.id) AS reports_against
+    FROM owners o WHERE o.id = ?`),
+  adminPetsOf: db.prepare('SELECT id, name, breed, avatar, gender, age, weight, note_public FROM pets WHERE owner_id = ? ORDER BY id'),
+  adminThreadsOf: db.prepare(`SELECT t.id, t.created_at,
+      (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id) AS messages,
+      (SELECT MAX(m.created_at) FROM messages m WHERE m.thread_id = t.id) AS last_at,
+      CASE WHEN pa.owner_id = :owner THEN pb.name ELSE pa.name END AS peer_pet,
+      CASE WHEN pa.owner_id = :owner THEN ob.nick ELSE oa.nick END AS peer_nick
+    FROM threads t
+    JOIN pets pa ON pa.id = t.pet_a JOIN pets pb ON pb.id = t.pet_b
+    JOIN owners oa ON oa.id = pa.owner_id JOIN owners ob ON ob.id = pb.owner_id
+    WHERE pa.owner_id = :owner OR pb.owner_id = :owner
+    ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT 20`),
+
+  adminResolveReport: db.prepare(`UPDATE reports
+    SET resolved_at = COALESCE(resolved_at, strftime('%Y-%m-%dT%H:%M:%fZ','now')), resolved_note = ?
+    WHERE id = ?`),
+  adminUnresolveReport: db.prepare('UPDATE reports SET resolved_at = NULL, resolved_note = NULL WHERE id = ?'),
+  adminReportById: db.prepare('SELECT * FROM reports WHERE id = ?'),
+
+  // Операции владельца с аккаунтом: только то, что не рвёт данные
+  adminSetRole: db.prepare("UPDATE owners SET role = ? WHERE id = ?"),
+  adminSetConsent: db.prepare("UPDATE owners SET consent_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), consent_ver = ? WHERE id = ? AND consent_at IS NULL"),
+  adminDropSessions: db.prepare('DELETE FROM sessions WHERE owner_id = ?'),
+
+  auditAdd: db.prepare('INSERT INTO admin_audit (actor_id, actor_nick, action, target, note) VALUES (?, ?, ?, ?, ?)'),
+  auditList: db.prepare('SELECT * FROM admin_audit ORDER BY id DESC LIMIT ?'),
+
+  broadcastAdd: db.prepare(`INSERT INTO admin_broadcasts
+    (actor_id, actor_nick, title, body, url, audience, sent_ok, sent_fail, devices, recipients)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+  broadcastList: db.prepare(`SELECT id, actor_nick, title, body, url, audience,
+      sent_ok, sent_fail, devices, recipients, created_at
+    FROM admin_broadcasts ORDER BY id DESC LIMIT ?`),
 
   purgeMessages: db.prepare('DELETE FROM messages WHERE created_at < ?'),
   purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
@@ -1242,6 +1373,265 @@ function tailRouter(opts) {
       note: 'Тексты сообщений в панель не попадают. Жалобы — причина, диалог и время; '
         + 'содержимое смотрите в базе, если нужно решение по конкретному случаю.',
     });
+  }));
+
+  /*
+   * ---- Панель владельца: расширенные данные для работы с людьми ----
+   *
+   * Что здесь и зачем:
+   *  - «/admin/metrics» — состояние приложения одним экраном: сколько людей
+   *    реально живы (заходили за 1/7/30 дней), сколько устройств получают
+   *    пуши, как доставляются рассылки, есть ли аккаунты без согласия на ПДн;
+   *  - «/admin/owners» — список с поиском и фильтрами (активные, «спят»,
+   *    с пушами и без, без согласия, на удалении): из него видно, кому и
+   *    зачем писать;
+   *  - «/admin/owner/:id» — карточка: питомцы, активность, переписки
+   *    (без текстов) и безопасные действия (согласие, закрыть сессии,
+   *    роль) с записью в журнал;
+   *  - «/admin/broadcast» — рассылка в пуши выбранной аудитории с итогом
+   *    (сколько устройств приняло, сколько отвалилось).
+   *
+   * Правила, которые не меняются: текстов сообщений не отдаём, роль
+   * выдаётся осознанно и с записью в журнал, рассылка требует явного
+   * подтверждения и лимита частоты.
+   */
+
+  /** Запись в журнал: кто, что, над кем. Без паролей и текстов переписки. */
+  function audit(actor, action, target, note) {
+    try {
+      q.auditAdd.run(actor ? actor.id : null, actor ? actor.nick : null, action,
+        target == null ? null : String(target), note == null ? null : String(note).slice(0, 300));
+    } catch (e) {
+      console.warn('[admin] журнал недоступен:', e && e.message);
+    }
+  }
+
+  const ADMIN_FILTERS = ['all', 'active7', 'silent', 'push', 'nopush', 'noconsent', 'deleting'];
+
+  r.get('/admin/metrics', h((req, res) => {
+    requireAdmin(req);
+    const now = Date.now();
+    const iso = (ms) => new Date(ms).toISOString();
+    const since7 = iso(now - 7 * 86400e3);
+    const since30 = iso(now - 30 * 86400e3);
+    const day = 86400e3;
+
+    const seen = q.adminSeenBuckets.get({ d1: iso(now - day), d7: since7, d30: since30 });
+    const consent = q.adminConsent.get();
+    const pushStats = q.adminPushStats.get(since7);
+    const bc = q.adminBroadcastStats.get(since30);
+    const delivered = Number(bc.ok) + Number(bc.fail);
+    const messagesToday = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE created_at >= ?")
+      .get(iso(new Date(new Date().setUTCHours(0, 0, 0, 0)).getTime())).n;
+
+    res.json({
+      now: new Date().toISOString(),
+      audience: {
+        total: seen.total,
+        active_1d: seen.d1,
+        active_7d: seen.d7,
+        active_30d: seen.d30,
+        sleeping: seen.older,
+        silent: q.adminSilentOwners.get().n,      // ни разу не заходили после регистрации
+        deleting: q.adminTotals.get().owners_deleting,
+      },
+      consent: { missing: consent.missing, total: consent.total },
+      push: {
+        devices: pushStats.devices,
+        owners: pushStats.owners,
+        failing: pushStats.failing,
+        ok_recent: pushStats.ok_recent,
+        // «Охват» — доля аккаунтов, до которых теоретически можно достучаться пушем
+        reach: consent.total ? Math.round((pushStats.owners / consent.total) * 100) : 0,
+      },
+      broadcasts: {
+        total_30d: bc.total,
+        ok_30d: bc.ok,
+        fail_30d: bc.fail,
+        // процент доставки считаем только по реальным попыткам
+        delivery_30d: delivered ? Math.round((Number(bc.ok) / delivered) * 100) : null,
+        last_at: bc.last_at || null,
+      },
+      today: { messages: messagesToday, registrations: q.adminRegistrationsByDay.all(
+        new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString()).reduce((acc, r) => acc + r.n, 0) },
+      limits: {
+        broadcast_min_interval_sec: BROADCAST_MIN_INTERVAL_SEC,
+        broadcast_max_chars: BROADCAST_MAX_CHARS,
+      },
+      health: {
+        // «Живо ли приложение» без внешних проверок: процесс отвечает, база пишется
+        uptime_sec: Math.round(process.uptime()),
+        db_size_bytes: (() => { try { return require('fs').statSync(db.name).size; } catch { return null; } })(),
+        messages_retention_days: 90,
+      },
+    });
+  }));
+
+  /* Список владельцев с поиском и фильтром. Текстов и паролей здесь нет. */
+  r.get('/admin/owners', h((req, res) => {
+    requireAdmin(req);
+    const filter = ADMIN_FILTERS.includes(String(req.query.filter)) ? String(req.query.filter) : 'all';
+    const qtext = String(req.query.q || '').trim().toLowerCase().slice(0, 40);
+    const limit = Math.max(1, Math.min(100, Number(req.query.limit) || 30));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const params = {
+      q: qtext, like: '%' + qtext + '%', filter,
+      since: new Date(Date.now() - 7 * 86400e3).toISOString(),
+      limit, offset,
+    };
+    const rows = q.adminOwnersList.all(params);
+    const { n } = q.adminOwnersCount.get(params);
+    res.json({ total: n, filter, q: qtext, limit, offset, owners: rows });
+  }));
+
+  /* Карточка человека: что у него есть и как он живёт в приложении. */
+  r.get('/admin/owner/:id', h((req, res) => {
+    requireAdmin(req);
+    const id = Number(req.params.id);
+    const o = q.adminOwnerById.get(id);
+    if (!o) throw bad('Аккаунт не найден', 404);
+    res.json({
+      owner: o,
+      pets: q.adminPetsOf.all(id),
+      threads: q.adminThreadsOf.all({ owner: id }),
+      note: 'Тексты сообщений в панель не попадают — только счётчики и участники.',
+    });
+  }));
+
+  /*
+   * Закрыть/вернуть жалобу. Раньше в схеме было поле resolved_at, но
+   * заполнять его было некому: панель показывала очередь и не давала её
+   * разобрать. Теперь решение фиксируется с пометкой.
+   */
+  r.post('/admin/reports/:id', h((req, res) => {
+    const admin = requireAdmin(req);
+    const id = Number(req.params.id);
+    const report = q.adminReportById.get(id);
+    if (!report) throw bad('Жалоба не найдена', 404);
+    const open = req.body && req.body.open === true;
+    const note = A.cleanText(req.body && req.body.note, 200) || null;
+    if (open) q.adminUnresolveReport.run(id);
+    else q.adminResolveReport.run(note, id);
+    audit(admin, open ? 'report.reopen' : 'report.resolve', 'report#' + id, note);
+    res.json({ ok: true, resolved_at: open ? null : (q.adminReportById.get(id).resolved_at || null) });
+  }));
+
+  /*
+   * Безопасные операции с аккаунтом. Намеренно узкий список:
+   *  - согласие на ПДн по просьбе человека (он не может подтвердить сам,
+   *    если регистрировался до появления текста согласия);
+   *  - закрыть все сессии (например, «зашёл на чужом устройстве»);
+   *  - выдать/снять роль владельца.
+   * Никаких «удалить аккаунт», «сменить ник», «прочитать переписку» здесь
+   * нет: для этого есть 30-дневное удаление самим человеком и база.
+   */
+  r.post('/admin/owner/:id/action', h((req, res) => {
+    const admin = requireAdmin(req);
+    const id = Number(req.params.id);
+    const target = q.ownerById.get(id);
+    if (!target) throw bad('Аккаунт не найден', 404);
+    const action = String((req.body && req.body.action) || '');
+
+    if (action === 'consent') {
+      q.adminSetConsent.run(CONSENT_VERSION, id);
+      audit(admin, 'owner.consent', target.nick, 'согласие на обработку ПДн зафиксировано владельцем');
+      return res.json({ ok: true, consent_at: q.ownerById.get(id).consent_at || null });
+    }
+    if (action === 'logout') {
+      const n = q.adminDropSessions.run(id).changes;
+      audit(admin, 'owner.logout', target.nick, 'закрыто сессий: ' + n);
+      return res.json({ ok: true, closed: n });
+    }
+    if (action === 'grant' || action === 'revoke') {
+      // себе роль не снимаем: иначе можно случайно остаться без панели
+      if (id === admin.id && action === 'revoke') throw bad('Нельзя снять роль владельца с самого себя', 400);
+      q.adminSetRole.run(action === 'grant' ? 'admin' : 'user', id);
+      audit(admin, action === 'grant' ? 'owner.grant' : 'owner.revoke', target.nick);
+      return res.json({ ok: true, role: action === 'grant' ? 'admin' : 'user' });
+    }
+    throw bad('Неизвестное действие', 400);
+  }));
+
+  /*
+   * ---- Рассылка в пуши ----
+   *
+   * Ограничения выбраны осознанно:
+   *  - подтверждение: сервер требует { confirm: 'SEND' }, чтобы случайный
+   *    запрос (или подделанный из чужой вкладки) ничего не отправил;
+   *  - пауза между рассылками (BROADCAST_MIN_INTERVAL_SEC) — у сервисов
+   *    уведомлений есть лимиты, и «письмо счастья» всем сразу их выжигает;
+   *  - аудитория: все, либо те, кто заходил за 7 дней (активные);
+   *  - итог каждой рассылки пишется в журнал: видно, что отправляли.
+   * Тексты рассылки — не персональные данные: их содержимое видит владелец
+   * в журнале, чтобы не отправлять одно и то же дважды.
+   */
+  r.get('/admin/broadcast', h((req, res) => {
+    requireAdmin(req);
+    const last = q.broadcastList.all(10);
+    const subs = q.adminPushStats.get(new Date(Date.now() - 7 * 86400e3).toISOString());
+    res.json({
+      enabled: !!push,
+      reason: push ? null : 'push-модуль недоступен (web-push не установлен)',
+      audience: {
+        all: { owners: subs.owners, devices: subs.devices },
+        active7: { owners: q.adminSeenBuckets.get({
+          d1: new Date(Date.now() - 86400e3).toISOString(),
+          d7: new Date(Date.now() - 7 * 86400e3).toISOString(),
+          d30: new Date(Date.now() - 30 * 86400e3).toISOString(),
+        }).d7, devices: q.adminPushStats.get(new Date(Date.now() - 7 * 86400e3).toISOString()).owners },
+      },
+      history: last,
+      min_interval_sec: BROADCAST_MIN_INTERVAL_SEC,
+      max_chars: BROADCAST_MAX_CHARS,
+    });
+  }));
+
+  r.post('/admin/broadcast', h(async (req, res) => {
+    const admin = requireAdmin(req);
+    if (!push) throw bad('Пуши на сервере недоступны (web-push не установлен)', 503);
+    const body = req.body || {};
+    if (String(body.confirm || '') !== 'SEND') throw bad('Подтвердите отправку: { "confirm": "SEND" }', 400);
+
+    const title = pushText(A.cleanText(body.title, 60), 60) || 'Хвост Рядом';
+    const text = pushText(A.cleanText(body.body, BROADCAST_MAX_CHARS), BROADCAST_MAX_CHARS);
+    const url = A.cleanText(body.url, 120) || './';
+    const audience = body.audience === 'active7' ? 'active7' : 'all';
+    if (!text) throw bad('Текст рассылки пустой', 400);
+
+    // пауза между рассылками: смотрим последнюю в журнале
+    const last = q.broadcastList.all(1)[0];
+    if (last) {
+      const passed = (Date.now() - new Date(last.created_at).getTime()) / 1000;
+      if (passed < BROADCAST_MIN_INTERVAL_SEC) {
+        const wait = Math.ceil(BROADCAST_MIN_INTERVAL_SEC - passed);
+        throw bad(`Предыдущая рассылка была ${Math.round(passed / 60)} мин назад. Подождите ещё ${Math.ceil(wait / 60)} мин.`, 429);
+      }
+    }
+
+    const subs = q.adminSubsOfAudience.all({
+      audience,
+      since: new Date(Date.now() - 7 * 86400e3).toISOString(),
+    });
+    if (!subs.length) throw bad('Некуда отправлять: ни у кого нет подписки на пуши', 400);
+
+    const result = await push.sendBroadcast(subs, {
+      type: 'tail-broadcast',
+      title,
+      body: text,
+      tag: 'tail-broadcast',
+      url,
+    });
+    q.broadcastAdd.run(admin.id, admin.nick, title, text, url, audience,
+      result.ok, result.fail, result.devices, result.recipients);
+    audit(admin, 'broadcast.send', audience, `${title}: ${result.ok}/${result.devices}`);
+    res.json({ ok: true, ...result });
+  }));
+
+  /* Журнал действий владельца: «кто что делал» без персональных данных. */
+  r.get('/admin/audit', h((req, res) => {
+    requireAdmin(req);
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 50));
+    res.json({ actions: q.auditList.all(limit) });
   }));
 
   /*

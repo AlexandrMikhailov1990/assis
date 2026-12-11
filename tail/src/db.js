@@ -214,6 +214,8 @@ ensureColumn('owners', 'privacy', "TEXT NOT NULL DEFAULT 'public'");
 ensureColumn('owners', 'role', "TEXT NOT NULL DEFAULT 'user'");
 // разбор жалобы: когда её закрыли (NULL — ещё в очереди модерации)
 ensureColumn('reports', 'resolved_at', 'TEXT');
+// кто и когда закрыл жалобу: в панели владельца видно, что разбор был осознанным
+ensureColumn('reports', 'resolved_note', 'TEXT');
 // когда владелец последний раз смотрел приложение (для «гуляет рядом» у друзей)
 ensureColumn('blocks', 'blocked_owner', 'INTEGER');
 // уникальность пары «владелец — заблокированный человек»: повторное нажатие
@@ -221,6 +223,46 @@ ensureColumn('blocks', 'blocked_owner', 'INTEGER');
 // блоке схемы: на старых базах колонки blocked_owner ещё нет.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS blocks_owner_uniq ON blocks(owner_id, blocked_owner)
   WHERE blocked_owner IS NOT NULL`);
+
+/*
+ * Журнал действий владельца и журнал рассылок.
+ *
+ * Рассылка — это действие от имени приложения: важно уметь задним числом
+ * ответить «что и когда мы отправили пользователям». Тексты сюда попадают
+ * (это текст самой рассылки), но персональных данных в журнале нет —
+ * только ник того, кто отправил.
+ *
+ * Итоги рассылки (сколько устройств, сколько ошибок) пишутся в ту же
+ * строку: отдельная таблица доставок здесь избыточна.
+ */
+db.exec(`
+CREATE TABLE IF NOT EXISTS admin_audit (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id   INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+  actor_nick TEXT,
+  action     TEXT NOT NULL,
+  target     TEXT,
+  note       TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS admin_audit_created ON admin_audit(created_at);
+
+CREATE TABLE IF NOT EXISTS admin_broadcasts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  actor_id    INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+  actor_nick  TEXT,
+  title       TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  url         TEXT,
+  audience    TEXT NOT NULL,
+  sent_ok     INTEGER NOT NULL DEFAULT 0,
+  sent_fail   INTEGER NOT NULL DEFAULT 0,
+  devices     INTEGER NOT NULL DEFAULT 0,
+  recipients  INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS admin_broadcasts_created ON admin_broadcasts(created_at);
+`);
 
 /*
  * Миграция старых баз: раньше логином была почта (NOT NULL), теперь — ник.
