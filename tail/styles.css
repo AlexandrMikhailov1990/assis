@@ -1071,8 +1071,14 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .map-head .account-chip-nick { font-size: 11px; }
 .map-head .avatar-btn { width: 44px; height: 44px; border-radius: 15px; font-size: 23px; }
 @media (max-width: 360px) { .map-head .account-chip { max-width: 88px; } }
-/* три элемента в шапке карты не должны вылезать за экран */
-.map-head .map-greet { flex: 1 1 auto; min-width: 0; max-width: none; }
+/* В шапке карты только приветствие — карточка стала одной строкой на всю
+   ширину (раньше тянулась под адрес/координаты и занимала верх карты).
+   Высота фиксирована, чтобы шапка не «дышала» при загрузке. */
+.map-head .map-greet {
+  flex: 0 1 auto; min-width: 0; max-width: none;
+  min-height: 38px; justify-content: center; padding: 7px 14px; border-radius: 14px;
+}
+.map-head .map-greet-line { line-height: 1.35; }
 .map-head .account-chip, .map-head .avatar-btn { flex: 0 0 auto; }
 .map-head .account-chip-nick { max-width: 62px; }
 .map-head .map-greet strong { max-width: 100%; }
