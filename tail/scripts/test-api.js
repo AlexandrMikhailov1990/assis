@@ -552,6 +552,17 @@ async function pushProbe(base, ownerId, cookieClient) {
       }
       const halfEmpty = await fakeOsm.places(56.14, 47.25, 12, {});
       ok(halfEmpty.partial === true && halfEmpty.missing.includes('vet'), 'тип, ответивший пусто, считается неполным', halfEmpty.missing);
+      // пустой тип перепроверяем один раз: если и повтор молчит — тип правда пуст,
+      // но ответ всё равно неполный и в кэше живёт 15 минут
+      let vetAsks = 0;
+      global.fetch = async (url, init) => {
+        const body = String(init && init.body || '');
+        if (/veterinary/.test(body)) { vetAsks += 1; return reply([]); }
+        return reply([{ type: 'node', id: 46, lat: 55.79, lon: 49.11, tags: { name: 'Парк', leisure: 'park' } }]);
+      };
+      const twiceEmpty = await fakeOsm.places(57.02, 46.10, 12, {});
+      ok(vetAsks > 1, 'пустой тип перепроверяется повторным запросом, а не принимается сразу', vetAsks);
+      ok(twiceEmpty.partial === true && twiceEmpty.missing.includes('vet'), 'после перепроверки пустой тип всё равно неполный', twiceEmpty.missing);
       // часть плиток упала — ответ по типу неполный, кэшировать его нельзя надолго
       global.fetch = async (url, init) => {
         const body = String(init && init.body || '');

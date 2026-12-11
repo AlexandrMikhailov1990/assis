@@ -128,7 +128,12 @@ async function mapLimit(items, limit, fn) {
 /* Один тип мест = один запрос на плитку, плитки идут с ограничением
    параллельности. Часть зеркал может не ответить — тогда список будет
    неполным, но не пустым: пустой справочник хуже, чем справочник без пары
-   зоомагазинов. */
+   зоомагазинов.
+
+   Возвращает { elements, missing, empty, error }:
+   - missing — по типу не ответила хоть одна плитка: ответ точно неполный;
+   - empty — по типу ответили, но мест нет (или они кончились): в городе их
+     просто нет, это не ошибка. */
 async function fetchEveryType(lat, lng, radiusKm) {
   const types = OSM.SOURCES.map(s => s.type);
   const groups = OSM.tileGroups(lat, lng, radiusKm);
@@ -137,11 +142,13 @@ async function fetchEveryType(lat, lng, radiusKm) {
      у каждого типа уже будет хоть что-то из центральной. */
   const jobs = [];
   groups.forEach((g) => { types.forEach((t) => jobs.push([t, g])); });
-  const answers = await mapLimit(jobs, PARALLEL, ([t, b]) => {
+  const ask = (t, b) => {
     const left = Math.max(2000, BUDGET_MS - (Date.now() - started));
     return withDeadline(fetchOverpass(OSM.queryOne(lat, lng, radiusKm, t, b)), left, t)
       .then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }));
-  });
+  };
+  const answers = await mapLimit(jobs, PARALLEL, ([t, b]) => ask(t, b));
+
   const elements = [];
   const got = {};
   const failed = {};
@@ -156,13 +163,26 @@ async function fetchEveryType(lat, lng, radiusKm) {
       if (!firstErr) firstErr = (a && a.e) || new Error('overpass: пустой ответ');
     }
   });
+
+  /* Тип ответил, но ни одного элемента не нашлось — возможно, зеркало отдало
+     пустой список раньше времени. Перепроверяем один раз, центральной плиткой. */
+  const silent = types.filter(t => got[t] && !failed[t]);
+  const empty = [];
+  await mapLimit(silent, 3, async (t) => {
+    const a = await ask(t, groups[0]);
+    if (a.ok && a.v && Array.isArray(a.v.elements) && a.v.elements.length) {
+      elements.push(...a.v.elements);
+      return;
+    }
+    if (a.ok) empty.push(t);
+    else { failed[t] = 1; if (!firstErr) firstErr = a.e; }
+  });
+
   /* Тип неполный, если по нему не пришло ни одного элемента или хоть одна
-     плитка не ответила: зеркало умеет отвечать 200 с пустым списком, пока
-     данные не готовы, и тогда «клиники пропали» застряло бы в кэше на неделю. */
+     плитка не ответила: иначе «клиники пропали» застряло бы в кэше на неделю. */
   const missing = types.filter(t => !got[t] || failed[t]);
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
-  // missing: типы, которые не пришли или пришли пустыми — кэш ненадолго
-  return { elements, missing, error: firstErr };
+  return { elements, missing, empty, error: firstErr };
 }
 
 function createOsm(db) {
@@ -204,19 +224,19 @@ function createOsm(db) {
       /* Частичный ответ (какой-то тип не успел) кэшируем ненадолго: иначе
          «клиники не пришли» висело бы в справочнике неделю — ровно так и
          вышло с Иркутском, где пришли одни парки. */
-      const partial = json.missing && json.missing.length;
+      const partial = !!(json.missing && json.missing.length);
       put.run(cell, JSON.stringify({ places: parsed, missing: json.missing || [] }), Date.now());
       if (Math.random() < 0.05) prune.run(Date.now() - 30 * 24 * 3600e3);
       return {
         places: parsed,
         available: true,
         cached: false,
-        partial: !!partial,
+        partial,
         missing: json.missing || [],
       };
     } catch (e) {
       // сеть/таймаут: отдаём прошлый ответ, если он был
-      if (hitData) return { places: hitData.places || [], available: true, cached: true, stale: true, missing: hitData.missing || [] };
+      if (hitData) return { places: hitData.places || [], available: true, cached: true, stale: true, partial: !!(hitData.missing || []).length, missing: hitData.missing || [] };
       return { places: [], available: false, error: e && e.message };
     }
   }
