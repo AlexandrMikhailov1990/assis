@@ -766,8 +766,12 @@
          с пустым ответом помечает ответ частичным. Иначе демо на GitHub Pages
          показывало бы «нет связи» там, где живые данные есть. */
       const types = OSM.SOURCES.map(src => src.type);
+      const groups = OSM.tileGroups(lat, lng, radius);
       const jobs = [];
-      OSM.tileGroups(lat, lng, radius).forEach((g) => { types.forEach(t => jobs.push([t, g])); });
+      groups.forEach((g) => { types.forEach(t => jobs.push([t, g])); });
+      // дома для адресов — параллельно с местами, иначе ждём их в самом конце
+      const housesPromise = osmDirect(OSM.queryAddresses(lat, lng, radius, groups[0]))
+        .then(OSM.houses, () => []);
       const answers = await Promise.allSettled(
         jobs.map(([t, g]) => osmDirect(OSM.queryOne(lat, lng, radius, t, g))),
       );
@@ -790,10 +794,7 @@
       if (!elements.length) throw lastErr || new Error('overpass недоступен');
       const missing = types.filter(t => !answered[t] || failed[t]);
       // адрес клиники без addr:* — по ближайшему дому; не пришёл, значит просто нет
-      let near = [];
-      try {
-        near = OSM.houses(await osmDirect(OSM.queryAddresses(lat, lng, radius)));
-      } catch (e) { near = []; }
+      const near = await housesPromise;
       const parsed = OSM.pick(OSM.parse({ elements }, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 })
         .map((p) => {
           if (!/^адрес не указан/.test(p.address) || !near.length) return p;

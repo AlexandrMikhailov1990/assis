@@ -603,6 +603,30 @@ async function pushProbe(base, ownerId, cookieClient) {
         if (/veterinary/.test(body)) return reply([{ type: 'node', id: 901, lat: 55.7543, lon: 49.2140, tags: { amenity: 'veterinary', name: 'Три кота' } }]);
         return reply([]);
       };
+      // дома запрашиваются параллельно с местами: бюджет не должен их съесть
+      let houseStartedBeforePlacesDone = false;
+      let seenSpecial = false;
+      global.fetch = async (url, init) => {
+        const body = String(init && init.body || '');
+        if (/addr:housenumber/.test(body)) {
+          houseStartedBeforePlacesDone = !seenSpecial;
+          return reply([{ type: 'node', id: 910, lat: 55.7548, lon: 49.2151, tags: { 'addr:street': 'проспект Победы', 'addr:housenumber': '43' } }]);
+        }
+        if (/veterinary/.test(body)) {
+          seenSpecial = true;
+          return reply([{ type: 'node', id: 911, lat: 55.7543, lon: 49.2140, tags: { amenity: 'veterinary', name: 'Три кота' } }]);
+        }
+        return reply([]);
+      };
+      const par = await fakeOsm.places(55.7705, 49.2405, 6, {});
+      ok(par.places.some(p => p.addrApprox) && houseStartedBeforePlacesDone, 'дома запрашиваются параллельно с местами, а не в конце', houseStartedBeforePlacesDone);
+
+      global.fetch = async (url, init) => {
+        const body = String(init && init.body || '');
+        if (/addr:housenumber/.test(body)) return reply([{ type: 'node', id: 900, lat: 55.7548, lon: 49.2151, tags: { 'addr:street': 'проспект Победы', 'addr:housenumber': '43' } }]);
+        if (/veterinary/.test(body)) return reply([{ type: 'node', id: 901, lat: 55.7543, lon: 49.2140, tags: { amenity: 'veterinary', name: 'Три кота' } }]);
+        return reply([]);
+      };
       const withAddr = await fakeOsm.places(55.7601, 49.2201, 6, {});
       const clinic = withAddr.places.find(p => p.type === 'vet');
       ok(clinic && clinic.address === 'проспект Победы, 43' && clinic.addrApprox === true, 'клинике без addr:* достался соседний дом', clinic && clinic.address);
