@@ -500,14 +500,51 @@
       .filter(x => x && !NAME_NOISE.test(x));
     return w.join(' ') || String(p.name || '').toLowerCase();
   }
+  /* Порог ~110 м: это «одна и та же точка, названная по-разному» (сеть и
+     подборка «рядом», площадка и парк с общим названием). Точки в 200–300 м
+     друг от друга — разные магазины одной сети, их не склеиваем. */
+  const SAME_PLACE_M = 110;
+  function samePlace(a, b) {
+    if (!a || !b) return false;
+    if (a.lat == null || b.lat == null) return false;
+    return M.metersBetween(a.lat, a.lng, b.lat, b.lng) <= SAME_PLACE_M;
+  }
+  /* «Усадьба Трубецких» и «Усадьба Трубецких в Хамовниках» — одна запись:
+     одно название плюс уточнение, тип тот же, точки рядом. */
+  function namePrefix(a, b) {
+    const x = placeKey(a), y = placeKey(b);
+    if (!x || !y || x === y) return false;
+    const short = x.length < y.length ? x : y;
+    const long = x.length < y.length ? y : x;
+    return short.length >= 6 && long.startsWith(short + ' ');
+  }
+  function typeOf(p) { return p.type || p.kind || ''; }
+  /* Парк и площадка для выгула — родственные типы; клиника и магазин — нет. */
+  function compatibleTypes(a, b) {
+    const ranks = { dogpark: 3, shop: 3, grooming: 3, vet: 3, park: 2 };
+    const ta = typeOf(a), tb = typeOf(b);
+    return ta !== tb && ranks[ta] && ranks[tb] && Math.min(ranks[ta], ranks[tb]) === 2;
+  }
   function uniqPlaces(list) {
-    const byKey = new Map();
-    list.forEach(p => {
+    const out = [];
+    list.forEach((p) => {
       const k = placeKey(p);
-      const old = byKey.get(k);
-      if (!old || (!old.district && p.district)) byKey.set(k, p);
+      const hit = out.findIndex(o => placeKey(o) === k
+        || (samePlace(o, p) && typeOf(o) === typeOf(p))
+        || ((o.type || o.kind) === (p.type || p.kind) && namePrefix(o, p)
+            && M.metersBetween(o.lat, o.lng, p.lat, p.lng) < 900)
+        // один и тот же объект разными типами: «Красная Пресня» парком и
+        // площадкой. Оставляем более конкретный тип (площадка/магазин), но не
+        // склеиваем, например, клинику и парк по общему слову в названии.
+        || (samePlace(o, p) && compatibleTypes(o, p) && namePrefix(o, p)));
+      if (hit < 0) { out.push(p); return; }
+      // оставляем запись, где больше полезного: район, телефон, заметка
+      const old = out[hit];
+      const score = x => (typeOf(x) === 'dogpark' ? 4 : 0) + (x.district ? 2 : 0)
+        + (x.phone ? 1 : 0) + (x.note ? 1 : 0) + (x.metro ? 1 : 0);
+      if (score(p) > score(old)) out[hit] = p;
     });
-    return [...byKey.values()];
+    return out;
   }
   function chainShops() {
     // CORE_SHOPS — подборка «рядом», часть точек дублирует сети по Москве
@@ -583,7 +620,7 @@
 
   function openPlaceById(id) {
     const p = allPlaces().find(x => x.id === id);
-    if (p) openPlace(p);
+    if (p) openPlaceWithDist(p);
   }
   window.TailPlaces = { allPlaces, fitPlaces, openPlaceById, centerOn };
   map.onMarker = mk => {
@@ -3085,15 +3122,38 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
    * Поиск по справочнику. Одно поле ищет сразу везде: токсины, клиники,
    * магазины и груминг, парки и площадки для выгула. Места сортируются по
    * расстоянию от пользователя (или демо-района, если геолокации нет) —
-   * ближайшее первым. Логика совпадений — в guide-search.js.
+   * ближайшее первым. Логика совпадений — рядом, в GS: отдельный файл
+   * когда-то не догружался, а его «мягкая» замена совпадала со всем подряд.
    */
-  const GS = window.TailGuideSearch || {
-    words: q => String(q || '').toLowerCase().split(/\s+/).filter(Boolean),
-    score: () => 1,
-    placeText: p => [p.name, p.address, p.metro, p.note].filter(Boolean).join(' '),
-    toxinText: t => [t.name, (t.aliases || []).join(' ')].filter(Boolean).join(' '),
-    norm: s => String(s || '').toLowerCase().trim(),
-  };
+  const GS = (() => {
+    const norm = (v) => String(v == null ? '' : v)
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/[^a-zа-я0-9]+/g, ' ')
+      .trim();
+    const words = (q) => norm(q).split(' ').filter(Boolean);
+    /** 0 — не подходит; 2 — все слова нашлись; 3 — ещё и с начала строки. */
+    function score(text, list) {
+      if (!list.length) return 0;
+      const hay = norm(text);
+      if (!hay) return 0;
+      for (const w of list) if (!hay.includes(w)) return 0;
+      return list.every(w => hay.startsWith(w)) ? 3 : 2;
+    }
+    return {
+      norm, words, score,
+      // «Четыре» должно находить «Четыре Лапы», а не всё, где есть буква «р»
+      placeText: (p, label) => [p.name, p.address, p.metro, p.district, p.note, label, p.chain]
+        .filter(Boolean).join(' '),
+      /* Что человек ищет в первую очередь: название, адрес, район, заметку.
+         Метро и сеть — подсказка, а не повод поставить клинику на «Парк
+         культуры» первым результатом по слову «парк». */
+      primaryText: (p, label) => [p.name, p.address, p.district, p.note, label]
+        .filter(Boolean).join(' '),
+      secondaryText: (p) => [p.metro, p.chain].filter(Boolean).join(' '),
+      toxinText: (t) => [t.name, (t.aliases || []).join(' '), t.group].filter(Boolean).join(' '),
+    };
+  })();
   let toxQuery = '';
   function guideQuery() { return toxQuery.trim(); }
   /* Синонимы: по-русски ищут «выгул», «площадка», «собачья площадка»,
@@ -3112,9 +3172,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       : '';
     return GS.placeText(p, label) + ' ' + (TYPE_SYNONYMS[kind] || '') + extra;
   }
+  /* 0 — не подходит, 2 и 3 — совпало по названию/адресу, 1 — только по
+     метро или сети (такие результаты идут после «настоящих»). */
   function matchPlaceEx(p, w, label) {
     if (!w.length) return 1;
-    return GS.score(placeSearchText(p, label), w);
+    const lab = label || PLACE_LABEL[p.type] || '';
+    const extra = placeSearchText(p, lab);
+    const primary = GS.score(GS.primaryText(p, lab) + ' ' + extra, w);
+    if (primary > 0) return primary;
+    return GS.score(GS.secondaryText(p), w) > 0 ? 1 : 0;
   }
   function renderGuide() {
     renderToxins();
@@ -3123,8 +3189,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     renderFirstAid();
     renderScope();
   }
-  /* Сколько нашлось в каждом разделе. Видно сразу, не листая вкладки:
-     «Сокольники» — 4 в местах и 0 в токсинах. */
+  /* Сколько нашлось в каждом разделе. Числа стоят прямо в подписях вкладок —
+     отдельного ряда со счётчиками нет: он дублировал вкладки и занимал строку. */
   const SCOPE_TABS = [
     ['toxins', 'Токсины'], ['clinics', 'Клиники'], ['places', 'Места'], ['firstaid', 'Помощь']
   ];
@@ -3141,19 +3207,18 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     return counts;
   }
   function renderScope() {
-    const box = $('#search-scope');
-    if (!box) return;
     const q = guideQuery();
-    box.classList.toggle('hidden', !q);
     const hint = $('#search-hint');
     if (hint) hint.classList.toggle('hidden', !!q);
-    if (!q) { box.innerHTML = ''; return; }
-    const c = countFinds();
-    const active = ($('#guide-tabs .seg.active') || {}).dataset;
-    box.innerHTML = SCOPE_TABS.map(([k, label]) =>
-      `<button class="seg${active && active.gtab === k ? ' active' : ''}${c[k] ? '' : ' empty'}" data-gscope="${k}">${label} ${c[k]}</button>`
-    ).join('');
-    $$('#search-scope .seg').forEach(b => b.addEventListener('click', () => switchGuideTab(b.dataset.gscope)));
+    const c = q ? countFinds() : null;
+    $$('#guide-tabs .seg').forEach((b) => {
+      const k = b.dataset.gtab;
+      const label = (SCOPE_TABS.find(x => x[0] === k) || [, k])[1];
+      b.classList.toggle('empty', !!(c && !c[k]));
+      b.innerHTML = c
+        ? `${label} <span class="tab-n">${c[k]}</span>`
+        : label;
+    });
   }
   function renderToxins() {
     const w = GS.words(guideQuery());
@@ -3194,8 +3259,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       const cur = ($('#guide-tabs .seg.active') || {}).dataset;
       const c = countFinds();
       if (cur && !c[cur.gtab]) {
-        const hit = SCOPE_TABS.find(([k]) => c[k]);
-        if (hit) switchGuideTab(hit[0]);
+        // переходим туда, где результатов больше: «парк» — это 42 места, а не
+        // две клиники на метро «Парк культуры»
+        const best = SCOPE_TABS.reduce((acc, [k]) => (c[k] > (acc ? c[acc] : 0) ? k : acc), null);
+        if (best) switchGuideTab(best);
       }
     }
   });
@@ -3208,6 +3275,13 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     renderScope();
   }
   $$('#guide-tabs .seg').forEach(s => s.addEventListener('click', () => switchGuideTab(s.dataset.gtab)));
+  /* Расстояние, посчитанное для списка, показываем и в карточке «Подробнее»:
+     openPlace() получает объект без _d, если его не подставить. */
+  let cardDist = new Map();
+  function openPlaceWithDist(p) {
+    if (!p) return;
+    openPlace(cardDist.has(p.id) ? { ...p, _d: cardDist.get(p.id) } : p);
+  }
   function placeCard(p, extra) {
     const kind = p.kind || p.type || 'park';
     const tel = (p.phone || '').replace(/[^+\d]/g, '');
@@ -3217,7 +3291,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
           <div class="place-head">
             <span class="place-kind"><span class="place-tag ${kind}">${PLACE_LABEL[kind] || 'Место'}</span></span>
             <b>${p.name}</b>
-            <p>${p.address}${p.metro ? ' · ' + p.metro : (p.district ? ' · ' + p.district : '')}${p._d != null ? ' · ' + distLabel(p._d) : ''}</p>
+            <p>${p.address}${p.metro ? ' · ' + p.metro : (p.district && !String(p.address || '').includes(p.district) ? ' · ' + p.district : '')}</p>
+            ${p._d != null ? `<p class="place-dist">${distLabel(p._d)} <span>по прямой</span></p>` : ''}
             <p class="clinic-note">${p.note || ''}${kind === 'dogpark' ? ' · ' + (p.fenced ? 'огорожено' : 'открытая зона') + (p.lighting ? ', с освещением' : '') : ''}</p>
           </div>
           <span class="place-tag ${kind} hours">${p.round ? '24/7' : (p.open || 'круглосуточно')}</span>
@@ -3240,7 +3315,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }));
     $$(root + ' [data-place-open]').forEach(b => b.addEventListener('click', () => {
       const p = allPlaces().find(x => x.id === b.dataset.placeOpen);
-      if (p) openPlace(p);
+      if (p) openPlaceWithDist(p);
     }));
   }
   /* Сортировка по расстоянию от пользователя (без геолокации — от демо-района).
@@ -3251,9 +3326,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       .map(p => ({ ...p, _d: M.metersBetween(from.lat, from.lng, p.lat, p.lng) }))
       .sort((a, b) => a._d - b._d);
   }
+  /* Примерное расстояние: «≈ 470 м» / «≈ 1,3 км». Точность намеренная:
+     считается по прямой между зоной пользователя и адресом, а не по дорогам. */
   function distLabel(m) {
-    if (!isFinite(m)) return '';
-    return m < 950 ? Math.round(m / 10) * 10 + ' м' : (Math.round(m / 100) / 10).toString().replace('.', ',') + ' км';
+    if (!isFinite(m) || m < 0) return '';
+    if (m < 100) return 'рядом';
+    return '≈ ' + (m < 950
+      ? Math.round(m / 10) * 10 + ' м'
+      : (Math.round(m / 100) / 10).toString().replace('.', ',') + ' км');
   }
   /*
    * Отфильтровать по поиску и отсортировать. Приоритет — расстояние:
@@ -3263,14 +3343,21 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
    */
   function searched(list, w, label) {
     if (!w.length) return byDistance(list);
-    const hit = list.filter(p => matchPlaceEx(p, w, label || PLACE_LABEL[p.type] || '') > 0);
-    return byDistance(hit);
+    const scored = list
+      .map(p => ({ p, s: matchPlaceEx(p, w, label || PLACE_LABEL[p.type] || '') }))
+      .filter(x => x.s > 0);
+    const sorted = byDistance(scored.map(x => x.p));
+    // метро-совпадения не вытесняют реальные результаты, но остаются в конце
+    const weak = new Set(scored.filter(x => x.s === 1).map(x => x.p.id));
+    return sorted.sort((a, b) => Number(weak.has(a.id)) - Number(weak.has(b.id)) || a._d - b._d);
   }
   function renderClinics() {
     const w = GS.words(guideQuery());
     const near = byDistance(localClinics());
     const net = byDistance(chainVets());
-    const all = searched(near.concat(net), w, 'ветклиника');
+    // «Белый Клык · Пресня» есть и в подборке рядом, и в сетях — одна карточка
+    const all = searched(uniqPlaces(near.concat(net)), w, 'ветклиника');
+    cardDist = new Map(all.map(p => [p.id, p._d]));
     if (w.length) {
       $('#clinic-list').innerHTML = all.length
         ? '<p class="list-title">Найдено · ' + all.length + '</p>' + all.map(c => placeCard(c)).join('')
@@ -3279,10 +3366,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
       return;
     }
+    const uniqNear = uniqPlaces(near.concat(net));
+    cardDist = new Map(uniqNear.map(p => [p.id, p._d]));
+    const nearIds = new Set(uniqPlaces(near).map(p => p.id));
+    const nearList = uniqNear.filter(c => nearIds.has(c.id));
+    const netList = uniqNear.filter(c => !nearIds.has(c.id));
     $('#clinic-list').innerHTML =
-      near.map(c => placeCard(c)).join('') +
-      (net.length ? '<p class="list-title">Сети и клиники по Москве · ' + net.length + '</p>' : '') +
-      net.map(c => placeCard(c)).join('');
+      nearList.map(c => placeCard(c)).join('') +
+      (netList.length ? '<p class="list-title">Сети и клиники по Москве · ' + netList.length + '</p>' : '') +
+      netList.map(c => placeCard(c)).join('');
     bindPlaceCards('#clinic-list');
     $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
   }
@@ -3293,6 +3385,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       // поиск по всему разделу: магазины, груминг, парки, площадки
       const pool = uniqPlaces(localPlaces().concat(chainShops(), dogAreas(), cityParks()));
       const hit = searched(pool, w, '');
+      cardDist = new Map(hit.map(p => [p.id, p._d]));
       $('#place-list').innerHTML = hit.length
         ? '<p class="list-title">Найдено · ' + hit.length + '</p>' + hit.slice(0, 80).map(p => placeCard(p)).join('')
         : '<p class="empty-note">Ничего не нашли. Попробуйте «парк», «площадка», «выгул» или район.</p>';
@@ -3308,6 +3401,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const near = byDistance(all.filter(p => (p.chain ? 1 : 0) === 0));
     const net = byDistance(all.filter(p => !!p.chain));
     const dogNear = byDistance(dogs).slice(0, placeTab === 'dogpark' ? 60 : 12);
+    cardDist = new Map(near.concat(net, dogNear).map(p => [p.id, p._d]));
     let html = '';
     if (dogNear.length) {
       html += '<p class="list-title">Площадки для выгула · ' + dogNear.length + '</p>' + dogNear.map(p => placeCard(p)).join('');
@@ -3337,6 +3431,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       <div class="place-rows">
         <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || (PLACE.district || 'район рядом')}</small></div></div>
         <div class="place-row"><svg><use href="#i-clock"/></svg><div><b>${p.open || 'уточняется'}</b><small>часы работы</small></div></div>
+        ${p._d != null ? `<div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${distLabel(p._d)}</b><small>примерно, по прямой от вас</small></div></div>` : ''}
         ${p.phone ? `<div class="place-row"><svg><use href="#i-phone"/></svg><div><b>${p.phone}</b><small>телефон</small></div></div>` : ''}
         ${kind === 'dogpark' ? `<div class="place-row"><svg><use href="#i-shield"/></svg><div><b>${p.fenced ? 'Огороженная площадка' : 'Открытая зона'}</b><small>${p.lighting ? 'есть освещение' : 'без освещения'}${p.size ? ' · ' + p.size : ''}</small></div></div>` : ''}
         ${p.note ? `<p class="place-note">${p.note}</p>` : ''}

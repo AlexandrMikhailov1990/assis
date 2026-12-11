@@ -438,12 +438,16 @@ async function pushProbe(base, ownerId, cookieClient) {
     const appJs = await fetch(`http://127.0.0.1:${PORT}/app.js`);
     const appText = await appJs.text();
     ok(appJs.status === 200 && /Хвост Рядом/.test(appText) && !/^<!doctype html>/i.test(appText.trim()), 'app.js отдаётся как скрипт, а не как index.html', appText.slice(0, 30));
-    // поиск по справочнику и данные о парках/площадках
-    for (const f of ['guide-search.js', 'data.js']) {
+    // поиск по справочнику живёт в app.js, данные о парках — в data.js
+    for (const f of ['app.js', 'data.js']) {
       const r = await fetch(`http://127.0.0.1:${PORT}/${f}`);
       const txt = await r.text();
       ok(r.status === 200 && !/^<!doctype html>/i.test(txt.trim()), `${f} отдаётся как скрипт`, txt.slice(0, 30));
-      if (f === 'guide-search.js') ok(/TailGuideSearch/.test(txt), 'guide-search.js содержит поиск по справочнику');
+      if (f === 'app.js') {
+        ok(/const GS = /.test(txt) && /function countFinds/.test(txt), 'app.js содержит поиск по справочнику');
+        ok(!/TailGuideSearch/.test(txt), 'поиск не зависит от отдельного файла (нечего не догрузить)');
+        ok(/function distLabel/.test(txt) && /≈ /.test(txt), 'расстояние выводится подписью «≈ …»');
+      }
       if (f === 'data.js') {
         ok(/CITY_PARKS/.test(txt), 'data.js содержит парки Москвы');
         ok(/CITY_DOG_AREAS/.test(txt), 'data.js содержит площадки для выгула по Москве');
