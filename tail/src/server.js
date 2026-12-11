@@ -37,7 +37,13 @@ app.use('/api', router);
 
 const root = path.join(__dirname, '..');
 app.use(express.static(root, {
-  setHeaders: (res) => res.setHeader('Service-Worker-Allowed', '/'),
+  setHeaders: (res, filePath) => {
+    res.setHeader('Service-Worker-Allowed', '/');
+    // Страницы не кэшируем: раньше /admin.html отдавал index.html, и этот
+    // ответ успевал осесть в кэше браузера/прокси. После исправления старый
+    // «карта вместо панели» прилетал именно из кэша.
+    if (/\.html$/i.test(filePath)) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  },
   extensions: ['html'],
 }));
 
@@ -50,6 +56,7 @@ app.get('/{*splat}', (req, res, next) => {
     res.status(404).type('text/plain').send('Not found: ' + req.path);
     return;
   }
+  res.setHeader('Cache-Control', 'no-cache, must-revalidate');
   res.sendFile(path.join(root, 'index.html'), (err) => { if (err) next(err); });
 });
 
