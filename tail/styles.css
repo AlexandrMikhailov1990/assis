@@ -1490,6 +1490,30 @@ body.admin-body.adm-noscroll { overflow: hidden; }
 .adm-kv span { flex: 0 0 42%; font-size: 10.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
 .adm-kv b { flex: 1 1 auto; font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 
+/* Получатели рассылки: список ников с чекбоксами — «кому именно уйдёт» */
+.adm-recipients { border: 1px solid var(--line); border-radius: 14px; background: #FBFAF6; padding: 9px 10px; }
+.adm-recipients-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.adm-recipients-head b { font-size: 10.5px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.adm-recipients-head input {
+  flex: 1 1 auto; max-width: 180px; padding: 6px 9px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--card); font: inherit; font-size: 11.5px; font-weight: 600; color: var(--ink);
+}
+.adm-recipients-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; }
+.adm-mini { padding: 4px 8px; border-radius: 9px; background: #EFEBE0; color: var(--ink-2); font-size: 10.5px; font-weight: 800; }
+.adm-mini:active { transform: scale(.97); }
+.adm-recipients-sum { margin-left: auto; font-size: 10.5px; font-weight: 800; color: var(--muted); text-align: right; }
+.adm-recipients-sum.on { color: var(--green); }
+.adm-recipients-list { margin-top: 7px; max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; -webkit-overflow-scrolling: touch; }
+.adm-rcp {
+  display: flex; align-items: baseline; gap: 7px; padding: 7px 8px; border-radius: 10px;
+  background: var(--card); border: 1px solid var(--line); cursor: pointer; flex-wrap: wrap;
+}
+.adm-rcp.on { background: var(--green-soft); border-color: #C8E0D2; }
+.adm-rcp input { accent-color: var(--green); flex: 0 0 auto; margin-top: 1px; }
+.adm-rcp-nick { font-size: 12px; font-weight: 800; overflow-wrap: anywhere; }
+.adm-rcp-meta { flex: 1 1 auto; font-size: 10px; font-weight: 600; color: var(--muted); text-align: right; }
+.adm-rcp.on .adm-rcp-meta { color: var(--green-deep); }
+
 .adm-stat-btn { text-align: left; font: inherit; cursor: pointer; }
 .adm-stat-btn:active { transform: scale(.99); }
 

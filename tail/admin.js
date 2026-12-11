@@ -533,24 +533,112 @@
   /* ---------- рассылка ---------- */
 
   let bcState = null;
+  // Отмеченные получатели: id аккаунтов. Храним отдельно от отрисованного
+  // списка, чтобы галочки не терялись при поиске и смене фильтра.
+  const bcSelected = new Set();
 
-  function bcReach() {
-    if (!bcState) return;
-    const aud = $('#adm-bc-audience').value;
-    const a = bcState.audience[aud] || { owners: 0, devices: 0 };
-    const reach = a.owners ? a.devices : 0;
-    $('#adm-bc-reach').textContent = aud === 'active7'
-      ? `активные за 7 дней: ${a.owners} ${plural(a.owners, 'аккаунт', 'аккаунта', 'аккаунтов')}`
-      : `${a.owners} ${plural(a.owners, 'аккаунт', 'аккаунта', 'аккаунтов')} с пушами`;
-    if (!reach) $('#adm-bc-status').textContent = 'некуда';
+  function bcPeople() {
+    return (bcState && bcState.recipients) || [];
+  }
+
+  function bcSelectedRows() {
+    const byId = new Map(bcPeople().map((r) => [Number(r.id), r]));
+    return [...bcSelected].map((id) => byId.get(id)).filter(Boolean);
+  }
+
+  /** Итог выбора: сколько человек и устройств получит уведомление. */
+  function bcSummary() {
+    const rows = bcSelectedRows();
+    const devices = rows.reduce((n, r) => n + Number(r.devices || 0), 0);
+    const sum = $('#adm-bc-sum');
+    if (!rows.length) {
+      sum.textContent = 'никого не выбрано';
+      sum.classList.remove('on');
+    } else {
+      sum.textContent = `уйдёт ${rows.length} ${plural(rows.length, 'человеку', 'человекам', 'человекам')} · ${devices} ${plural(devices, 'устройство', 'устройства', 'устройств')}`;
+      sum.classList.add('on');
+    }
+    const nicks = rows.slice(0, 6).map((r) => '@' + r.nick).join(', ');
+    $('#adm-bc-reach').textContent = rows.length
+      ? (rows.length > 6 ? nicks + ' и ещё ' + (rows.length - 6) : nicks)
+      : 'выберите получателей';
+    $('#adm-bc-status').textContent = rows.length ? String(rows.length) : '';
+    return { rows, devices };
+  }
+
+  /** Список получателей с чекбоксами — «на какие ники уйдёт». */
+  function renderBcPeople() {
+    const box = $('#adm-bc-people');
+    const rows = bcPeople();
+    if (!rows.length) {
+      box.innerHTML = '<p class="empty-note">Некому отправлять: нет подписок на пуши'
+        + (bcState && bcState.q ? ' по этому поиску' : '') + '.</p>';
+      bcSummary();
+      return;
+    }
+    box.innerHTML = rows.map((r) => {
+      const on = bcSelected.has(Number(r.id));
+      const badges = [
+        r.devices > 1 ? `${r.devices} устр.` : '1 устр.',
+        r.last_seen_at ? 'был(а) ' + when(r.last_seen_at) : 'ни разу не заходил(а)',
+        r.no_consent ? 'нет согласия' : '',
+        r.deleting ? 'удаляется' : '',
+        r.privacy === 'friends' ? 'приватный' : '',
+      ].filter(Boolean);
+      return `<label class="adm-rcp${on ? ' on' : ''}">
+        <input type="checkbox" data-rcp="${Number(r.id)}"${on ? ' checked' : ''}>
+        <span class="adm-rcp-nick">@${esc(r.nick)}</span>
+        <span class="adm-rcp-meta">${esc(badges.join(' · '))}</span>
+      </label>`;
+    }).join('');
+    box.querySelectorAll('[data-rcp]').forEach((cb) => cb.addEventListener('change', () => {
+      const id = Number(cb.dataset.rcp);
+      if (cb.checked) bcSelected.add(id); else bcSelected.delete(id);
+      cb.closest('.adm-rcp').classList.toggle('on', cb.checked);
+      bcSummary();
+      bcValidate();
+    }));
+    bcSummary();
+    bcValidate();
+  }
+
+  /** Смена фильтра/поиска: список перерисовывается, галочки сохраняются. */
+  async function reloadBcPeople({ keep = true } = {}) {
+    const filter = $('#adm-bc-audience').value || 'all';
+    const q = $('#adm-bc-search').value.trim();
+    try {
+      const state = await API.adminBroadcastState({
+        filter: filter === 'none' ? 'all' : filter,
+        q,
+      });
+      bcState = state;
+      // «Выбрать всех» из фильтра: по умолчанию отмечаем именно тех, кого видно
+      if (!keep) { /* выбор не трогаем */ }
+      renderBcPeople();
+    } catch (e) {
+      $('#adm-bc-people').innerHTML = `<p class="empty-note">Не удалось получить список: ${esc(e.message || 'ошибка сети')}</p>`;
+    }
   }
 
   function bcValidate() {
     const ok = $('#adm-bc-confirm').checked
       && $('#adm-bc-body').value.trim().length > 0
-      && bcState && bcState.enabled
-      && !bcState.blocked;
+      && bcSelected.size > 0
+      && bcState && bcState.enabled;
     $('#adm-bc-send').disabled = !ok;
+  }
+
+  /** Подпись «кому» для истории: аудитория или перечень отмеченных ников. */
+  function audienceLabel(audience) {
+    if (!audience) return '—';
+    if (audience.startsWith('owners:')) {
+      const rest = audience.slice(7);
+      const num = /^\d+/.exec(rest);
+      return 'выбрано ' + (num ? num[0] + ' чел.' : 'вручную') + (rest.slice(num ? num[0].length : 0));
+    }
+    if (audience === 'active7') return 'активные за 7 дней';
+    if (audience === 'silent') return 'ни разу не заходили';
+    return 'все с подпиской';
   }
 
   function renderBroadcast(state) {
@@ -562,7 +650,7 @@
     } else {
       sub.textContent = `Пауза между рассылками — ${Math.round(state.min_interval_sec / 60)} мин, длина — до ${state.max_chars} символов.`;
     }
-    bcReach();
+    renderBcPeople();
     const hist = $('#adm-bc-history');
     hist.innerHTML = state.history.length
       ? state.history.map((b) => `
@@ -572,7 +660,7 @@
             <time>${esc(when(b.created_at))}</time>
           </div>
           <p class="adm-sub">${esc(b.body)}</p>
-          <p class="adm-sub">${b.audience === 'active7' ? 'активные за 7 дней' : 'все с подпиской'} ·
+          <p class="adm-sub">${esc(audienceLabel(b.audience))} ·
             доставлено ${b.sent_ok} из ${b.devices} устройств
             ${b.sent_fail ? ` · <span class="adm-warn">${b.sent_fail} ошибок</span>` : ''}
             · ${b.recipients} ${plural(b.recipients, 'человек', 'человека', 'человек')}</p>
@@ -586,7 +674,7 @@
         ['Заголовок', b.title],
         ['Текст', b.body],
         ['Ссылка при открытии', b.url || './'],
-        ['Кому', b.audience === 'active7' ? 'активные за 7 дней' : 'все с подпиской'],
+        ['Кому', audienceLabel(b.audience)],
         ['Отправил', b.actor_nick || '—'],
         ['Когда', when(b.created_at)],
         ['Устройств', String(b.devices)],
@@ -619,7 +707,10 @@
 
   async function loadBroadcast() {
     try {
-      renderBroadcast(await API.adminBroadcastState());
+      renderBroadcast(await API.adminBroadcastState({
+        filter: $('#adm-bc-audience').value === 'none' ? 'all' : ($('#adm-bc-audience').value || 'all'),
+        q: $('#adm-bc-search').value.trim(),
+      }));
     } catch (e) {
       $('#adm-bc-note').textContent = 'Не удалось получить состояние рассылки: ' + (e.message || 'ошибка сети');
     }
@@ -752,17 +843,48 @@
     bcValidate();
   });
   $('#adm-bc-confirm').addEventListener('change', bcValidate);
-  $('#adm-bc-audience').addEventListener('change', bcReach);
+
+  // «Быстрый выбор»: не отправляет, а отмечает галочки — что видно в счётчике
+  $('#adm-bc-audience').addEventListener('change', async (e) => {
+    const mode = e.target.value;
+    await reloadBcPeople();
+    if (mode === 'none') {
+      bcSelected.clear();
+    } else {
+      bcPeople().forEach((r) => bcSelected.add(Number(r.id)));
+    }
+    renderBcPeople();
+    e.target.value = 'all';
+  });
+  $('#adm-bc-all').addEventListener('click', () => {
+    bcPeople().forEach((r) => bcSelected.add(Number(r.id)));
+    renderBcPeople();
+  });
+  $('#adm-bc-none').addEventListener('click', () => {
+    bcSelected.clear();
+    renderBcPeople();
+  });
+  let bcSearchTimer = 0;
+  $('#adm-bc-search').addEventListener('input', () => {
+    clearTimeout(bcSearchTimer);
+    bcSearchTimer = setTimeout(() => reloadBcPeople(), 250);
+  });
   $('#adm-bc-send').addEventListener('click', async () => {
     const btn = $('#adm-bc-send');
+    const chosen = bcSelectedRows();
+    const devices = chosen.reduce((n, r) => n + Number(r.devices || 0), 0);
     const payload = {
       title: $('#adm-bc-title').value.trim(),
       body: $('#adm-bc-body').value.trim(),
       url: $('#adm-bc-url').value.trim() || './',
-      audience: $('#adm-bc-audience').value,
+      owners: chosen.map((r) => Number(r.id)),
       confirm: 'SEND',
     };
-    if (!confirm(`Отправить «${payload.body.slice(0, 60)}…» на пуши? Отменить будет нельзя.`)) return;
+    // В подтверждении — имена, а не «N человек»: промахнуться невозможно
+    const nicks = chosen.map((r) => '@' + r.nick);
+    const list = nicks.length > 12 ? nicks.slice(0, 12).join(', ') + ` и ещё ${nicks.length - 12}` : nicks.join(', ');
+    const ask = `Уйдёт ${chosen.length} ${plural(chosen.length, 'человеку', 'человекам', 'человекам')} (${devices} ${plural(devices, 'устройство', 'устройства', 'устройств')}):\n\n${list}\n\nТекст: «${payload.body.slice(0, 80)}»\n\nОтменить будет нельзя.`;
+    if (!confirm(ask)) return;
     btn.disabled = true;
     $('#adm-bc-note').textContent = 'Отправляем…';
     try {
@@ -772,6 +894,7 @@
       $('#adm-bc-title').value = '';
       $('#adm-bc-left').textContent = '0';
       $('#adm-bc-confirm').checked = false;
+      bcSelected.clear();
       await loadBroadcast();
       await refreshExtras();
       await loadAudit();

@@ -83,14 +83,32 @@
           </label>
           <div class="adm-field-row">
             <label class="adm-field">
-              <span>Кому</span>
+              <span>Быстрый выбор</span>
               <select id="adm-bc-audience">
                 <option value="all">все с подпиской</option>
                 <option value="active7">заходили за 7 дней</option>
+                <option value="silent">ни разу не заходили</option>
+                <option value="friends">приватный режим</option>
+                <option value="none">снять все галочки</option>
               </select>
             </label>
             <div class="adm-bc-reach" id="adm-bc-reach">—</div>
           </div>
+
+          <!-- Получатели по никам: видно, кому именно уйдёт уведомление -->
+          <div class="adm-recipients">
+            <div class="adm-recipients-head">
+              <b>Получатели</b>
+              <input id="adm-bc-search" type="search" placeholder="поиск по нику" autocomplete="off">
+            </div>
+            <div class="adm-recipients-actions">
+              <button class="adm-mini" id="adm-bc-all">Выбрать всех</button>
+              <button class="adm-mini" id="adm-bc-none">Снять все</button>
+              <span class="adm-recipients-sum" id="adm-bc-sum">никого не выбрано</span>
+            </div>
+            <div class="adm-recipients-list" id="adm-bc-people"></div>
+          </div>
+
           <label class="adm-consent-line">
             <input type="checkbox" id="adm-bc-confirm">
             <span>Понимаю, что уведомление увидят реальные люди</span>
