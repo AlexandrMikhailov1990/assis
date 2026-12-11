@@ -2122,7 +2122,79 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   /* ================= переписки ================= */
   let chatThread = null;      // { id, peer, my_pet }
   let chatLastId = 0;
-  let chatBusy = false;
+  /*
+   * Исходящие сообщения. Раньше на время отправки стоял общий флаг chatBusy,
+   * и пока первое сообщение летело до сервера (в метро это секунды), второе
+   * молча игнорировалось — при этом поле ввода уже было очищено, и текст
+   * пропадал. Теперь сообщение сразу появляется в ленте с пометкой
+   * «отправляется» и отправляется в фоне; ошибка оставляет плашку «Повторить».
+   */
+  let outSeq = 0;
+  let chatSending = 0;        // сколько сообщений сейчас в пути
+
+  /** Сколько сейчас времени в коротком виде — для плашки «отправляется». */
+  function shortTime(d) {
+    const x = d || new Date();
+    return String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0');
+  }
+
+  /** Плашка под полем ввода: «отправляется» / «не отправлено». */
+  function chatStatus(text, kind) {
+    const el = $('#chat-status');
+    if (!el) return;
+    if (!text) { el.textContent = ''; el.classList.add('hidden'); el.className = 'chat-status hidden'; return; }
+    el.textContent = text;
+    el.className = 'chat-status on' + (kind ? ' ' + kind : '');
+  }
+
+  /**
+   * Найти в ленте неотправленную плашку с тем же текстом. Нужна, чтобы после
+   * ответа сервера не появлялся дубль: сообщение уже висит с пометкой.
+   */
+  function pickPending(log, text, sticker) {
+    // сообщения из API помечены data-server — их самих не подбираем
+    const all = [...log.querySelectorAll('.msg.me:not([data-server])')];
+    for (let i = all.length - 1; i >= 0; i -= 1) {
+      const el = all[i];
+      if ((el.dataset.text || '') !== text) continue;
+      if (!!el.dataset.sticker !== !!sticker) continue;
+      return el;
+    }
+    return null;
+  }
+
+  /** Нарисовать исходящее сообщение (сразу, до ответа сервера). */
+  function paintOutgoing(text, sticker, el) {
+    const node = el || document.createElement('div');
+    node.className = 'msg me' + (sticker ? ' sticker' : '');
+    node.innerHTML = sticker ? text : `${escapeHTML(text)}<span class="msg-time">${shortTime()} · отправляется</span>`;
+    if (el) return node;
+    const log = $('#chat-log');
+    const empty = log.querySelector('.chat-empty');
+    if (empty) empty.remove();
+    log.appendChild(node);
+    log.scrollTop = log.scrollHeight;
+    return node;
+  }
+
+  /** Сообщение ушло: убираем пометку «отправляется». */
+  function markOutgoingSent(el) {
+    if (!el) return;
+    // запоминаем, что это сообщение уже подтверждено сервером
+    el.dataset.sent = '1';
+    el.classList.remove('pending');
+    const t = el.querySelector('.msg-time');
+    if (t && /отправляется/.test(t.textContent)) t.textContent = shortTime();
+  }
+
+  function markOutgoingFailed(el) {
+    if (!el) return;
+    el.classList.remove('pending');
+    el.classList.add('failed');
+    const t = el.querySelector('.msg-time');
+    if (t) t.textContent = shortTime() + ' · не отправлено';
+    chatStatus('Не удалось отправить — нажмите «Повторить» под сообщением', 'err');
+  }
 
   const READ_KEY = 'tail-read-v1';
   function readMarks() { try { return JSON.parse(localStorage.getItem(READ_KEY)) || {}; } catch { return {}; } }
@@ -2262,6 +2334,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     closeAllModals();
     chatThread = { id: threadId, peer: null, my_pet: null };
     chatLastId = 0;
+    chatSending = 0;
+    chatStatus('');
     $('#chat-log').innerHTML = '<p class="chat-empty">Загружаем переписку…</p>';
     $('#chat-sub').textContent = 'рядом';
     $('#chat-note').textContent = API.isDemo ? 'Демо-режим: переписка хранится только в этом браузере.' : 'Сообщения хранятся на сервере 90 дней. Жалоба — в меню чата.';
@@ -2300,7 +2374,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       }
       msgs.forEach(m => {
         chatLastId = Math.max(chatLastId, m.id);
+        // своё сообщение уже нарисовано плашкой при отправке («отправляется» или
+        // «не отправлено») — не дублируем его, а только снимаем пометку
+        if (m.from_me) {
+          const pending = pickPending(log, m.text, !!m.sticker);
+          if (pending) { markOutgoingSent(pending); return; }
+        }
         const el = document.createElement('div');
+        el.dataset.server = '1';
         el.className = 'msg ' + (m.from_me ? 'me' : 'them') + (m.sticker ? ' sticker' : '');
         const t = new Date(m.created_at);
         el.innerHTML = m.sticker ? m.text : `${escapeHTML(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
@@ -2323,15 +2404,58 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
 
   function sendChat(text, sticker) {
-    if (!chatThread || chatBusy) return;
+    if (!chatThread) return;
     const value = String(text || '').trim();
     if (!value) return;
-    chatBusy = true;
-    API.send(chatThread.id, value, sticker)
-      .then(() => loadThread(false))
-      .catch(err => toast(err.message || 'Не отправлено', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }))
-      .finally(() => { chatBusy = false; });
+    const threadId = chatThread.id;
+    // сразу рисуем сообщение: человек видит, что оно принято, до ответа сервера
+    const node = paintOutgoing(value, sticker);
+    node.classList.add('pending');
+    node.dataset.text = value;
+    node.dataset.sticker = sticker ? '1' : '';
+    deliverMessage(threadId, value, sticker, node);
   }
+
+  /** Отправка одного сообщения с повтором и понятной ошибкой. */
+  function deliverMessage(threadId, value, sticker, node) {
+    const seq = ++outSeq;
+    chatSending += 1;
+    chatStatus('отправляется…');
+    API.send(threadId, value, sticker)
+      .then(() => {
+        markOutgoingSent(node);
+        if (seq === outSeq) chatStatus('');
+        // подтягиваем ответы собеседника, но не сбрасываем ленту
+        if (chatThread && chatThread.id === threadId) loadThread(false);
+      })
+      .catch(err => {
+        const status = err && err.status;
+        const msg = status === 429 ? 'Слишком много сообщений — подождите минуту'
+          : status === 403 ? 'Нет доступа к переписке'
+            : 'Не отправлено — проверьте связь';
+        markOutgoingFailed(node);
+        chatStatus(msg + ' · нажмите на сообщение, чтобы повторить', 'err');
+        if (status !== 429) toast(msg, { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
+      })
+      .finally(() => {
+        chatSending = Math.max(0, chatSending - 1);
+        if (chatSending === 0 && $('#chat-status') && !$('#chat-status').classList.contains('err')) chatStatus('');
+      });
+  }
+
+  /* Повтор неотправленного: тап по плашке «не отправлено». */
+  document.addEventListener('click', (e) => {
+    const msg = e.target && e.target.closest ? e.target.closest('.msg.failed') : null;
+    if (!msg || !chatThread) return;
+    const text = msg.dataset.text || '';
+    const sticker = !!msg.dataset.sticker;
+    msg.classList.remove('failed');
+    msg.classList.add('pending');
+    const t = msg.querySelector('.msg-time');
+    if (t) t.textContent = shortTime() + ' · отправляется';
+    chatStatus('отправляется…');
+    deliverMessage(chatThread.id, text, sticker, msg);
+  });
 
   function startChatPolling() {
     stopChatPolling();
@@ -2501,7 +2625,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!input) return;
     const keepInView = () => {
       const log = $('#chat-log');
-      if (log) log.scrollTop = log.scrollHeight;
+      // Высота меняется после пересчёта карточки: прокручиваем ленту к низу
+      // ещё раз в следующем кадре, иначе scrollTop упирается в старое значение
+      // и последнее сообщение остаётся за кадром.
+      const pin = () => { if (log) log.scrollTop = log.scrollHeight; };
+      pin();
+      requestAnimationFrame(pin);
+      setTimeout(pin, 80);
+      setTimeout(pin, 320);
       // iOS Safari подкручивает всю страницу к полю — возвращаем её на место
       const card = document.querySelector('#modal-chat .modal-card');
       if (card) card.scrollTop = 0;
@@ -2516,14 +2647,27 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         if (document.querySelector('#modal-chat.on')) keepInView();
       });
     }
+    // лента должна оставаться у последнего сообщения и при смене размера карточки
+    const log = $('#chat-log');
+    if (log && 'ResizeObserver' in window) {
+      let raf = 0;
+      new ResizeObserver(() => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(() => { if (document.querySelector('#modal-chat.on')) log.scrollTop = log.scrollHeight; });
+      }).observe(log);
+    }
   })();
 
   $('#chat-form').addEventListener('submit', e => {
     e.preventDefault();
     const input = $('#chat-text');
     const val = input.value;
+    if (!val.trim()) return;
+    // поле очищаем только когда сообщение уже нарисовано в ленте
+    if (!chatThread) { toast('Откройте переписку, чтобы написать', { icon: 'send', kind: 'warn', stack: '#toast-stack-nearby' }); return; }
     input.value = '';
     sendChat(val, false);
+    input.focus();   // клавиатура не должна закрываться после отправки
   });
   $('#btn-threads').addEventListener('click', openThreads);
   $('#btn-chat-menu').addEventListener('click', () => {
