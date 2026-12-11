@@ -285,7 +285,8 @@ function createOsm(db) {
         const near = housesNear.length ? OSM.nearAddress(p, housesNear) : null;
         if (!near) return p;
         approxHit += 1;
-        return { ...p, address: near.address, addrApprox: true, addrDist: near.distance };
+        // расстояние до дома нужно только для отладки — наружу не отдаём
+        return { ...p, address: near.address, addrApprox: true };
       });
       /* Частичный ответ (какой-то тип не успел) кэшируем ненадолго: иначе
          «клиники не пришли» висело бы в справочнике неделю — ровно так и

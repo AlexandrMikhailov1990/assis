@@ -800,7 +800,7 @@
         .map((p) => {
           if (!/^адрес не указан/.test(p.address) || !near.length) return p;
           const hit = OSM.nearAddress(p, near);
-          return hit ? { ...p, address: hit.address, addrApprox: true, addrDist: hit.distance } : p;
+          return hit ? { ...p, address: hit.address, addrApprox: true } : p;
         });
       if (parsed.length && !missing.length) placesCache.write(cell, parsed);
       return { places: parsed, available: true, cached: false, partial: !!missing.length, missing };
