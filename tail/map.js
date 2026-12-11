@@ -44,6 +44,32 @@
     lngLeft: B.lngLeft - 0.072, lngRight: B.lngRight + 0.072
   };
 
+  /* Схема района рисуется только для Москвы: кварталы, река и парки зашиты
+     в координатах Хамовников. Для других городов схема была бы вымыслом —
+     там сразу показываем подложку OSM, а при её отсутствии простую сетку. */
+  const isMoscow = (lat, lng) => lat > 55.45 && lat < 56.05 && lng > 37.1 && lng < 38.0;
+
+  /* Заглушка вместо схемы чужого города: сетка улиц без привязки к месту,
+     честно подписанная как схема, а не карта. */
+  function drawGrid(ctx, w, h, view) {
+    ctx.fillStyle = '#EFEBE0';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(21,36,29,.07)';
+    ctx.lineWidth = 1;
+    const step = Math.max(28, 64 * (view.zoom || 1));
+    for (let x = ((w / 2) % step) - step; x < w + step; x += step) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    }
+    for (let y = ((h / 2) % step) - step; y < h + step; y += step) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(123,135,127,.55)';
+    ctx.font = '600 11px ' + EMOJI_FONT;
+    ctx.textAlign = 'center';
+    ctx.fillText('Схема без привязки к адресу — включите интернет для карты', w / 2, h - 16);
+    ctx.textAlign = 'left';
+  }
+
   const CITY = (() => {
     const rnd = mulberry32(1987);
     const blocks = [];
@@ -838,6 +864,11 @@
       ctx.clearRect(0, 0, w, h);
       return;
     }
+    // схема кварталов есть только для Москвы, для остальной страны — сетка
+    if (!isMoscow(view.center.lat, view.center.lng)) {
+      drawGrid(ctx, w, h, view);
+      return;
+    }
     ctx.fillStyle = '#EFEBE0';
     ctx.fillRect(0, 0, w, h);
 
@@ -935,5 +966,5 @@
     ctx.restore();
   }
 
-  window.TailMap = { MapView, metersBetween, hexA, roundRect, drawBase, CITY, TILES, lngToWorldX, latToWorldY };
+  window.TailMap = { MapView, metersBetween, hexA, roundRect, drawBase, CITY, TILES, lngToWorldX, latToWorldY, isMoscow };
 })();
