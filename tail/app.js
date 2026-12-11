@@ -1559,6 +1559,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }
 
     $('#acc-nick-label').textContent = '@' + relay.owner.nick;
+    // панель владельца видна только аккаунту с ролью admin (сервер отдаёт роль в /me)
+    const admLink = $('#acc-admin');
+    if (admLink) admLink.classList.toggle('hidden', relay.owner.role !== 'admin');
     $('#acc-mode').textContent = API.isDemo ? 'демо-режим · данные в браузере' : 'аккаунт на сервере · сообщения доступны с других устройств';
     accPetId = currentAccPetId();
     const active = serverPet(accPetId);

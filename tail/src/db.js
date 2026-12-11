@@ -186,6 +186,11 @@ ensureColumn('pets', 'health_json', 'TEXT');
 // приватность аккаунта: 'public' — находят поиском и видят в «рядом»,
 // 'friends' — видят только друзья, в поиске и «рядом» не показываемся
 ensureColumn('owners', 'privacy', "TEXT NOT NULL DEFAULT 'public'");
+// роль владельца приложения: обычный пользователь или администратор (панель /admin).
+// Роль выдаётся только вручную в базе (см. tail/README.md), через API её не поднять.
+ensureColumn('owners', 'role', "TEXT NOT NULL DEFAULT 'user'");
+// разбор жалобы: когда её закрыли (NULL — ещё в очереди модерации)
+ensureColumn('reports', 'resolved_at', 'TEXT');
 // когда владелец последний раз смотрел приложение (для «гуляет рядом» у друзей)
 ensureColumn('blocks', 'blocked_owner', 'INTEGER');
 // уникальность пары «владелец — заблокированный человек»: повторное нажатие
