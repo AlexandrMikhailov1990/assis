@@ -2335,6 +2335,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     chatThread = { id: threadId, peer: null, my_pet: null };
     chatLastId = 0;
     chatSending = 0;
+    chatLoadAgain = false;
     chatStatus('');
     $('#chat-log').innerHTML = '<p class="chat-empty">Загружаем переписку…</p>';
     $('#chat-sub').textContent = 'рядом';
@@ -2355,12 +2356,29 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#chat-sub').textContent = [peer.breed, peer.note].filter(Boolean).join(' · ') || 'гуляет рядом';
   }
 
+  /*
+   * Загрузка ленты. Запросы идут строго по одному: курсор «последнее id»
+   * читается в момент запроса, и два параллельных запроса с одинаковым
+   * курсором приносили одни и те же сообщения — в переписке появлялись
+   * дубли. Если во время запроса попросили обновление, оно выполнится сразу
+   * после текущего (и с уже сдвинутым курсором).
+   */
+  let chatLoadBusy = false;
+  let chatLoadAgain = false;
   function loadThread(initial) {
     if (!chatThread) return Promise.resolve();
+    if (chatLoadBusy) {
+      // повтор обязателен, если пришёл запрос на полную перезагрузку ленты
+      chatLoadAgain = chatLoadAgain || !!initial;
+      return Promise.resolve();
+    }
+    chatLoadBusy = true;
     const id = chatThread.id;
     const token = relay.token;
-    return API.thread(id, initial ? 0 : chatLastId).then(res => {
+    const after = initial ? 0 : chatLastId;
+    return API.thread(id, after).then(res => {
       if (token !== relay.token) return;
+      if (!chatThread || chatThread.id !== id) return;   // чат уже другой
       chatThread.peer = res.thread.peer;
       chatThread.my_pet = res.thread.my_pet;
       paintChatHeader();
@@ -2374,14 +2392,21 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       }
       msgs.forEach(m => {
         chatLastId = Math.max(chatLastId, m.id);
+        // уже нарисовано? (ответ на отправку пришёл раньше этого запроса)
+        if (log.querySelector('.msg[data-mid="' + m.id + '"]')) return;
         // своё сообщение уже нарисовано плашкой при отправке («отправляется» или
         // «не отправлено») — не дублируем его, а только снимаем пометку
         if (m.from_me) {
           const pending = pickPending(log, m.text, !!m.sticker);
-          if (pending) { markOutgoingSent(pending); return; }
+          if (pending) {
+            pending.dataset.mid = String(m.id);
+            markOutgoingSent(pending);
+            return;
+          }
         }
         const el = document.createElement('div');
         el.dataset.server = '1';
+        el.dataset.mid = String(m.id);
         el.className = 'msg ' + (m.from_me ? 'me' : 'them') + (m.sticker ? ' sticker' : '');
         const t = new Date(m.created_at);
         el.innerHTML = m.sticker ? m.text : `${escapeHTML(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
@@ -2400,6 +2425,12 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       }
     }).catch(err => {
       if (initial) $('#chat-log').innerHTML = `<p class="chat-empty">${escapeHTML(err.message || 'Переписка недоступна')}</p>`;
+    }).finally(() => {
+      chatLoadBusy = false;
+      if (chatLoadAgain) {
+        chatLoadAgain = false;
+        if (chatThread && chatThread.id === id) loadThread(false);
+      }
     });
   }
 
