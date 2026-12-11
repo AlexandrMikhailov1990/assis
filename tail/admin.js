@@ -142,11 +142,52 @@
         </p>
         ${!r.resolved_at ? `<p class="adm-hint">Смотреть переписку — в базе: <code>SELECT * FROM messages WHERE thread_id = ${Number(r.thread_id) || 0} ORDER BY id</code></p>` : ''}
         <div class="adm-actions">
+          <button class="btn-ghost" data-report-view="${Number(r.id)}">Подробнее</button>
           ${r.resolved_at
             ? `<button class="btn-ghost" data-report="${Number(r.id)}" data-open="1">Вернуть в очередь</button>`
             : `<button class="btn-primary" data-report="${Number(r.id)}">Разобрана</button>`}
         </div>
       </div>`).join('');
+
+    // «Подробнее»: отдельный экран с полным контекстом жалобы
+    box.querySelectorAll('[data-report-view]').forEach((btn) => btn.addEventListener('click', () => {
+      const r = list.find((x) => Number(x.id) === Number(btn.dataset.reportView));
+      if (!r) return;
+      const rows = [
+        ['Причина', REASONS[r.reason] || r.reason],
+        ['Статус', r.resolved_at ? 'разобрана ' + when(r.resolved_at) : 'в очереди'],
+        ['Пожаловался', r.reporter_nick || '—'],
+        ['На питомца', r.pet_name || '—'],
+        ['Диалог', '#' + (r.thread_id || '—')],
+        ['Сообщений в диалоге', String(r.thread_messages)],
+        ['Жалоб на этот диалог', String(r.same_thread || 1)],
+        ['Когда', when(r.created_at)],
+      ];
+      openSheet('Жалоба #' + r.id, `
+        <div class="adm-kv">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+        <p class="adm-hint">Тексты сообщений панель не показывает. Если для решения нужен контекст — откройте диалог в базе: <code>SELECT * FROM messages WHERE thread_id = ${Number(r.thread_id) || 0} ORDER BY id</code></p>
+        <div class="adm-actions">
+          ${r.resolved_at
+            ? `<button class="btn-ghost" data-sheet-act="reopen">Вернуть в очередь</button>`
+            : `<button class="btn-primary" data-sheet-act="resolve">Разобрана</button>`}
+        </div>
+        <p class="micro" id="adm-one-note">Решение попадает в журнал владельца.</p>
+      `);
+      const body = $('#adm-sheet-body');
+      body.querySelectorAll('[data-sheet-act]').forEach((b) => b.addEventListener('click', async () => {
+        const open = b.dataset.sheetAct === 'reopen';
+        const note = open ? '' : (prompt('Что сделали? (необязательно)', '') || '');
+        b.disabled = true;
+        try {
+          await API.adminResolveReport(r.id, { open, note });
+          closeSheet();
+          load();
+        } catch (e) {
+          b.disabled = false;
+          const n = $('#adm-one-note'); if (n) n.textContent = 'Не получилось: ' + (e.message || 'ошибка');
+        }
+      }));
+    }));
 
     // решение по жалобе фиксируется в базе и попадает в журнал владельца
     box.querySelectorAll('[data-report]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -177,20 +218,41 @@
           <time>${esc(when(t.last_at || t.created_at))}</time>
         </div>
         <p class="adm-sub">${esc(t.pet_a_name)} и ${esc(t.pet_b_name)} · ${t.messages} ${plural(t.messages, 'сообщение', 'сообщения', 'сообщений')}</p>
+        <div class="adm-actions">
+          <button class="btn-ghost" data-thread-view="${Number(t.id)}">Подробнее</button>
+        </div>
       </div>`).join('');
+
+    box.querySelectorAll('[data-thread-view]').forEach((btn) => btn.addEventListener('click', () => {
+      const t = list.find((x) => Number(x.id) === Number(btn.dataset.threadView));
+      if (!t) return;
+      const rows = [
+        ['Диалог', '#' + t.id],
+        ['Участники', `${t.owner_a_nick} (${t.pet_a_name}) ↔ ${t.owner_b_nick} (${t.pet_b_name})`],
+        ['Сообщений', String(t.messages) + (t.last_id ? ', последнее #' + t.last_id : '')],
+        ['Начат', when(t.created_at)],
+        ['Последнее', t.last_at ? when(t.last_at) : '—'],
+      ];
+      openSheet('Переписка #' + t.id, `
+        <div class="adm-kv">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+        <p class="adm-hint">Тексты не выгружаются. Пометки прочтения и число сообщений — в базе: <code>SELECT * FROM messages WHERE thread_id = ${Number(t.id)} ORDER BY id</code></p>
+      `);
+    }));
   }
 
   function renderOwners(list) {
-    $('#adm-owners').innerHTML = list.length
+    const box = $('#adm-owners');
+    box.innerHTML = list.length
       ? list.map((o) => `
-        <div class="adm-row compact">
+        <button class="adm-row compact adm-row-btn" data-owner="${Number(o.id)}">
           <div class="adm-row-top">
             <b>${esc(o.nick)}${o.admin ? ' <span class="adm-tag role">владелец</span>' : ''}</b>
             <time>${esc(when(o.created_at))}</time>
           </div>
           <p class="adm-sub">${o.pets} ${plural(o.pets, 'питомец', 'питомца', 'питомцев')}${o.delete_requested_at ? ' · <span class="adm-warn">удаляется</span>' : ''}${o.last_seen_at ? ` · был(а) ${esc(when(o.last_seen_at))}` : ' · ни разу не заходил(а)'}</p>
-        </div>`).join('')
+        </button>`).join('')
       : '<p class="empty-note">Аккаунтов нет.</p>';
+    box.querySelectorAll('[data-owner]').forEach((row) => row.addEventListener('click', () => openOwner(Number(row.dataset.owner))));
   }
 
   function renderBlocks(list) {
@@ -229,9 +291,11 @@
       stat('За 7 дней', a.active_7d, pct(a.active_7d, a.total) + ' от всех'),
       stat('За 30 дней', a.active_30d, pct(a.active_30d, a.total) + ' от всех'),
       stat('Спят > 30 дней', a.sleeping, 'не заходили давно', a.sleeping ? 'warn' : ''),
-      stat('Ни разу не заходили', a.silent, 'зарегистрировался и ушёл', a.silent ? 'warn' : ''),
+      `<button class="adm-stat${a.silent ? ' warn' : ''} adm-stat-btn" data-jump-filter="silent"><b>${a.silent}</b><span>Ни разу не заходили</span><small>зарегистрировался и ушёл · открыть</small></button>`,
       stat('Сообщений сегодня', m.today.messages, 'новые за сутки'),
-      stat('Без согласия на ПДн', m.consent.missing, `из ${m.consent.total} аккаунтов`, m.consent.missing ? 'warn' : ''),
+      `<button class="adm-stat${m.consent.missing ? ' warn' : ''} adm-stat-btn" data-jump-filter="noconsent">
+        <b>${m.consent.missing}</b><span>Без согласия на ПДн</span><small>из ${m.consent.total} · открыть список</small>
+      </button>`,
     ].join('');
   }
 
@@ -294,12 +358,40 @@
    * вмешательство»: активность, питомцы, с кем переписывается (без текстов)
    * и три безопасных действия с записью в журнал.
    */
+  /* ---- проваливание: экран поверх панели ---- */
+
+  // Историю ведём сами: «Назад» браузера и системный жест должны закрывать
+  // экран, а не выбрасывать из панели. Плюс это позволяет ссылаться на
+  // карточку (#owner=12) — удобно, когда разбираешь случай в другой вкладке.
+  let sheetOpen = false;
+  function openSheet(title, html) {
+    $('#adm-sheet-title').textContent = title;
+    $('#adm-sheet-body').innerHTML = html;
+    $('#adm-sheet').classList.remove('hidden');
+    document.body.classList.add('adm-noscroll');
+    if (!sheetOpen) {
+      sheetOpen = true;
+      history.pushState({ admSheet: true }, '');
+    }
+    $('#adm-sheet').scrollTop = 0;
+  }
+  function closeSheet(fromHistory) {
+    if (!sheetOpen && $('#adm-sheet').classList.contains('hidden')) return;
+    $('#adm-sheet').classList.add('hidden');
+    document.body.classList.remove('adm-noscroll');
+    sheetOpen = false;
+    if (/^#owner=\d+$/.test(location.hash || '')) {
+      try { history.replaceState({}, '', location.pathname + location.search); } catch { /* не критично */ }
+    }
+    if (!fromHistory) {
+      try { history.back(); } catch { /* нет истории — просто закрыли */ }
+    }
+  }
+  window.addEventListener('popstate', () => { if (sheetOpen) closeSheet(true); });
+
   async function openOwner(id) {
-    const card = $('#adm-card-one');
-    card.classList.remove('hidden');
-    $('#adm-one-title').textContent = 'Загрузка…';
-    $('#adm-one-body').innerHTML = '<p class="empty-note">Загружаем карточку…</p>';
-    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    $('#adm-sheet-title').textContent = 'Загрузка…';
+    openSheet('Загрузка…', '<p class="empty-note">Загружаем карточку…</p>');
     try {
       const [data, audit] = await Promise.all([API.adminOwner(id), API.adminAudit(20)]);
       const o = data.owner;
@@ -309,8 +401,10 @@
         o.delete_requested_at ? '<span class="adm-tag open">просил удалить</span>' : '',
         o.privacy === 'friends' ? '<span class="adm-tag done">приватный</span>' : '',
       ].filter(Boolean).join(' ');
-      $('#adm-one-title').textContent = '@' + o.nick;
-      $('#adm-one-body').innerHTML = `
+      $('#adm-sheet-title').textContent = '@' + o.nick;
+      // ссылку на карточку можно скопировать и переслать: #owner=12
+      try { history.replaceState({ admSheet: true, owner: o.id }, '', '#owner=' + o.id); } catch { /* не критично */ }
+      $('#adm-sheet-body').innerHTML = `
         <div class="adm-stats">
           ${stat('Аккаунт с', new Date(o.created_at).toLocaleDateString('ru-RU'), o.admin ? 'роль владельца' : 'обычный')}
           ${stat('Был(а)', o.last_seen_at ? when(o.last_seen_at) : 'никогда', `${o.sessions} ${plural(o.sessions, 'сессия', 'сессии', 'сессий')}`)}
@@ -330,10 +424,10 @@
 
         <h3 class="adm-h3">Переписки (без текстов)</h3>
         <div class="adm-list">${data.threads.length ? data.threads.map((t) => `
-          <div class="adm-row compact">
+          <button class="adm-row compact adm-row-btn" data-card-thread="${Number(t.id)}">
             <div class="adm-row-top"><b>#${t.id} · с ${esc(t.peer_nick)} (${esc(t.peer_pet)})</b><time>${esc(when(t.last_at || t.created_at))}</time></div>
             <p class="adm-sub">${t.messages} ${plural(t.messages, 'сообщение', 'сообщения', 'сообщений')}</p>
-          </div>`).join('') : '<p class="empty-note">Переписок нет.</p>'}</div>
+          </button>`).join('') : '<p class="empty-note">Переписок нет.</p>'}</div>
 
         <h3 class="adm-h3">Действия</h3>
         <div class="adm-actions">
@@ -353,7 +447,14 @@
           </div>`).join('') || '<p class="empty-note">Пока ничего не делали.</p>'}</div>
       `;
 
-      card.querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', async () => {
+      // из карточки можно провалиться глубже — в конкретную переписку
+      $('#adm-sheet-body').querySelectorAll('[data-card-thread]').forEach((row) => row.addEventListener('click', () => {
+        const t = data.threads.find((x) => Number(x.id) === Number(row.dataset.cardThread));
+        if (!t) return;
+        openThreadSheet(t, o);
+      }));
+
+      $('#adm-sheet-body').querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', async () => {
         const act = btn.dataset.act;
         const labels = { consent: 'зафиксировать согласие', logout: 'закрыть все сессии', grant: 'выдать роль владельца', revoke: 'снять роль владельца' };
         if (!confirm(`Точно ${labels[act]} для @${o.nick}?`)) return;
@@ -364,14 +465,44 @@
           await loadAudit();
           await loadPeople({ append: false });
         } catch (e) {
-          $('#adm-one-note').textContent = 'Не получилось: ' + (e.message || 'ошибка');
+          const note = $('#adm-one-note');
+          if (note) note.textContent = 'Не получилось: ' + (e.message || 'ошибка');
           btn.disabled = false;
         }
       }));
     } catch (e) {
-      $('#adm-one-title').textContent = 'Аккаунт';
-      $('#adm-one-body').innerHTML = `<p class="empty-note">Не удалось открыть: ${esc(e.message || 'ошибка сети')}</p>`;
+      $('#adm-sheet-title').textContent = 'Аккаунт';
+      $('#adm-sheet-body').innerHTML = `<p class="empty-note">Не удалось открыть: ${esc(e.message || 'ошибка сети')}</p>`;
     }
+  }
+
+  // клик по «тревожной» метрике — сразу список этих людей
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-jump-filter]');
+    if (!btn) return;
+    people.filter = btn.dataset.jumpFilter;
+    people.q = '';
+    $('#adm-search').value = '';
+    $$('#adm-filters .seg').forEach((x) => x.classList.toggle('active', x.dataset.filter === people.filter));
+    loadPeople({ append: false });
+    const card = document.querySelector('#adm-people');
+    const target = card && card.closest ? card.closest('.adm-card') : null;
+    if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  /** Экран переписки. Без текстов — только участники, объём и время. */
+  function openThreadSheet(t, owner) {
+    const rows = [
+      ['Диалог', '#' + t.id],
+      ['Собеседник', `${t.peer_nick} (${t.peer_pet})`],
+      ['Открыт', (owner && owner.nick ? 'аккаунтом @' + owner.nick : '—')],
+      ['Сообщений', String(t.messages)],
+      ['Последнее', t.last_at ? when(t.last_at) : '—'],
+    ];
+    openSheet('Переписка #' + t.id, `
+      <div class="adm-kv">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+      <p class="adm-hint">Тексты панель не выгружает. Если нужен контекст для решения — в базе: <code>SELECT * FROM messages WHERE thread_id = ${Number(t.id)} ORDER BY id</code></p>
+    `);
   }
 
   /* ---------- журнал ---------- */
@@ -432,9 +563,10 @@
       sub.textContent = `Пауза между рассылками — ${Math.round(state.min_interval_sec / 60)} мин, длина — до ${state.max_chars} символов.`;
     }
     bcReach();
-    $('#adm-bc-history').innerHTML = state.history.length
+    const hist = $('#adm-bc-history');
+    hist.innerHTML = state.history.length
       ? state.history.map((b) => `
-        <div class="adm-row compact">
+        <button class="adm-row compact adm-row-btn" data-broadcast="${Number(b.id)}">
           <div class="adm-row-top">
             <b>${esc(b.title)}</b>
             <time>${esc(when(b.created_at))}</time>
@@ -444,8 +576,44 @@
             доставлено ${b.sent_ok} из ${b.devices} устройств
             ${b.sent_fail ? ` · <span class="adm-warn">${b.sent_fail} ошибок</span>` : ''}
             · ${b.recipients} ${plural(b.recipients, 'человек', 'человека', 'человек')}</p>
-        </div>`).join('')
+        </button>`).join('')
       : '<p class="empty-note">Рассылок ещё не было.</p>';
+
+    hist.querySelectorAll('[data-broadcast]').forEach((row) => row.addEventListener('click', () => {
+      const b = state.history.find((x) => Number(x.id) === Number(row.dataset.broadcast));
+      if (!b) return;
+      const rows = [
+        ['Заголовок', b.title],
+        ['Текст', b.body],
+        ['Ссылка при открытии', b.url || './'],
+        ['Кому', b.audience === 'active7' ? 'активные за 7 дней' : 'все с подпиской'],
+        ['Отправил', b.actor_nick || '—'],
+        ['Когда', when(b.created_at)],
+        ['Устройств', String(b.devices)],
+        ['Доставлено', `${b.sent_ok} (${b.devices ? Math.round((b.sent_ok / b.devices) * 100) : 0}%)`],
+        ['Ошибок', String(b.sent_fail)],
+        ['Получателей', `${b.recipients} ${plural(b.recipients, 'человек', 'человека', 'человек')}`],
+      ];
+      openSheet('Рассылка #' + b.id, `
+        <div class="adm-kv">${rows.map(([k, v]) => `<div><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+        <p class="adm-hint">Мёртвые подписки (404/410 от push-сервиса) удаляются автоматически — поэтому следующие рассылки точнее.</p>
+        <div class="adm-actions">
+          <button class="btn-ghost" data-repeat="${Number(b.id)}">Повторить текст</button>
+        </div>
+      `);
+      const rep = document.querySelector('[data-repeat]');
+      if (rep) rep.addEventListener('click', () => {
+        $('#adm-bc-title').value = b.title;
+        $('#adm-bc-body').value = b.body;
+        $('#adm-bc-url').value = b.url || './';
+        $('#adm-bc-left').textContent = String(b.body.length);
+        $('#adm-bc-confirm').checked = false;
+        bcValidate();
+        closeSheet();
+        const card = document.getElementById('adm-bc-card');
+        if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }));
     bcValidate();
   }
 
@@ -496,6 +664,10 @@
       $('#adm-updated').textContent = 'обновлено ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
       // новые блоки не должны ронять основные цифры, если один из них отвалится
       await Promise.all([refreshExtras(), loadPeople({ append: false }), loadBroadcast(), loadAudit()]);
+      // прямая ссылка на карточку: #owner=12 — удобно, когда разбираешь случай
+      // в другой вкладке или пересылаешь коллеге конкретного человека
+      const deep = /^#owner=(\d+)$/.exec(location.hash || '');
+      if (deep && !sheetOpen) openOwner(Number(deep[1]));
       $('#adm-error').classList.add('hidden');
     } catch (e) {
       if (e && e.status === 401) {
@@ -558,6 +730,12 @@
     const val = e.target.value.trim();
     searchTimer = setTimeout(() => {
       people.q = val;
+      // ищем по всей базе, а не внутри выбранного фильтра: иначе «нет
+      // результатов» выглядит как «такого человека нет», хотя он есть
+      if (val && people.filter !== 'all') {
+        people.filter = 'all';
+        $$('#adm-filters .seg').forEach((x) => x.classList.toggle('active', x.dataset.filter === 'all'));
+      }
       loadPeople({ append: false });
     }, 250);
   });
@@ -566,7 +744,7 @@
     const row = e.target.closest('[data-owner]');
     if (row) openOwner(Number(row.dataset.owner));
   });
-  $('#adm-one-close').addEventListener('click', () => $('#adm-card-one').classList.add('hidden'));
+  $('#adm-sheet-back').addEventListener('click', () => closeSheet());
 
   // рассылка: счётчик символов, подтверждение и отправка
   $('#adm-bc-body').addEventListener('input', (e) => {

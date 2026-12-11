@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node scripts/test-api.js"
+    "test": "node scripts/test-api.js",
+    "test:ui": "node scripts/test-admin-ui.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
@@ -17,5 +18,8 @@
   "engines": {
     "node": ">=22"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "jsdom": "^26.0.0"
+  }
 }

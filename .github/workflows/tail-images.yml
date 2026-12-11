@@ -31,8 +31,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --omit=dev
+      - run: npm ci
       - run: node scripts/test-api.js
+      # интерфейс панели в настоящем DOM: скролл и «проваливание» в детали
+      # нельзя проверить ответами API, а ломаются они тихо
+      - run: node scripts/test-admin-ui.js
       - name: Собрать отдельный образ
         run: docker build -t tail-nearby:test .
       # Dockerfile копирует интерфейс поимённым списком: забытый файл не ломает
