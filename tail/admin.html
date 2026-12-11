@@ -121,13 +121,7 @@
         <button class="btn-ghost wide hidden" id="adm-people-more">Показать ещё</button>
       </section>
 
-      <section class="adm-card hidden" id="adm-card-one">
-        <div class="adm-card-head">
-          <h2 id="adm-one-title">Аккаунт</h2>
-          <button class="btn-ghost" id="adm-one-close">Закрыть</button>
-        </div>
-        <div id="adm-one-body"></div>
-      </section>
+
 
       <section class="adm-card">
         <div class="adm-card-head">
@@ -179,6 +173,22 @@
       </p>
     </main>
   </div>
+
+  <!-- Проваливание: отдельный экран поверх панели.
+       Раньше карточка была блоком внизу страницы, и до неё надо было
+       докручивать — на телефоне это выглядело как «ничего не открылось». -->
+  <section class="adm-sheet hidden" id="adm-sheet" role="dialog" aria-modal="true" aria-labelledby="adm-sheet-title">
+    <div class="adm-sheet-inner">
+      <header class="adm-sheet-head">
+        <button class="adm-back" id="adm-sheet-back" aria-label="Назад">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Назад</span>
+        </button>
+        <h2 id="adm-sheet-title">Аккаунт</h2>
+      </header>
+      <div id="adm-sheet-body"></div>
+    </div>
+  </section>
 
   <script src="api.js"></script>
   <script src="admin.js"></script>

@@ -1,0 +1,194 @@
+/*
+ * Проверка интерфейса панели владельца (/admin.html) в настоящем DOM.
+ *
+ *   node scripts/test-admin-ui.js
+ *
+ * Зачем отдельно от test-api.js: тот проверяет только API, а самые обидные
+ * поломки панели были именно в интерфейсе — «страница не скроллится» и
+ * «клик по человеку ничего не открывает». Это нельзя увидеть в ответах
+ * сервера, зато видно в jsdom: он выполняет настоящие admin.js и api.js
+ * против живого сервера и проверяет, что происходит на экране.
+ *
+ * jsdom — зависимость только для разработки (devDependencies), в образ не
+ * попадает: без неё скрипт честно говорит «пропущено», а не падает.
+ */
+'use strict';
+
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const PARENT = path.join(__dirname, '..');
+const TAIL = fs.existsSync(path.join(PARENT, 'tail', 'src', 'server.js')) ? path.join(PARENT, 'tail') : PARENT;
+
+let JSDOM;
+let VirtualConsole;
+try {
+  ({ JSDOM, VirtualConsole } = require('jsdom'));
+} catch {
+  console.log('jsdom не установлен — проверка интерфейса пропущена (npm i -D jsdom)');
+  process.exit(0);
+}
+
+const PORT = 4050 + Math.floor(Math.random() * 40);
+const BASE = `http://127.0.0.1:${PORT}`;
+const DB = path.join(os.tmpdir(), `tail-ui-${process.pid}.db`);
+
+let failures = 0;
+function ok(cond, label, extra) {
+  if (cond) return console.log('  ✓', label);
+  failures += 1;
+  console.log('  ✗', label, extra === undefined ? '' : JSON.stringify(extra));
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function login(nick, pass) {
+  const res = await fetch(BASE + '/api/tail/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nick, password: pass }),
+  });
+  return (res.headers.getSetCookie() || []).map((c) => c.split(';')[0]).join('; ');
+}
+
+(async () => {
+  const server = spawn(process.execPath, [path.join(TAIL, 'src', 'server.js')], {
+    cwd: TAIL,
+    env: Object.assign({}, process.env, {
+      PORT: String(PORT),
+      TAIL_DB_PATH: DB,
+      TAIL_SECURE_COOKIE: '0',
+      TRUST_PROXY_HOPS: '0',
+      TAIL_OSM_ENDPOINTS: 'off',
+      // владелец создаётся переменной: панель должна работать «из коробки»
+      TAIL_ADMIN_SETUP: 'boss:пароль12345',
+    }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  server.stdout.on('data', (d) => { log += d; });
+  server.stderr.on('data', (d) => { log += d; });
+
+  const stop = () => { try { server.kill('SIGKILL'); } catch {} };
+  process.on('exit', () => { stop(); try { fs.rmSync(DB, { force: true }); } catch {} });
+
+  try {
+    let up = false;
+    for (let i = 0; i < 100; i++) {
+      try { if ((await fetch(BASE + '/api/health')).ok) { up = true; break; } } catch { /* ещё стартует */ }
+      await wait(100);
+    }
+    if (!up) throw new Error('сервер не поднялся: ' + log.slice(-500));
+
+    console.log('Интерфейс панели владельца (jsdom)');
+    const cookie = await login('boss', 'пароль12345');
+    // пара обычных аккаунтов и одна жалоба: проверяем и списки, и проваливание
+    for (const nick of ['anya', 'petya']) {
+      await fetch(BASE + '/api/tail/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ nick, password: 'пароль12345', consent: true, pet: { name: 'Пёс' } }),
+      });
+    }
+    const Database = require('better-sqlite3');
+    const raw = new Database(DB);
+    const anyaId = raw.prepare("SELECT id FROM owners WHERE nick = 'anya'").get().id;
+    raw.prepare("INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, NULL, NULL, 'spam')").run(anyaId);
+    raw.close();
+
+    const html = await (await fetch(BASE + '/admin.html')).text();
+    const errors = [];
+    const vc = new VirtualConsole();
+    vc.on('jsdomError', (e) => errors.push(String(e.message || e)));
+
+    const dom = new JSDOM(html, {
+      url: BASE + '/admin.html',
+      runScripts: 'outside-only',
+      virtualConsole: vc,
+      pretendToBeVisual: true,
+    });
+    const { window } = dom;
+    // jsdom не умеет cookie-jar как браузер — подставляем сессию владельца
+    window.fetch = (url, opts = {}) => fetch(new URL(url, BASE).href, {
+      ...opts,
+      headers: { ...(opts.headers || {}), Cookie: cookie },
+    });
+    window.history.pushState = (s) => { window.__pushed = (window.__pushed || 0) + 1; };
+    window.history.replaceState = (s, t, u) => { window.__replaced = u || ''; };
+    window.confirm = () => true;
+    window.prompt = () => 'проверено';
+    window.scrollTo = () => {};
+    window.Element.prototype.scrollIntoView = function stubbed() {};
+
+    for (const src of ['api.js', 'admin.js']) {
+      window.eval(await (await fetch(`${BASE}/${src}`)).text());
+    }
+    await wait(700);
+
+    const $ = (s) => window.document.querySelector(s);
+    const $$ = (s) => [...window.document.querySelectorAll(s)];
+
+    ok(!$('#adm-body').classList.contains('hidden'), 'панель загрузила данные под владельцем');
+    ok(/\d/.test($('#adm-audience').textContent), 'раздел «Кто пользуется» заполнен');
+    ok(/\d/.test($('#adm-push').textContent), 'раздел «Пуши и доставка» заполнен');
+    ok($$('#adm-people [data-owner]').length >= 2, 'список людей отрисован', $$('#adm-people [data-owner]').length);
+    ok($('#adm-reports [data-report-view]') !== null, 'у жалобы есть «Подробнее»');
+
+    // проваливание
+    ok($('#adm-sheet').classList.contains('hidden'), 'экран деталей сначала скрыт');
+    $('#adm-people [data-owner]').click();
+    await wait(500);
+    ok(!$('#adm-sheet').classList.contains('hidden'), 'клик по человеку открывает экран деталей');
+    ok(!/Загрузка/.test($('#adm-sheet-title').textContent), 'карточка человека загрузилась', $('#adm-sheet-title').textContent);
+    ok(window.document.body.classList.contains('adm-noscroll'), 'фон не прокручивается под экраном');
+    ok($$('#adm-sheet-body [data-act]').length >= 2, 'в карточке есть действия');
+    ok(/#owner=\d+/.test(window.__replaced || ''), 'адрес карточки можно скопировать', window.__replaced);
+
+    $('#adm-sheet-back').click();
+    await wait(250);
+    ok($('#adm-sheet').classList.contains('hidden'), '«Назад» закрывает экран деталей');
+    ok(!window.document.body.classList.contains('adm-noscroll'), 'скролл фона восстановлен');
+
+    // жалоба
+    $('#adm-reports [data-report-view]').click();
+    await wait(250);
+    ok(/Жалоба/.test($('#adm-sheet-title').textContent), 'жалоба открывается отдельным экраном', $('#adm-sheet-title').textContent);
+    ok(/Причина/.test($('#adm-sheet-body').textContent), 'в жалобе видны поля');
+    $('#adm-sheet-back').click();
+    await wait(200);
+
+    // метрика-переход
+    const jump = $('#adm-audience [data-jump-filter="noconsent"]');
+    if (jump) {
+      jump.click();
+      await wait(500);
+      ok($('#adm-filters .seg.active').dataset.filter === 'noconsent', 'клик по метрике включает нужный фильтр');
+    } else {
+      ok(false, 'метрика «без согласия» кликабельна');
+    }
+
+    // поиск по нику
+    $('#adm-search').value = 'pet';
+    $('#adm-search').dispatchEvent(new window.Event('input', { bubbles: true }));
+    await wait(500);
+    const names = $$('#adm-people [data-owner] b').map((b) => b.textContent);
+    ok(names.length === 1 && /petya/.test(names[0]), 'поиск по нику сужает список', names.join(','));
+
+    ok(errors.length === 0, 'ошибок JS в панели нет', errors.join(' | ').slice(0, 200));
+
+    // скролл: CSS должен разрешать прокрутку документа панели
+    const css = await (await fetch(`${BASE}/styles.css`)).text();
+    ok(/html:has\(\.admin-body\)[\s\S]{0,200}?overflow-y:\s*auto/.test(css), 'в CSS панели скролл документа включён');
+    ok(/\.adm-sheet\s*\{[^}]*position:\s*fixed/.test(css), 'экран деталей лежит поверх страницы');
+  } catch (e) {
+    console.error('\nОшибка выполнения:', e.message);
+    failures += 1;
+  } finally {
+    stop();
+    try { fs.rmSync(DB, { force: true }); } catch {}
+    console.log(failures ? `\nПРОВАЛЕНО: ${failures}` : '\nИНТЕРФЕЙС ПАНЕЛИ В ПОРЯДКЕ');
+    if (failures) console.log(log.slice(-1200));
+    process.exit(failures ? 1 : 0);
+  }
+})().catch((e) => { console.error(e); process.exit(1); });
