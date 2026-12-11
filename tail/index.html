@@ -315,14 +315,16 @@
 
     <div class="search-box">
       <svg><use href="#i-search"/></svg>
-      <input id="toxin-search" type="search" placeholder="Виноград, шоколад, ксилит…" autocomplete="off">
+      <input id="toxin-search" type="search" placeholder="Парк, площадка, клиника, виноград…" autocomplete="off">
       <button class="search-clear hidden" id="search-clear" aria-label="Очистить"><svg><use href="#i-close"/></svg></button>
     </div>
+    <p class="search-hint" id="search-hint">Ищет по всем разделам — токсины, клиники, магазины, парки, выгул. Ближайшее первым</p>
+    <div class="search-scope hidden" id="search-scope"></div>
 
     <div class="seg-row tabs" id="guide-tabs">
       <button class="seg active" data-gtab="toxins">Токсины</button>
       <button class="seg" data-gtab="clinics">Клиники</button>
-      <button class="seg" data-gtab="places">Магазины</button>
+      <button class="seg" data-gtab="places">Места</button>
       <button class="seg" data-gtab="firstaid">Помощь</button>
     </div>
 
@@ -961,6 +963,7 @@
 
 
 <script src="data.js"></script>
+<script src="guide-search.js"></script>
 <script src="api.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>

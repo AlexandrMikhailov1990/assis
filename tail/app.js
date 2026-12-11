@@ -480,15 +480,50 @@
   function localPlaces() { return D.PLACES.map(p => ({ ...p, type: p.type || p.kind })); }
   function chainVets() { return (D.CHAIN_PLACES || []).filter(p => p.type === 'vet'); }
   function dogAreas() {
-    return (D.DOG_AREAS || []).map(a => ({
+    // свои площадки рядом с демо-районом + специализированные по всей Москве
+    return (D.DOG_AREAS || []).concat(D.CITY_DOG_AREAS || []).map(a => ({
       ...a, type: 'dogpark',
       open: a.open || 'круглосуточно',
       note: a.note || ''
     }));
   }
-  function chainShops() { return (D.CORE_SHOPS || []).concat((D.CHAIN_PLACES || []).filter(p => p.type !== 'vet')); }
-  function allPlaces() { return localClinics().concat(localPlaces(), dogAreas(), D.CHAIN_PLACES || []); }
-  function mapPlaces() { return localPlaces().concat(chainShops(), dogAreas()); }
+  /** Парки Москвы: свободный выгул и длинные маршруты. */
+  function cityParks() {
+    return (D.CITY_PARKS || []).map(p => ({ ...p, type: 'park', kind: 'park' }));
+  }
+  /* «Парк «Сокольники»» встречается и площадкой, и парком, «Ходынское поле» —
+     и в старом списке, и в новом. Склеиваем по значимой части названия,
+     оставляя запись с районом (в новых данных он заполнен). */
+  const NAME_NOISE = /^(площадка|парк|сквер|зона|отдыха|для|выгула|собак|усадьба|ландшафтный)$/;
+  function placeKey(p) {
+    const w = String(p.name || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim().split(' ')
+      .filter(x => x && !NAME_NOISE.test(x));
+    return w.join(' ') || String(p.name || '').toLowerCase();
+  }
+  function uniqPlaces(list) {
+    const byKey = new Map();
+    list.forEach(p => {
+      const k = placeKey(p);
+      const old = byKey.get(k);
+      if (!old || (!old.district && p.district)) byKey.set(k, p);
+    });
+    return [...byKey.values()];
+  }
+  function chainShops() {
+    // CORE_SHOPS — подборка «рядом», часть точек дублирует сети по Москве
+    const key = p => (p.name + '|' + (p.address || '')).toLowerCase();
+    const seen = new Set((D.CORE_SHOPS || []).map(key));
+    return (D.CORE_SHOPS || []).concat((D.CHAIN_PLACES || []).filter(p => p.type !== 'vet' && !seen.has(key(p))));
+  }
+  function allPlaces() { return localClinics().concat(localPlaces(), dogAreas(), cityParks(), D.CHAIN_PLACES || []); }
+  /* На карту попадают только объекты в пределах города: список парков и
+     площадок — по всей Москве, и без фильтра они «раздували» карту до
+     границ области. В справочнике они видны всегда (и ищутся). */
+  function onMap(p) {
+    if (!p) return false;
+    return p.lat > 55.55 && p.lat < 55.95 && p.lng > 37.3 && p.lng < 37.95;
+  }
+  function mapPlaces() { return uniqPlaces(localPlaces().concat(chainShops(), dogAreas(), cityParks())).filter(onMap); }
   function mapVets() { return localClinics().concat(chainVets()); }
   const PLACE_LABEL = {
     vet: 'Ветклиника', shop: 'Зоомагазин', grooming: 'Груминг', park: 'Парк',
@@ -597,6 +632,12 @@
     if (btn) btn.classList.toggle('on', map.placeFilter !== 'all');
     const dot = $('#filter-count');
     if (dot) dot.classList.toggle('hidden', map.placeFilter === 'all');
+    // в «Фильтрах» тоже видно, что выбран тип мест
+    const lbl = $('#place-filter-label');
+    if (lbl) {
+      const active = $$('#place-chips .chip').find(c => c.dataset.pfilter === map.placeFilter);
+      lbl.textContent = map.placeFilter === 'all' ? 'Все места' : ((active && active.textContent) || 'Все места').trim();
+    }
   }
 
   function syncSheetMetrics() {
@@ -3037,16 +3078,87 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     { title: 'Тепловой удар', steps: ['Перенесите собаку в тень или прохладное помещение.', 'Смочите живот, лапы и уши прохладной водой.', 'Давайте пить маленькими порциями.', 'В клинику — при температуре выше 40 °C или вялости.'], warn: 'Не используйте ледяную воду — возможен спазм сосудов.' },
     { title: 'Судороги', steps: ['Уберите мебель и острые предметы, не прижимайте собаку.', 'Засеките длительность приступа.', 'Погасите яркий свет и уберите громкие звуки.', 'Если приступ дольше 2 минут — экстренно в клинику.'], warn: 'Не разжимайте пасть руками и не кладите предметы между зубов.' }
   ];
+  /*
+   * Поиск по справочнику. Одно поле ищет сразу везде: токсины, клиники,
+   * магазины и груминг, парки и площадки для выгула. Места сортируются по
+   * расстоянию от пользователя (или демо-района, если геолокации нет) —
+   * ближайшее первым. Логика совпадений — в guide-search.js.
+   */
+  const GS = window.TailGuideSearch || {
+    words: q => String(q || '').toLowerCase().split(/\s+/).filter(Boolean),
+    score: () => 1,
+    placeText: p => [p.name, p.address, p.metro, p.note].filter(Boolean).join(' '),
+    toxinText: t => [t.name, (t.aliases || []).join(' ')].filter(Boolean).join(' '),
+    norm: s => String(s || '').toLowerCase().trim(),
+  };
   let toxQuery = '';
+  function guideQuery() { return toxQuery.trim(); }
+  /* Синонимы: по-русски ищут «выгул», «площадка», «собачья площадка»,
+     а в данных это тип dogpark. Подставляем слово-тип к тексту места. */
+  const TYPE_SYNONYMS = {
+    dogpark: 'площадка выгул выгула собак dogpark выгульная огороженная',
+    park: 'парк сквер лесопарк прогулка park',
+    vet: 'ветклиника клиника ветеринар вет помощь vet',
+    shop: 'магазин зоомагазин корм shop',
+    grooming: 'груминг стрижка салон grooming',
+  };
+  function placeSearchText(p, label) {
+    const kind = p.kind || p.type || '';
+    const extra = kind === 'dogpark'
+      ? (p.fenced ? ' огорожено огороженная забор' : ' открытая') + (p.lighting ? ' освещение освещение есть' : ' без освещения')
+      : '';
+    return GS.placeText(p, label) + ' ' + (TYPE_SYNONYMS[kind] || '') + extra;
+  }
+  function matchPlaceEx(p, w, label) {
+    if (!w.length) return 1;
+    return GS.score(placeSearchText(p, label), w);
+  }
   function renderGuide() {
     renderToxins();
     renderClinics();
     renderPlaces();
     renderFirstAid();
+    renderScope();
+  }
+  /* Сколько нашлось в каждом разделе. Видно сразу, не листая вкладки:
+     «Сокольники» — 4 в местах и 0 в токсинах. */
+  const SCOPE_TABS = [
+    ['toxins', 'Токсины'], ['clinics', 'Клиники'], ['places', 'Места'], ['firstaid', 'Помощь']
+  ];
+  function countFinds() {
+    const w = GS.words(guideQuery());
+    const counts = { toxins: 0, clinics: 0, places: 0, firstaid: 0 };
+    if (!w.length) return counts;
+    counts.toxins = D.TOXINS.filter(t => GS.score(GS.toxinText(t), w) > 0).length;
+    counts.clinics = localClinics().concat(chainVets())
+      .filter(p => matchPlaceEx(p, w, PLACE_LABEL[p.type] || '')).length;
+    counts.places = uniqPlaces(localPlaces().concat(chainShops(), dogAreas(), cityParks()))
+      .filter(p => matchPlaceEx(p, w, PLACE_LABEL[p.type] || '')).length;
+    counts.firstaid = FIRST_AID.filter(a => GS.score(a.title + ' ' + a.steps.join(' '), w) > 0).length;
+    return counts;
+  }
+  function renderScope() {
+    const box = $('#search-scope');
+    if (!box) return;
+    const q = guideQuery();
+    box.classList.toggle('hidden', !q);
+    const hint = $('#search-hint');
+    if (hint) hint.classList.toggle('hidden', !!q);
+    if (!q) { box.innerHTML = ''; return; }
+    const c = countFinds();
+    const active = ($('#guide-tabs .seg.active') || {}).dataset;
+    box.innerHTML = SCOPE_TABS.map(([k, label]) =>
+      `<button class="seg${active && active.gtab === k ? ' active' : ''}${c[k] ? '' : ' empty'}" data-gscope="${k}">${label} ${c[k]}</button>`
+    ).join('');
+    $$('#search-scope .seg').forEach(b => b.addEventListener('click', () => switchGuideTab(b.dataset.gscope)));
   }
   function renderToxins() {
-    const q = toxQuery.trim().toLowerCase();
-    const list = D.TOXINS.filter(t => !q || t.name.toLowerCase().includes(q) || t.aliases.some(a => a.includes(q)));
+    const w = GS.words(guideQuery());
+    const list = D.TOXINS
+      .map(t => ({ t, s: GS.score(GS.toxinText(t), w) }))
+      .filter(x => !w.length || x.s > 0)
+      .sort((a, b) => (!w.length ? 0 : b.s - a.s))
+      .map(x => x.t);
     $('#toxin-list').innerHTML = list.map(t => `
       <button class="toxin-card" data-tox="${t.id}">
         <span class="t-emoji">${t.icon}</span>
@@ -3072,27 +3184,40 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   $('#toxin-search').addEventListener('input', e => {
     toxQuery = e.target.value;
     $('#search-clear').classList.toggle('hidden', !toxQuery);
-    renderToxins();
+    // ищем по всем разделам, а не только по токсинам
+    renderGuide();
+    // если в текущем разделе пусто, а в другом есть — открываем тот, где нашлось
+    if (guideQuery()) {
+      const cur = ($('#guide-tabs .seg.active') || {}).dataset;
+      const c = countFinds();
+      if (cur && !c[cur.gtab]) {
+        const hit = SCOPE_TABS.find(([k]) => c[k]);
+        if (hit) switchGuideTab(hit[0]);
+      }
+    }
   });
   $('#search-clear').addEventListener('click', () => {
-    toxQuery = ''; $('#toxin-search').value = ''; $('#search-clear').classList.add('hidden'); renderToxins();
+    toxQuery = ''; $('#toxin-search').value = ''; $('#search-clear').classList.add('hidden'); renderGuide();
   });
-  $$('#guide-tabs .seg').forEach(s => s.addEventListener('click', () => {
-    $$('#guide-tabs .seg').forEach(x => x.classList.toggle('active', x === s));
-    ['toxins', 'clinics', 'places', 'firstaid'].forEach(p => $('#panel-' + p).classList.toggle('hidden', p !== s.dataset.gtab));
-  }));
+  function switchGuideTab(tab) {
+    $$('#guide-tabs .seg').forEach(x => x.classList.toggle('active', x.dataset.gtab === tab));
+    ['toxins', 'clinics', 'places', 'firstaid'].forEach(p => $('#panel-' + p).classList.toggle('hidden', p !== tab));
+    renderScope();
+  }
+  $$('#guide-tabs .seg').forEach(s => s.addEventListener('click', () => switchGuideTab(s.dataset.gtab)));
   function placeCard(p, extra) {
     const kind = p.kind || p.type || 'park';
     const tel = (p.phone || '').replace(/[^+\d]/g, '');
     return `
       <div class="clinic-card">
         <div class="clinic-top">
-          <div>
+          <div class="place-head">
+            <span class="place-kind"><span class="place-tag ${kind}">${PLACE_LABEL[kind] || 'Место'}</span></span>
             <b>${p.name}</b>
-            <p>${p.address}${p.metro ? ' · ' + p.metro : ''}${p._d != null ? ' · ' + distLabel(p._d) : ''}</p>
+            <p>${p.address}${p.metro ? ' · ' + p.metro : (p.district ? ' · ' + p.district : '')}${p._d != null ? ' · ' + distLabel(p._d) : ''}</p>
             <p class="clinic-note">${p.note || ''}${kind === 'dogpark' ? ' · ' + (p.fenced ? 'огорожено' : 'открытая зона') + (p.lighting ? ', с освещением' : '') : ''}</p>
           </div>
-          <span class="place-tag ${kind}">${p.round ? '24/7' : (p.open || '')}</span>
+          <span class="place-tag ${kind} hours">${p.round ? '24/7' : (p.open || 'круглосуточно')}</span>
         </div>
         <div class="clinic-actions">
           ${tel
@@ -3115,6 +3240,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (p) openPlace(p);
     }));
   }
+  /* Сортировка по расстоянию от пользователя (без геолокации — от демо-района).
+     Никаких «поднятий наверх»: ближайшее всегда первым. */
   function byDistance(list) {
     const from = (GEO.real && USER) ? USER : DEMO_USER;
     return list
@@ -3125,9 +3252,30 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!isFinite(m)) return '';
     return m < 950 ? Math.round(m / 10) * 10 + ' м' : (Math.round(m / 100) / 10).toString().replace('.', ',') + ' км';
   }
+  /*
+   * Отфильтровать по поиску и отсортировать. Приоритет — расстояние:
+   * ближайшее к пользователю первым. Точное совпадение названия поднимается
+   * наверх только среди объектов, которые и так недалеко (в пределах 1 км),
+   * иначе «Парк Горького» из центра перебивал бы парк у дома.
+   */
+  function searched(list, w, label) {
+    if (!w.length) return byDistance(list);
+    const hit = list.filter(p => matchPlaceEx(p, w, label || PLACE_LABEL[p.type] || '') > 0);
+    return byDistance(hit);
+  }
   function renderClinics() {
+    const w = GS.words(guideQuery());
     const near = byDistance(localClinics());
     const net = byDistance(chainVets());
+    const all = searched(near.concat(net), w, 'ветклиника');
+    if (w.length) {
+      $('#clinic-list').innerHTML = all.length
+        ? '<p class="list-title">Найдено · ' + all.length + '</p>' + all.map(c => placeCard(c)).join('')
+        : '<p class="empty-note">Клиник по запросу не нашли. Попробуйте «ветклиника» или название.</p>';
+      bindPlaceCards('#clinic-list');
+      $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
+      return;
+    }
     $('#clinic-list').innerHTML =
       near.map(c => placeCard(c)).join('') +
       (net.length ? '<p class="list-title">Сети и клиники по Москве · ' + net.length + '</p>' : '') +
@@ -3137,9 +3285,22 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
   let placeTab = 'all';
   function renderPlaces() {
-    const dogs = dogAreas().filter(p => placeTab === 'all' || placeTab === 'dogpark');
-    const all = localPlaces().filter(p => p.type !== 'dogpark')
-      .concat(chainShops())
+    const w = GS.words(guideQuery());
+    if (w.length) {
+      // поиск по всему разделу: магазины, груминг, парки, площадки
+      const pool = uniqPlaces(localPlaces().concat(chainShops(), dogAreas(), cityParks()));
+      const hit = searched(pool, w, '');
+      $('#place-list').innerHTML = hit.length
+        ? '<p class="list-title">Найдено · ' + hit.length + '</p>' + hit.slice(0, 80).map(p => placeCard(p)).join('')
+        : '<p class="empty-note">Ничего не нашли. Попробуйте «парк», «площадка», «выгул» или район.</p>';
+      bindPlaceCards('#place-list');
+      return;
+    }
+    // площадки-парки (у старых записей name = «Парк …») в «Парки» не попадают
+    const dogs = uniqPlaces(dogAreas()).filter(p => placeTab === 'all' || placeTab === 'dogpark')
+      .map(p => ({ ...p, type: 'dogpark' }));
+    const all = uniqPlaces(localPlaces().filter(p => p.type !== 'dogpark')
+      .concat(chainShops(), cityParks()))
       .filter(p => placeTab === 'all' || p.type === placeTab);
     const near = byDistance(all.filter(p => (p.chain ? 1 : 0) === 0));
     const net = byDistance(all.filter(p => !!p.chain));
@@ -3148,7 +3309,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (dogNear.length) {
       html += '<p class="list-title">Площадки для выгула · ' + dogNear.length + '</p>' + dogNear.map(p => placeCard(p)).join('');
     }
-    if (near.length) html += (dogNear.length ? '<p class="list-title">Рядом с вами</p>' : '') + near.map(p => placeCard(p)).join('');
+    const nearCap = near.filter(p => p.type === 'park').length ? 60 : near.length;
+    if (near.length) html += (dogNear.length ? '<p class="list-title">Рядом с вами</p>' : '') + near.slice(0, nearCap).map(p => placeCard(p)).join('');
     if (net.length) html += '<p class="list-title">Сети по Москве · ' + net.length + '</p>' + net.map(p => placeCard(p)).join('');
     $('#place-list').innerHTML = html || '<p class="empty-note">Пока нет мест в этой категории.</p>';
     bindPlaceCards('#place-list');
@@ -3193,12 +3355,18 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   });
 
   function renderFirstAid() {
-    $('#firstaid-list').innerHTML = FIRST_AID.map((f, i) => `
+    const w = GS.words(guideQuery());
+    const list = FIRST_AID
+      .map((f, i) => ({ f, i, s: GS.score(f.title + ' ' + f.steps.join(' ') + ' ' + f.warn, w) }))
+      .filter(x => !w.length || x.s > 0);
+    $('#firstaid-list').innerHTML = list.length
+      ? list.map(({ f, i }) => `
       <div class="fa-card">
         <b><span>${['⚠️', '🩹', '🕷', '🌡', '🧠'][i]}</span>${f.title}</b>
         <ol>${f.steps.map(s => `<li>${s}</li>`).join('')}</ol>
         <p class="warn-text">${f.warn}</p>
-      </div>`).join('');
+      </div>`).join('')
+      : '<p class="empty-note">В первой помощи по запросу ничего нет. Попробуйте «отравление», «клещ» или «судороги».</p>';
   }
 
   /* ---------------- настройки / офлайн ---------------- */

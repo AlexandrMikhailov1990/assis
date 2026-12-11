@@ -438,6 +438,17 @@ async function pushProbe(base, ownerId, cookieClient) {
     const appJs = await fetch(`http://127.0.0.1:${PORT}/app.js`);
     const appText = await appJs.text();
     ok(appJs.status === 200 && /Хвост Рядом/.test(appText) && !/^<!doctype html>/i.test(appText.trim()), 'app.js отдаётся как скрипт, а не как index.html', appText.slice(0, 30));
+    // поиск по справочнику и данные о парках/площадках
+    for (const f of ['guide-search.js', 'data.js']) {
+      const r = await fetch(`http://127.0.0.1:${PORT}/${f}`);
+      const txt = await r.text();
+      ok(r.status === 200 && !/^<!doctype html>/i.test(txt.trim()), `${f} отдаётся как скрипт`, txt.slice(0, 30));
+      if (f === 'guide-search.js') ok(/TailGuideSearch/.test(txt), 'guide-search.js содержит поиск по справочнику');
+      if (f === 'data.js') {
+        ok(/CITY_PARKS/.test(txt), 'data.js содержит парки Москвы');
+        ok(/CITY_DOG_AREAS/.test(txt), 'data.js содержит площадки для выгула по Москве');
+      }
+    }
     const peopleJs = await fetch(`http://127.0.0.1:${PORT}/js/people.js`);
     ok(peopleJs.status === 200, 'модуль интерфейса людей доступен');
     const notFound = await fetch(`http://127.0.0.1:${PORT}/api/unknown-endpoint`);
