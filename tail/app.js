@@ -160,17 +160,25 @@
     if (!boxes.length) return;
     const n = osmPlaces.length;
     const vets = osmPlaces.filter(p => p.type === 'vet').length;
+    const base = regionOsmPlaces().length;
     let text, cls = 'data-note osm-note';
     if (osmState.loading) {
-      text = 'Ищем клиники, магазины и площадки рядом в OpenStreetMap…';
+      text = base
+        ? `Показываем ${base} ${placesWord(base)} из сохранённого набора OpenStreetMap, ищем ещё…`
+        : 'Ищем клиники, магазины и площадки рядом в OpenStreetMap…';
     } else if (osmState.error) {
-      text = `OpenStreetMap не ответил (${osmState.error}) — показываем сохранённый каталог. Проверьте связь и обновите.`;
+      text = base
+        ? `${base} ${placesWord(base)} из сохранённого набора OpenStreetMap · живые данные сейчас не пришли, проверьте связь`
+        : `OpenStreetMap не ответил (${osmState.error}) — показываем основной каталог. Проверьте связь и обновите.`;
       cls += ' warn';
     } else if (n) {
       const tail = 'данные сообщества, уточняйте часы и адрес';
       text = GEO.real
-        ? `Ещё ${n} мест из OpenStreetMap вокруг вас, клиник ${vets} · ${tail}`
-        : `Ещё ${n} мест из OpenStreetMap в городе «${cityName()}», клиник ${vets} · ${tail}`;
+        ? `Ещё ${n} ${placesWord(n)} из OpenStreetMap вокруг вас, клиник ${vets} · ${tail}`
+        : `Ещё ${n} ${placesWord(n)} из OpenStreetMap в городе «${cityName()}», клиник ${vets} · ${tail}`;
+    } else if (base) {
+      const tail = 'данные сообщества, уточняйте часы и адрес';
+      text = `Сохранённый набор OpenStreetMap: ${base} ${placesWord(base)} в городе «${cityName()}», клиник ${regionOsmPlaces().filter(p => p.type === 'vet').length} · ${tail}`;
     } else {
       text = `Каталог городов: Москва и крупные парки страны. Клиники и магазины подтягиваются из OpenStreetMap, когда есть связь.`;
     }
@@ -179,6 +187,24 @@
   /** Места, догруженные из OSM, — в общий список справочника и карты. */
   function osmAll() {
     return osmPlaces.map(p => ({ ...p, type: p.type, src: 'osm' }));
+  }
+  /* Снимок OpenStreetMap по городам (data-regions.js): базовый набор клиник,
+     магазинов и площадок, который виден сразу, не дожидаясь живого Overpass.
+     Показываем только объекты выбранного города, иначе в Казани всплывали бы
+     клиники Питера. */
+  function regionOsmPlaces() {
+    const all = (window.TAIL_RU_OSM && window.TAIL_RU_OSM.PLACES) || [];
+    if (!all.length) return [];
+    // без геолокации — только выбранный город (в Казани не нужны клиники
+    // Питера); с геолокацией — всё, что в радиусе вокруг человека, даже если
+    // город в списке другой (приехал в Омск, а в настройках осталась Казань)
+    if (!GEO.real) {
+      const id = CITY.id;
+      return all.filter(p => p.city === id);
+    }
+    const f = originPoint();
+    const radius = originRadiusM();
+    return all.filter(p => M.metersBetween(f.lat, f.lng, p.lat, p.lng) <= radius);
   }
   function regionParks() {
     return (RU.REGION_PARKS || []).map(p => ({ ...p, type: 'park', kind: 'park', src: 'region' }));
@@ -649,7 +675,7 @@
   map.onBackground = () => { map.selectedId = null; map.draw(); };
   /* клиники + сервисные точки в одном списке */
   /* Офлайн-каталог: клиники и места Москвы из data.js + парки страны из
-     data-ru.js. Места из OpenStreetMap лежат в osmAll() и подмешиваются ниже,
+     data-ru.js. Места из OpenStreetMap лежат в osmAll() и regionOsmPlaces() и подмешиваются ниже,
      в uniqPlaces(), — так они не дублируют каталог. */
   function localClinics() { return D.CLINICS.map(c => ({ type: 'vet', ...c })); }
   function localPlaces() { return D.PLACES.map(p => ({ ...p, type: p.type || p.kind })); }
@@ -744,7 +770,7 @@
   /** Весь справочник: офлайн-каталог + парки страны + места из OSM. */
   function allPlaces() {
     return uniqPlaces(catalog(localClinics()).concat(catalog(localPlaces()), catalog(dogAreas()),
-      catalog(cityParks()), nearRegionParks(), catalog(D.CHAIN_PLACES || []), osmAll()));
+      catalog(cityParks()), nearRegionParks(), catalog(D.CHAIN_PLACES || []), osmAll().concat(regionOsmPlaces())));
   }
   /* На карту попадают только объекты рядом с точкой отсчёта: парки страны и
      догруженные из OSM места иначе раздували бы карту до границ региона.
@@ -756,10 +782,10 @@
   }
   function mapPlaces() {
     return uniqPlaces(catalog(localPlaces()).concat(catalog(chainShops()), catalog(dogAreas()),
-      catalog(cityParks()), nearRegionParks(), osmAll())).filter(onMap);
+      catalog(cityParks()), nearRegionParks(), osmAll().concat(regionOsmPlaces()))).filter(onMap);
   }
   function mapVets() {
-    return uniqPlaces(catalog(localClinics()).concat(catalog(chainVets()), osmAll().filter(p => p.type === 'vet'))).filter(onMap);
+    return uniqPlaces(catalog(localClinics()).concat(catalog(chainVets()), osmAll().concat(regionOsmPlaces()).filter(p => p.type === 'vet'))).filter(onMap);
   }
   const PLACE_LABEL = {
     vet: 'Ветклиника', shop: 'Зоомагазин', grooming: 'Груминг', park: 'Парк',
@@ -1418,6 +1444,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     openModal('modal-routes');
   }
 
+  /* «1 место», «2 места», «5 мест» — для подписей справочника */
+  function placesWord(n) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return 'мест';
+    if (b === 1) return 'место';
+    if (b >= 2 && b <= 4) return 'места';
+    return 'мест';
+  }
   /* дневник */
   function walksWord(n) {
     const a = Math.abs(n) % 100, b = a % 10;
@@ -3396,10 +3430,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const counts = { toxins: 0, clinics: 0, places: 0, firstaid: 0 };
     if (!w.length) return counts;
     counts.toxins = D.TOXINS.filter(t => GS.score(GS.toxinText(t), w) > 0).length;
-    counts.clinics = uniqPlaces(catalog(localClinics()).concat(catalog(chainVets()), osmAll().filter(p => p.type === 'vet')))
+    counts.clinics = uniqPlaces(catalog(localClinics()).concat(catalog(chainVets()), osmAll().concat(regionOsmPlaces()).filter(p => p.type === 'vet')))
       .filter(p => matchPlaceEx(p, w, PLACE_LABEL[p.type] || '')).length;
     counts.places = uniqPlaces(catalog(localPlaces()).concat(catalog(chainShops()), catalog(dogAreas()),
-      catalog(cityParks()), nearRegionParks(), osmAll()))
+      catalog(cityParks()), nearRegionParks(), osmAll().concat(regionOsmPlaces())))
       .filter(p => p.type !== 'vet' && matchPlaceEx(p, w, PLACE_LABEL[p.type] || '')).length;
     counts.firstaid = FIRST_AID.filter(a => GS.score(a.title + ' ' + a.steps.join(' '), w) > 0).length;
     return counts;
@@ -3478,7 +3512,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   let cardDist = new Map();
   function openPlaceWithDist(p) {
     if (!p) return;
-    openPlace(cardDist.has(p.id) ? { ...p, _d: cardDist.get(p.id) } : p);
+    // cardDist собирается при отрисовке последнего списка, поэтому для места из
+    // соседнего раздела расстояния там может не быть — считаем его сами, чтобы
+    // «Подробнее» всегда показывало «≈ …», как и строка в списке.
+    let d = cardDist.get(p.id);
+    if (d == null && isFinite(p.lat) && isFinite(p.lng)) {
+      const f = originPoint();
+      d = M.metersBetween(f.lat, f.lng, p.lat, p.lng);
+    }
+    openPlace(d != null ? { ...p, _d: d } : p);
   }
   function placeCard(p, extra) {
     const kind = p.kind || p.type || 'park';
@@ -3592,7 +3634,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const w = GS.words(guideQuery());
     const near = byDistance(catalog(localClinics()));
     const net = byDistance(catalog(chainVets()));
-    const osmVets = byDistance(osmAll().filter(p => p.type === 'vet'));
+    const osmVets = byDistance(osmAll().concat(regionOsmPlaces()).filter(p => p.type === 'vet'));
     // «Белый Клык · Пресня» есть и в подборке рядом, и в сетях — одна карточка
     const all = searched(uniqPlaces(near.concat(net, osmVets)), w, 'ветклиника');
     cardDist = new Map(all.map(p => [p.id, p._d]));
@@ -3623,7 +3665,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const w = GS.words(guideQuery());
     if (w.length) {
       // поиск по всему разделу: магазины, груминг, парки, площадки
-      const pool = uniqPlaces(catalog(localPlaces()).concat(catalog(chainShops()), catalog(dogAreas()), catalog(cityParks()), nearRegionParks(), osmAll()));
+      const pool = uniqPlaces(catalog(localPlaces()).concat(catalog(chainShops()), catalog(dogAreas()), catalog(cityParks()), nearRegionParks(), osmAll().concat(regionOsmPlaces())));
       const hit = searched(pool, w, '');
       cardDist = new Map(hit.map(p => [p.id, p._d]));
       $('#place-list').innerHTML = hit.length
@@ -3633,11 +3675,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       return;
     }
     // площадки-парки (у старых записей name = «Парк …») в «Парки» не попадают
-    const dogs = uniqPlaces(catalog(dogAreas()).concat(osmAll().filter(p => p.type === 'dogpark')))
+    const dogs = uniqPlaces(catalog(dogAreas()).concat(osmAll().concat(regionOsmPlaces()).filter(p => p.type === 'dogpark')))
       .filter(p => placeTab === 'all' || placeTab === 'dogpark')
       .map(p => ({ ...p, type: 'dogpark' }));
     const all = uniqPlaces(catalog(localPlaces().filter(p => p.type !== 'dogpark'))
-      .concat(catalog(chainShops()), catalog(cityParks()), nearRegionParks(), osmAll().filter(p => p.type !== 'vet' && p.type !== 'dogpark')))
+      .concat(catalog(chainShops()), catalog(cityParks()), nearRegionParks(), osmAll().concat(regionOsmPlaces()).filter(p => p.type !== 'vet' && p.type !== 'dogpark')))
       .filter(p => placeTab === 'all' || p.type === placeTab);
     const near = byDistance(all.filter(p => (p.chain ? 1 : 0) === 0));
     const net = byDistance(all.filter(p => !!p.chain));
@@ -4077,7 +4119,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     // модалки и экраны
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
     // утилиты
-    $, $$, escapeHTML, plural: walksWord,
+    $, $$, escapeHTML, plural: walksWord, regionOsmPlaces, cityName,
     // вход/выход и питомцы
     logoutAccount, renderAccount, updateAccountHint, adoptServerPets,
     // уведомления и непрочитанные
