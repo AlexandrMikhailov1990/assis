@@ -103,7 +103,7 @@
    * пришли — тихо перерисовывается (renderGuide) и на карте.
    */
   let osmPlaces = [];
-  const osmState = { loading: false, loaded: false, error: '', at: 0 };
+  const osmState = { loading: false, loaded: false, error: '', at: 0, partial: false };
 
   function osmFocus() {
     if (GEO.real) {
@@ -139,6 +139,9 @@
       osmPlaces = (res && res.places) || [];
       osmState.loaded = true;
       osmState.at = Date.now();
+      /* Часть типов не пришла (зеркало не успело) — это не ошибка связи, но и
+         кэшировать такой ответ надолго нельзя: в следующий заход доберём. */
+      osmState.partial = !!(res && res.partial);
       if (res && res.available === false) osmState.error = 'нет связи с OpenStreetMap';
       osmState.loading = false;
       renderOsmNote();
@@ -172,7 +175,9 @@
         : `OpenStreetMap не ответил (${osmState.error}) — показываем основной каталог. Проверьте связь и обновите.`;
       cls += ' warn';
     } else if (n) {
-      const tail = 'данные сообщества, уточняйте часы и адрес';
+      const tail = osmState.partial
+        ? 'данные сообщества, часть мест ещё догружается — обновите чуть позже'
+        : 'данные сообщества, уточняйте часы и адрес';
       text = GEO.real
         ? `Ещё ${n} ${placesWord(n)} из OpenStreetMap вокруг вас, клиник ${vets} · ${tail}`
         : `Ещё ${n} ${placesWord(n)} из OpenStreetMap в городе «${cityName()}», клиник ${vets} · ${tail}`;

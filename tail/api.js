@@ -753,7 +753,9 @@
       if (mode !== 'demo') {
         const out = await call('GET', '/geo/places?' + qs);
         if (out && Array.isArray(out.places)) {
-          if (out.places.length) placesCache.write(cell, out.places);
+          // частичный ответ (какой-то тип не успел) не кэшируем: иначе в
+          // справочнике останутся одни парки без клиник
+          if (out.places.length && !out.partial) placesCache.write(cell, out.places);
           return out;
         }
       }
@@ -766,15 +768,16 @@
       );
       const elements = [];
       let lastErr = null;
+      let partial = false;
       answers.forEach((a) => {
         if (a.status === 'fulfilled' && a.value && Array.isArray(a.value.elements)) elements.push(...a.value.elements);
-        else if (!lastErr) lastErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ');
+        else if (!lastErr) { partial = true; lastErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ'); }
       });
       if (!elements.length) throw lastErr || new Error('overpass недоступен');
       const json = { elements };
       const parsed = OSM.pick(OSM.parse(json, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 });
-      if (parsed.length) placesCache.write(cell, parsed);
-      return { places: parsed, available: true, cached: false };
+      if (parsed.length && !partial) placesCache.write(cell, parsed);
+      return { places: parsed, available: true, cached: false, partial };
     } catch (e) {
       // сеть отвалилась, но прошлый ответ есть — показываем его
       return { places: cached ? cached.places : [], available: !!cached, cached: !!cached, error: e && e.message };

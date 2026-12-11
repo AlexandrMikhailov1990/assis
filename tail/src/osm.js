@@ -37,6 +37,17 @@ const ENDPOINTS = [
 ];
 const UA = 'TailNearby/1.0 (+https://tail-nearby-trafer1990.msk1.amvera.tech)';
 const TTL_MS = 7 * 24 * 3600e3;
+/* Ответ, в котором часть типов мест не пришла, живёт в кэше 15 минут:
+   следующий заход попробует добрать пропущенное. */
+const PARTIAL_TTL_MS = 15 * 60e3;
+
+function safeParse(text) {
+  try {
+    const v = JSON.parse(text);
+    // старый формат — просто массив мест
+    return Array.isArray(v) ? { places: v, missing: [] } : v;
+  } catch (e) { return null; }
+}
 const CELL = 0.05; // ≈5 км: в пределах ячейки набор клиник/парков один и тот же
 const TIMEOUT_MS = 20000;
 
@@ -108,15 +119,18 @@ async function fetchEveryType(lat, lng, radiusKm) {
   }));
   const elements = [];
   let firstErr = null;
-  answers.forEach((a) => {
+  const missing = [];
+  answers.forEach((a, i) => {
     if (a.status === 'fulfilled' && a.value && Array.isArray(a.value.elements)) {
       elements.push(...a.value.elements);
-    } else if (!firstErr) {
-      firstErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ');
+    } else {
+      missing.push(types[i]);
+      if (!firstErr) firstErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ');
     }
   });
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
-  return { elements };
+  // missing: типы, которые не успели — их ответы нельзя кэшировать надолго
+  return { elements, missing, error: firstErr };
 }
 
 function createOsm(db) {
@@ -138,20 +152,39 @@ function createOsm(db) {
     const radius = Math.max(1, Math.min(50, Number(radiusKm) || 15));
     const cell = cellKey(lat, lng, radius);
     const hit = get.get(cell);
-    if (hit && Date.now() - hit.ts < TTL_MS) {
-      return { places: JSON.parse(hit.payload), available: true, cached: true };
+    const hitData = hit ? safeParse(hit.payload) : null;
+    const partialHit = hitData && hitData.missing && hitData.missing.length;
+    const ttl = partialHit ? PARTIAL_TTL_MS : TTL_MS;
+    if (hit && hitData && Date.now() - hit.ts < ttl) {
+      return {
+        places: hitData.places || [],
+        available: true,
+        cached: true,
+        partial: !!partialHit,
+        missing: hitData.missing || [],
+      };
     }
     try {
       const json = await fetchEveryType(lat, lng, radius);
       const parsed = OSM.pick(OSM.parse(json, { cityId: o.cityId || '', cityName: o.cityName || '' }), {
         lat, lng, radiusKm: radius, perType: 40,
       });
-      put.run(cell, JSON.stringify(parsed), Date.now());
+      /* Частичный ответ (какой-то тип не успел) кэшируем ненадолго: иначе
+         «клиники не пришли» висело бы в справочнике неделю — ровно так и
+         вышло с Иркутском, где пришли одни парки. */
+      const partial = json.missing && json.missing.length;
+      put.run(cell, JSON.stringify({ places: parsed, missing: json.missing || [] }), Date.now());
       if (Math.random() < 0.05) prune.run(Date.now() - 30 * 24 * 3600e3);
-      return { places: parsed, available: true, cached: false };
+      return {
+        places: parsed,
+        available: true,
+        cached: false,
+        partial: !!partial,
+        missing: json.missing || [],
+      };
     } catch (e) {
       // сеть/таймаут: отдаём прошлый ответ, если он был
-      if (hit) return { places: JSON.parse(hit.payload), available: true, cached: true, stale: true };
+      if (hitData) return { places: hitData.places || [], available: true, cached: true, stale: true, missing: hitData.missing || [] };
       return { places: [], available: false, error: e && e.message };
     }
   }

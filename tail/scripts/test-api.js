@@ -490,6 +490,46 @@ async function pushProbe(base, ownerId, cookieClient) {
     const liveSample = osmShared.toPlace({ type: 'node', id: 1, lat: 55.79, lon: 49.11, tags: { amenity: 'veterinary', name: 'Тест', phone: '+78435183911', opening_hours: 'Mo-Fr 08:00-20:00' } });
     ok(liveSample && /^\+7 843 518-39-11$/.test(liveSample.phone) && liveSample.open === 'пн–пт 08:00–20:00', 'живой объект OSM получает нормализованные часы и телефон', liveSample && [liveSample.phone, liveSample.open]);
 
+    // кэш OSM: частичный ответ (не все типы пришли) помечается и живёт 15 минут,
+    // иначе «клиники не пришли» висело бы в справочнике неделю
+    const osmStore = (() => {
+      const rows = new Map();
+      return {
+        exec() {},
+        prepare(sql) {
+          if (/^CREATE/.test(sql)) return {};
+          if (/^SELECT/.test(sql)) return { get: (k) => rows.get(k) };
+          if (/^INSERT/.test(sql)) return { run: (k, payload, ts) => rows.set(k, { payload, ts }) };
+          return { run() {} };
+        },
+        rows,
+      };
+    })();
+    const realFetch = global.fetch;
+    const osmModule = require('../src/osm.js');
+    const fakeOsm = osmModule.createOsm(osmStore);
+    const reply = (els) => ({ ok: true, json: async () => ({ elements: els }) });
+    let servedTypes = [];
+    global.fetch = async (url, init) => {
+      // по тело запроса понимаем, какой тип спросили; «vet» роняем
+      const body = String(init && init.body || '');
+      if (/veterinary/.test(body)) throw new Error('overpass 504');
+      servedTypes.push(body);
+      return reply([{ type: 'node', id: 42, lat: 55.79, lon: 49.11, tags: { name: 'Парк', leisure: 'park' } }]);
+    };
+    try {
+      const part = await fakeOsm.places(55.79, 49.11, 12, { cityId: 'kazan', cityName: 'Казань' });
+      ok(part.available === true && part.places.length === 1, 'частичный ответ всё равно отдаёт что нашлось', part.places.length);
+      ok(part.partial === true && part.missing.includes('vet'), 'частичный ответ помечен: клиники не пришли', part.missing);
+      servedTypes = [];
+      await fakeOsm.places(55.79, 49.11, 12, {});
+      ok(servedTypes.length === 0, 'свежий частичный ответ берётся из кэша, а не долбит сеть заново', servedTypes.length);
+      const stored = JSON.parse([...osmStore.rows.values()][0].payload);
+      ok(Array.isArray(stored.missing) && stored.missing.includes('vet'), 'в кэше записано, каких типов не хватает');
+    } finally {
+      global.fetch = realFetch;
+    }
+
     const peopleJs = await fetch(`http://127.0.0.1:${PORT}/js/people.js`);
     ok(peopleJs.status === 200, 'модуль интерфейса людей доступен');
     const notFound = await fetch(`http://127.0.0.1:${PORT}/api/unknown-endpoint`);
