@@ -123,13 +123,17 @@ async function fetchEveryType(lat, lng, radiusKm) {
   answers.forEach((a, i) => {
     if (a.status === 'fulfilled' && a.value && Array.isArray(a.value.elements)) {
       elements.push(...a.value.elements);
+      /* Тип, по которому ничего не пришло, тоже считаем неполным: зеркало
+         умеет отвечать 200 с пустым списком, пока данные не готовы, и тогда
+         «клиники пропали» застряло бы в кэше на неделю. */
+      if (!a.value.elements.length) missing.push(types[i]);
     } else {
       missing.push(types[i]);
       if (!firstErr) firstErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ');
     }
   });
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
-  // missing: типы, которые не успели — их ответы нельзя кэшировать надолго
+  // missing: типы, которые не пришли или пришли пустыми — кэш ненадолго
   return { elements, missing, error: firstErr };
 }
 
