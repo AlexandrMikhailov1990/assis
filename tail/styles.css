@@ -484,6 +484,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .search-box > svg { color: var(--muted); flex: 0 0 auto; width: 18px; height: 18px; }
 .search-box input { flex: 1; border: 0; background: none; outline: none; padding: 15px 0; font-size: 16px; font-weight: 600; min-width: 0; }
 .search-box input::placeholder { color: #A6AFA8; font-weight: 500; }
+/* у input[type=search] свой крестик — он дублирует нашу кнопку очистки */
+.search-box input::-webkit-search-cancel-button,
+.search-box input::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+.search-box input::-ms-clear { display: none; }
 .search-clear { width: 24px; height: 24px; border-radius: 50%; background: #EFECE4; color: var(--muted); display: grid; place-items: center; }
 .search-clear svg { width: 13px; height: 13px; }
 .seg-row.tabs { gap: 5px; padding: 12px 14px 0; }
@@ -507,10 +511,17 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .emergency-call b { font-size: 13.5px; color: var(--red); }
 .emergency-call p { font-size: 11px; color: #8A3B34; margin-top: 2px; }
 .emergency-call .btn-danger { padding: 11px 14px; font-size: 12.5px; border-radius: 12px; }
+.search-scope { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 14px 6px; }
+.search-scope .seg { flex: 0 0 auto; padding: 6px 9px; font-size: 11px; border-radius: 10px; }
+.search-scope .seg.empty { opacity: .5; font-weight: 700; }
+.search-hint { padding: 0 18px 2px; margin: -4px 0 8px; font-size: 10.5px; line-height: 1.35; color: var(--muted); font-weight: 600; }
 .clinic-list { display: flex; flex-direction: column; gap: 8px; padding: 0 14px; }
 .clinic-card { padding: 13px; border-radius: 17px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .clinic-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.clinic-top b { font-size: 13.5px; font-weight: 800; }
+.clinic-top b { font-size: 13.5px; font-weight: 800; display: block; }
+.place-head { min-width: 0; }
+.place-head .place-kind { display: inline-block; margin-bottom: 5px; }
+.clinic-top .place-tag.hours { flex: 0 0 auto; max-width: 96px; text-align: center; white-space: normal; line-height: 1.25; }
 .clinic-card p { font-size: 11.5px; color: var(--muted); font-weight: 600; margin-top: 3px; }
 .clinic-note { font-size: 11px; margin-top: 5px; color: var(--ink-2); }
 .clinic-actions { display: flex; gap: 7px; margin-top: 10px; }
