@@ -16,9 +16,14 @@
  */
 const OSM = require('../osm-shared');
 
+/* Порядок важен: основной сервер Overpass из российского контейнера Amvera
+   отвечает не всегда (а из Германии — отвечает), поэтому первым идёт зеркало
+   maps.mail.ru, которое живёт в России. Дальше — kumi.systems и основной.
+   Проверено 2026-12-11: в проде первые два молчали, mail.ru отдавал данные. */
 const ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
 ];
 const UA = 'TailNearby/1.0 (+https://tail-nearby-trafer1990.msk1.amvera.tech)';
 const TTL_MS = 7 * 24 * 3600e3;

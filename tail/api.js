@@ -696,9 +696,11 @@
    */
   const PLACES_KEY = 'tail-osm-places-v1';
   const PLACES_TTL = 24 * 3600e3;
+  /* Тот же порядок, что на сервере: первым — зеркало, доступное из России. */
   const OVERPASS = [
-    'https://overpass-api.de/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
     'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass-api.de/api/interpreter',
   ];
   const placesCache = {
     read(cell) {

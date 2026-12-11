@@ -456,6 +456,18 @@ async function pushProbe(base, ownerId, cookieClient) {
         ok(/CITY_DOG_AREAS/.test(txt), 'data.js содержит площадки для выгула по Москве');
       }
     }
+    // снимок OpenStreetMap по городам: справочник не должен пустовать без сети
+    const regionsJs = await fetch(`http://127.0.0.1:${PORT}/data-regions.js`);
+    const regionsTxt = await regionsJs.text();
+    ok(regionsJs.status === 200 && !/^<!doctype html>/i.test(regionsTxt.trim()), 'data-regions.js отдаётся как скрипт', regionsTxt.slice(0, 30));
+    ok(/TAIL_RU_OSM/.test(regionsTxt) && /PLACES/.test(regionsTxt), 'снимок OSM содержит список мест');
+    ok((regionsTxt.match(/\[\d+,'v'/g) || []).length >= 60, 'в снимке не меньше 60 клиник по городам', (regionsTxt.match(/\[\d+,'v'/g) || []).length);
+    const htmlPage = await (await fetch(`http://127.0.0.1:${PORT}/index.html`)).text();
+    ok(/data-regions\.js/.test(htmlPage), 'index.html подключает снимок OSM');
+    const swJs = await (await fetch(`http://127.0.0.1:${PORT}/sw.js`)).text();
+    ok(/data-regions\.js/.test(swJs), 'service worker кэширует снимок OSM');
+    ok(/TAIL_RU_OSM/.test(appText) && /regionOsmPlaces/.test(appText), 'справочник берёт места из снимка OSM');
+
     const peopleJs = await fetch(`http://127.0.0.1:${PORT}/js/people.js`);
     ok(peopleJs.status === 200, 'модуль интерфейса людей доступен');
     const notFound = await fetch(`http://127.0.0.1:${PORT}/api/unknown-endpoint`);

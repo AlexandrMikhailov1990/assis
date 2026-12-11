@@ -16,7 +16,7 @@ ENV NODE_ENV=production \
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
-COPY index.html styles.css data.js data-ru.js osm-shared.js map.js api.js app.js sw.js manifest.webmanifest ./
+COPY index.html styles.css data.js data-ru.js data-regions.js osm-shared.js map.js api.js app.js sw.js manifest.webmanifest ./
 COPY assets ./assets
 # модули интерфейса (аккаунт, друзья, поиск, пуши) подключаются как обычные script
 COPY js ./js
