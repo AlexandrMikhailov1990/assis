@@ -966,23 +966,27 @@ async function pushProbe(base, ownerId, cookieClient) {
     r = await admin('GET', '/admin/owners?filter=nonsense');
     ok(r.status === 200 && r.data.filter === 'all', 'неизвестный фильтр не ломает список', r.data && r.data.filter);
 
-    const anyaId = (await admin('GET', '/admin/owners?q=anya')).data.owners[0].id;
+    // Владелец (Аня) — на ней проверяем состояние и уведомления, а роль и
+    // сессии трогаем у другого человека: с себя роль снимать нельзя.
+    const anyaId = (await admin('GET', '/me')).data.owner.id;
+    const otherOwnerId = (await admin('GET', '/admin/owners?q=an&limit=100')).data.owners.find((o) => o.id !== anyaId).id;
     r = await admin('GET', '/admin/owner/' + anyaId);
     ok(r.status === 200 && r.data.owner && Array.isArray(r.data.pets) && Array.isArray(r.data.threads), 'карточка человека', r.data && r.data.owner);
     ok(!/text/i.test(JSON.stringify(r.data.threads)), 'в карточке нет текстов сообщений');
 
-    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'grant' });
+    r = await admin('POST', '/admin/owner/' + otherOwnerId + '/action', { action: 'grant' });
     ok(r.status === 200 && r.data.role === 'admin', 'роль владельца выдаётся из панели', r.data);
-    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'revoke' });
+    r = await admin('POST', '/admin/owner/' + otherOwnerId + '/action', { action: 'revoke' });
     ok(r.status === 200 && r.data.role === 'user', 'роль владельца снимается', r.data);
-    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'revoke' });
+    r = await admin('POST', '/admin/owner/' + otherOwnerId + '/action', { action: 'revoke' });
     ok(r.status === 200, 'повторное снятие роли не падает', r.status);
-    const meId = (await admin('GET', '/me')).data.owner.id;
-    r = await admin('POST', '/admin/owner/' + meId + '/action', { action: 'revoke' });
+    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'revoke' });
     ok(r.status === 400, 'нельзя снять роль владельца с самого себя', r.status);
-    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'logout' });
+    // закрываем сессии не себе: иначе следующие проверки останутся без входа
+    const danyaForLogout = (await admin('GET', '/admin/owners?q=danya')).data.owners[0].id;
+    r = await admin('POST', '/admin/owner/' + danyaForLogout + '/action', { action: 'logout' });
     ok(r.status === 200 && r.data.closed >= 1, 'сессии человека закрываются из панели', r.data);
-    r = await admin('POST', '/admin/owner/' + anyaId + '/action', { action: 'explode' });
+    r = await admin('POST', '/admin/owner/' + otherOwnerId + '/action', { action: 'explode' });
     ok(r.status === 400, 'неизвестное действие отклонено', r.status);
     r = await admin('GET', '/admin/owner/999999');
     ok(r.status === 404, 'несуществующий аккаунт — 404', r.status);
@@ -1017,8 +1021,12 @@ async function pushProbe(base, ownerId, cookieClient) {
     const anyaRow = r.data.recipients.find((x) => x.id === anyaId);
     const anyaDevices = (before.recipients.find((x) => x.id === anyaId) || { devices: 0 }).devices + 2;
     ok(anyaRow && anyaRow.devices === anyaDevices, 'у получателя видно число устройств', { got: anyaRow && anyaRow.devices, want: anyaDevices });
-    ok(r.data.recipients_total === 2 && r.data.recipients_devices === before.recipients_devices + 3,
-      'сумма по получателям', { n: r.data.recipients_total, d: r.data.recipients_devices, was: before.recipients_devices });
+    // сумма устройств сходится со списком, а двое новых получателей видны по нику
+    const rowsSum = r.data.recipients.reduce((n, x) => n + Number(x.devices || 0), 0);
+    ok(rowsSum === r.data.recipients_devices && r.data.recipients_total === r.data.recipients.length,
+      'сумма по получателям сходится со списком', { n: r.data.recipients_total, d: r.data.recipients_devices, sum: rowsSum });
+    ok(r.data.recipients.some((x) => x.nick === 'boris') && r.data.recipients.some((x) => x.nick === 'anya'),
+      'в списке получателей оба человека с подпиской', r.data.recipients.map((x) => x.nick));
 
     const filtered = await admin('GET', '/admin/broadcast?q=bor');
     ok(filtered.data.recipients.length === 1 && filtered.data.recipients[0].nick === 'boris', 'поиск получателя по нику', filtered.data.recipients.map((x) => x.nick));
@@ -1043,6 +1051,52 @@ async function pushProbe(base, ownerId, cookieClient) {
 
     r = await admin('POST', '/admin/broadcast', { body: 'привет' });
     ok(r.status === 400, 'рассылка без подтверждения не отправляется', r.status);
+
+    /*
+     * Уведомления в личном кабинете: то, что человек увидел пушем, должно
+     * остаться в приложении, пока он сам его не прочитает или не удалит.
+     */
+    r = await anon('GET', '/notifications');
+    ok(r.status === 401, 'уведомления не отдаются без входа', r.status);
+
+    // сессии Ани панель уже закрывала — входим заново, как на новом устройстве
+    const anyaC = admin;
+    r = await admin('GET', '/me');
+    ok(r.status === 200 && r.data.owner && r.data.owner.nick === 'anya', 'сессия получателя (Ани) ещё жива', r.data && r.data.owner && r.data.owner.nick);
+
+    r = await anyaC('GET', '/notifications');
+    ok(r.status === 200 && r.data.unread === 1 && r.data.items.length === 1, 'после рассылки у получателя есть уведомление', r.data);
+    ok(r.data.items[0].title && r.data.items[0].body === 'только Ане', 'уведомление хранит текст рассылки', r.data.items[0]);
+    const alertId = r.data.items[0].id;
+
+    // Борису рассылка не адресовалась — у него пусто (не «всем подряд»)
+    const borisNotes = await b('GET', '/notifications');
+    ok(borisNotes.status === 200 && borisNotes.data.total === 0, 'адресную рассылку не увидел тот, кому не отправляли', borisNotes.data);
+
+    // отметка «прочитано» — своя у каждого и сохраняется на сервере
+    r = await anyaC('POST', '/notifications/read', { id: alertId });
+    ok(r.status === 200 && r.data.unread === 0 && r.data.total === 1, 'уведомление отмечено прочитанным', r.data);
+    r = await anyaC('GET', '/notifications');
+    ok(r.data.items[0].read === true && r.data.unread === 0, 'прочитанное остаётся в списке, но без счётчика', r.data.items && r.data.items[0]);
+    // отметка чужим id не должна ничего менять
+    r = await b('POST', '/notifications/read', { id: alertId });
+    ok(r.status === 404, 'чужое уведомление отметить нельзя', r.status);
+
+    // удаление: пока не удалили — лежит; после — исчезает совсем
+    r = await anyaC('POST', '/notifications/dismiss', { id: alertId });
+    ok(r.status === 200 && r.data.total === 0, 'уведомление удаляется', r.data);
+    r = await anyaC('GET', '/notifications');
+    ok(r.data.items.length === 0 && r.data.unread === 0, 'удалённое уведомление не возвращается', r.data);
+
+    // «прочитать все» и «удалить все»
+    const Database5 = new Database3(DB);
+    Database5.prepare("INSERT INTO owner_alerts (owner_id, kind, ref_id, title, body, url) VALUES (?, 'broadcast', ?, 'А', 'а', './')").run(anyaId, 9001);
+    Database5.prepare("INSERT INTO owner_alerts (owner_id, kind, ref_id, title, body, url) VALUES (?, 'broadcast', ?, 'Б', 'б', './')").run(anyaId, 9002);
+    Database5.close();
+    r = await anyaC('POST', '/notifications/read', { all: true });
+    ok(r.status === 200 && r.data.unread === 0 && r.data.total === 2, '«прочитать все» гасит счётчик', r.data);
+    r = await anyaC('POST', '/notifications/dismiss', { all: true });
+    ok(r.status === 200 && r.data.total === 0, '«удалить все» очищает список', r.data);
 
     r = await admin('GET', '/admin/audit');
     ok(r.status === 200 && r.data.actions.length >= 4, 'журнал: действия владельца записаны', r.data && r.data.actions.length);

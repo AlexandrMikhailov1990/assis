@@ -589,6 +589,44 @@
       return { unread: items.reduce((n, i) => n + i.unread, 0), items, demo: true };
     }
 
+    /* Уведомления кабинета в демо-режиме: свои, в localStorage. */
+    if (route === '/notifications' && method === 'GET') {
+      need();
+      if (!Array.isArray(s.alerts)) s.alerts = [];
+      const live = s.alerts.filter(a => !a.dismissed_at);
+      return {
+        unread: live.filter(a => !a.read_at).length,
+        total: live.length,
+        items: live.slice().reverse().map(a => ({ ...a, read: !!a.read_at })),
+        demo: true,
+      };
+    }
+    if (route === '/notifications/read' && method === 'POST') {
+      need();
+      if (!Array.isArray(s.alerts)) s.alerts = [];
+      const now = new Date().toISOString();
+      const b = body || {};
+      s.alerts.forEach((a) => {
+        if (a.dismissed_at) return;
+        if (b.all === true || Number(a.id) === Number(b.id)) a.read_at = a.read_at || now;
+      });
+      demo.save();
+      const live = s.alerts.filter(a => !a.dismissed_at);
+      return { ok: true, unread: live.filter(a => !a.read_at).length, total: live.length, demo: true };
+    }
+    if (route === '/notifications/dismiss' && method === 'POST') {
+      need();
+      if (!Array.isArray(s.alerts)) s.alerts = [];
+      const now = new Date().toISOString();
+      const b = body || {};
+      s.alerts.forEach((a) => {
+        if (b.all === true || Number(a.id) === Number(b.id)) a.dismissed_at = now;
+      });
+      demo.save();
+      const live = s.alerts.filter(a => !a.dismissed_at);
+      return { ok: true, unread: live.filter(a => !a.read_at).length, total: live.length, demo: true };
+    }
+
     m = route.match(/^\/threads\/(\d+)$/);
     if (m && method === 'GET') {
       need();
@@ -853,6 +891,10 @@
     send: (id, text, sticker) => call('POST', `/threads/${id}/messages`, { text, sticker: !!sticker }),
     markRead: (id, lastId) => call('POST', `/threads/${id}/read`, { last_id: lastId }),
     inbox: () => call('GET', '/inbox'),
+    /* уведомления кабинета: рассылки, которые человек ещё не прочитал/удалил */
+    notifications: (limit) => call('GET', '/notifications' + (limit ? '?limit=' + limit : '')),
+    readNotification: id => call('POST', '/notifications/read', id === 'all' ? { all: true } : { id }),
+    dismissNotification: id => call('POST', '/notifications/dismiss', id === 'all' ? { all: true } : { id }),
     consent: version => call('POST', '/auth/consent', { version }),
     myData: () => call('GET', '/my-data'),
     deleteAccount: password => call('POST', '/account/delete', { password }),

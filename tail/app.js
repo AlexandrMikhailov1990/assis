@@ -1136,12 +1136,29 @@
     }
     const badge = $('#me-friends-badge');
     if (badge) badge.classList.toggle('hidden', !(relay.friendsIncoming > 0));
+    renderAlertsBadge();
+    if (relay.owner) fetchAlerts();
     openModal('modal-me');
   }
   const profileBtn = $('#btn-profile');
   if (profileBtn) profileBtn.addEventListener('click', openMe);
   /* Из меню профиля — в аккаунт, настройки и к друзьям (без дублей в шапке). */
   const meThen = (id, fn) => { const b = $(id); if (b) b.addEventListener('click', () => { closeModal('modal-me'); fn(); }); };
+  /* Уведомления: значок в шапке (карта и «Рядом») и строка в «Моём» */
+  ['#btn-alerts', '#btn-alerts-nearby'].forEach(sel => {
+    const b = $(sel);
+    if (b) b.addEventListener('click', openAlerts);
+  });
+  meThen('#me-alerts', openAlerts);
+  const alertsReadAll = $('#alerts-read-all');
+  if (alertsReadAll) alertsReadAll.addEventListener('click', () => markAlertsRead('all'));
+  const alertsClearAll = $('#alerts-clear-all');
+  if (alertsClearAll) alertsClearAll.addEventListener('click', () => {
+    if (!alerts.items.length) return;
+    if (!confirm('Удалить все уведомления? Вернуть их будет нельзя.')) return;
+    dismissAlert('all');
+  });
+
   meThen('#me-settings', openSettings);
   meThen('#me-account', openAccount);
   meThen('#me-login', openAccount);
@@ -2202,6 +2219,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     pushOff.catch(() => {}).finally(() => API.logout()).catch(() => {}).finally(() => {
       const walks = (S.pets.find(p => p.id === S.petId) || S.pets[0] || {}).walks || [];
       relay.owner = null; relay.pets = []; relay.threads = []; relay.nearby = []; relay.unread = 0; accPetId = null;
+      // уведомления принадлежат аккаунту: после выхода их не показываем
+      alerts.items = []; alerts.unread = 0; alerts.total = 0; alerts.loaded = false;
+      stopAlertPolling(); renderAlerts();
       relay.token = 's' + Date.now();
       stopRelayPolling();
       chatThread = null;
@@ -2456,6 +2476,17 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   })();
 
   /* ================= переписки ================= */
+  /*
+   * Уведомления в личном кабинете.
+   *
+   * Пуш на телефоне — событие «прямо сейчас»: его смахивают, телефон лежит в
+   * кармане, приложение открывают позже. Поэтому каждое уведомление (рассылку)
+   * приложение забирает у сервера и показывает в «Моём» → «Уведомления» и
+   * значком в шапке. Живёт, пока человек сам не нажмёт «прочитано»/«удалить».
+   */
+  const alerts = { items: [], unread: 0, total: 0, loaded: false, busy: false };
+  let alertsTimer = null;
+
   let chatThread = null;      // { id, peer, my_pet }
   let chatLastId = 0;
   /*
@@ -2618,6 +2649,183 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const el = $('#acc-threads-sub');
     if (!el || !relay.owner) return;
     el.textContent = relay.threads.length ? `${relay.threads.length} ${walksWord(relay.threads.length)}` : 'диалогов пока нет';
+  }
+
+  /* ---------- уведомления в кабинете: список, значок, прочтение ---------- */
+
+  /** «5 минут назад» — для карточки уведомления. */
+  function alertWhen(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    const min = Math.round((Date.now() - d.getTime()) / 60000);
+    if (min < 1) return 'только что';
+    if (min < 60) return `${min} мин назад`;
+    const h = Math.round(min / 60);
+    if (h < 24) return `${h} ч назад`;
+    const days = Math.round(h / 24);
+    if (days === 1) return 'вчера';
+    if (days < 7) return `${days} дн назад`;
+    return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' });
+  }
+
+  /** Значок в шапке + строка в «Моём»: сколько непрочитанных. */
+  function renderAlertsBadge() {
+    // без аккаунта уведомлений нет — значок не показываем даже пустым
+    const n = alerts.unread || 0;
+    const txt = n > 9 ? '9+' : String(n);
+    ['#alert-badge', '#alert-badge-nearby'].forEach(sel => {
+      const b = $(sel);
+      if (b) { b.textContent = txt; b.classList.toggle('hidden', !n); }
+    });
+    ['#btn-alerts', '#btn-alerts-nearby'].forEach(sel => {
+      const b = $(sel);
+      if (!b) return;
+      // значок виден только вошедшему: без аккаунта уведомлений нет
+      b.classList.toggle('hidden', !relay.owner);
+      b.classList.toggle('has-new', !!n);
+    });
+    const row = $('#me-alerts-badge');
+    if (row) { row.textContent = txt; row.classList.toggle('hidden', !n); }
+    const sub = $('#me-alerts-sub');
+    if (sub) sub.textContent = n ? `${n} новых` : (alerts.total ? `${alerts.total} ${walksWord(alerts.total)}` : 'сообщения от приложения');
+  }
+
+  function renderAlerts() {
+    const box = $('#alerts-list');
+    renderAlertsBadge();
+    if (!box) return;
+    if (!alerts.items.length) {
+      box.innerHTML = '<p class="alerts-empty">Здесь появятся сообщения от приложения — например, новости и объявления. Пока ничего нет.</p>';
+    } else {
+      box.innerHTML = alerts.items.map(a => `
+        <div class="alert-card${a.read ? '' : ' unread'}" data-alert="${Number(a.id)}">
+          <span class="ac-ico">${a.kind === 'broadcast' ? '📣' : '🔔'}</span>
+          <div class="ac-main">
+            <div class="ac-title">${a.read ? '' : '<i class="ac-dot"></i>'}${escapeHTML(a.title || 'Хвост Рядом')}</div>
+            <div class="ac-body">${escapeHTML(a.body || '')}</div>
+            <div class="ac-time">${alertWhen(a.created_at)}${a.read ? ' · прочитано' : ''}</div>
+          </div>
+          <div class="ac-actions">
+            ${a.read ? '' : `<button class="ac-btn" data-alert-read="${Number(a.id)}" aria-label="Отметить прочитанным"><svg><use href="#i-check"/></svg></button>`}
+            <button class="ac-btn danger" data-alert-drop="${Number(a.id)}" aria-label="Удалить"><svg><use href="#i-trash"/></svg></button>
+          </div>
+        </div>`).join('');
+      box.querySelectorAll('[data-alert-read]').forEach(b => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        markAlertsRead(Number(b.dataset.alertRead));
+      }));
+      box.querySelectorAll('[data-alert-drop]').forEach(b => b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dismissAlert(Number(b.dataset.alertDrop));
+      }));
+      // тап по самой карточке = «прочитал и открыл» (ссылка из рассылки)
+      box.querySelectorAll('.alert-card').forEach(card => card.addEventListener('click', () => {
+        const id = Number(card.dataset.alert);
+        const item = alerts.items.find(a => Number(a.id) === id);
+        if (!item) return;
+        if (!item.read) markAlertsRead(id);
+        const url = item.url || '';
+        if (url && url !== './' && !/open=alerts/.test(url)) {
+          const here = location.pathname.replace(/\/+$/, '');
+          const target = new URL(url, location.href);
+          // внешние ссылки — в новой вкладке, свои экраны — внутри приложения
+          const sameApp = target.origin === location.origin && (target.pathname.replace(/\/+$/, '') === here || target.pathname.endsWith('/'));
+          if (sameApp) {
+            closeModal('modal-alerts');
+            if (target.hash) location.hash = target.hash;
+          } else {
+            window.open(target.href, '_blank', 'noopener');
+          }
+        }
+      }));
+    }
+    const note = $('#alerts-note');
+    if (note) note.textContent = alerts.total
+      ? `Всего ${alerts.total}, непрочитанных ${alerts.unread}. Хранятся 90 дней; удалённые не возвращаются.`
+      : 'Уведомления от приложения хранятся здесь 90 дней. Удалённые не возвращаются.';
+  }
+
+  /** Список уведомлений с сервера. force — даже если уже загружали. */
+  function fetchAlerts() {
+    if (!relay.owner) return Promise.resolve(alerts);
+    if (alerts.busy) return Promise.resolve(alerts);
+    alerts.busy = true;
+    const token = relay.token;
+    return API.notifications(20).then(res => {
+      if (token !== relay.token) return alerts; // ответ прошлой сессии
+      alerts.items = res.items || [];
+      alerts.unread = Number(res.unread || 0);
+      alerts.total = Number(res.total || 0);
+      alerts.loaded = true;
+      renderAlerts();
+      return alerts;
+    }).catch(() => alerts).finally(() => { alerts.busy = false; });
+  }
+
+  function markAlertsRead(id) {
+    const all = id === 'all';
+    const item = !all && alerts.items.find(a => Number(a.id) === Number(id));
+    if (item) { item.read = true; alerts.unread = Math.max(0, alerts.unread - 1); renderAlerts(); }
+    return API.readNotification(all ? 'all' : Number(id)).then(res => {
+      alerts.unread = Number(res.unread || 0);
+      alerts.total = Number(res.total || 0);
+      if (all) alerts.items.forEach(a => { a.read = true; });
+      renderAlerts();
+    }).catch(() => {});
+  }
+
+  function dismissAlert(id) {
+    const all = id === 'all';
+    const before = alerts.items.length;
+    alerts.items = all ? [] : alerts.items.filter(a => Number(a.id) !== Number(id));
+    const removed = before - alerts.items.length;
+    alerts.total = Math.max(0, alerts.total - removed);
+    const stillUnread = alerts.items.filter(a => !a.read).length;
+    alerts.unread = stillUnread;
+    renderAlerts();
+    return API.dismissNotification(all ? 'all' : Number(id)).then(res => {
+      alerts.unread = Number(res.unread || 0);
+      alerts.total = Number(res.total || 0);
+      renderAlerts();
+    }).catch(() => {});
+  }
+
+  function openAlerts() {
+    if (!relay.owner) { openAccount(); return; }
+    if (!alerts.loaded) $('#alerts-list').innerHTML = '<p class="alerts-empty">Загружаем…</p>';
+    renderAlerts();
+    openModal('modal-alerts');
+    fetchAlerts();
+  }
+
+  /** Опрос уведомлений в фоне: значок обновляется и без пуша (например, на десктопе). */
+  function startAlertPolling() {
+    if (alertsTimer) return;
+    alertsTimer = setInterval(() => {
+      if (!relay.owner || document.hidden) return;
+      fetchAlerts();
+    }, 30000);
+    fetchAlerts();
+  }
+  function stopAlertPolling() {
+    if (alertsTimer) clearInterval(alertsTimer);
+    alertsTimer = null;
+  }
+
+  /**
+   * Ждём, пока приложение поймёт, кто мы (после перезагрузки это запрос /me).
+   * Нужно для перехода из пуша: открывать список уведомлений до ответа сервера
+   * бессмысленно — приложение ещё не знает, вошёл ли человек.
+   */
+  function waitForOwner(timeoutMs) {
+    const limit = Date.now() + (timeoutMs || 5000);
+    return new Promise((resolve) => {
+      const tick = () => {
+        if (relay.owner || Date.now() > limit) resolve(relay.owner || null);
+        else setTimeout(tick, 120);
+      };
+      tick();
+    });
   }
 
   function openThreads() {
@@ -2973,11 +3181,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       fetchThreads();
     }, 12000);
     startInboxPolling();
+    // уведомления кабинета живут отдельно от переписки: свой редкий опрос
+    startAlertPolling();
   }
   function stopRelayPolling() {
     if (relay.pollTimer) clearInterval(relay.pollTimer);
     relay.pollTimer = null;
     stopInboxPolling();
+    stopAlertPolling();
   }
 
   /*
@@ -4098,6 +4309,20 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     // QR / deep link: #map, #walk ...
     const hash = location.hash.replace('#', '');
     if (hash && ['map', 'walk', 'nearby', 'health', 'guide'].includes(hash)) goto(hash);
+    /*
+     * Клик по пушу рассылки ведёт в уведомления кабинета: ?open=alerts.
+     * Открываем после того, как выяснили, вошли ли мы, — иначе вместо списка
+     * человек увидит форму входа. Параметр убираем, чтобы обновление страницы
+     * не открывало окно снова.
+     */
+    if (new URLSearchParams(location.search).get('open') === 'alerts') {
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('open');
+        history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+      } catch (e) {}
+      waitForOwner().then(() => openAlerts());
+    }
   }
   function SERVICE_USER() { return { lat: USER.lat, lng: USER.lng }; }
 
@@ -4109,7 +4334,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         setTimeout(() => openThread(Number(d.thread_id)), 120);
       }
       // сервер прислал пуш: обновляем значки/список, не мешая человеку
-      if (d.type === 'tail-push') { pollInbox(true); }
+      if (d.type === 'tail-push') { pollInbox(true); fetchAlerts(); }
+      // клик по пушу рассылки, когда приложение уже открыто
+      if (d.type === 'tail-open-alerts') { setTimeout(() => openAlerts(), 120); }
       // браузер обновил подписку на пуши — сразу сохраняем на сервере
       if (d.type === 'tail-push-resubscribe' && d.subscription
         && window.TailPush && window.TailPush.savePushSubscription) {
@@ -4150,5 +4377,6 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     logoutAccount, renderAccount, updateAccountHint, adoptServerPets,
     // уведомления и непрочитанные
     pollInbox, renderThreadBadge, pushPermission, enableBackgroundChecks, notifyMessage,
+    openAlerts, fetchAlerts, alerts,
   };
 })();

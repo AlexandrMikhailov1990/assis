@@ -355,6 +355,27 @@ const q = {
       sent_ok, sent_fail, devices, recipients, created_at
     FROM admin_broadcasts ORDER BY id DESC LIMIT ?`),
 
+  /* Уведомления в личном кабинете (рассылки). Удалённые не отдаём никогда. */
+  alertAdd: db.prepare(`INSERT OR IGNORE INTO owner_alerts
+    (owner_id, kind, ref_id, title, body, url) VALUES (?, ?, ?, ?, ?, ?)`),
+  alertsForOwner: db.prepare(`SELECT id, kind, ref_id, title, body, url, created_at, read_at
+      FROM owner_alerts WHERE owner_id = ? AND dismissed_at IS NULL
+    ORDER BY id DESC LIMIT ?`),
+  alertsCount: db.prepare(`SELECT
+      SUM(CASE WHEN read_at IS NULL THEN 1 ELSE 0 END) AS unread,
+      COUNT(*) AS total
+    FROM owner_alerts WHERE owner_id = ? AND dismissed_at IS NULL`),
+  alertById: db.prepare('SELECT * FROM owner_alerts WHERE id = ?'),
+  alertMarkRead: db.prepare(`UPDATE owner_alerts SET read_at = COALESCE(read_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    WHERE owner_id = ? AND id = ? AND dismissed_at IS NULL`),
+  alertsMarkAllRead: db.prepare(`UPDATE owner_alerts SET read_at = COALESCE(read_at, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+    WHERE owner_id = ? AND read_at IS NULL AND dismissed_at IS NULL`),
+  alertDismiss: db.prepare(`UPDATE owner_alerts SET dismissed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    WHERE owner_id = ? AND id = ?`),
+  alertsDismissAll: db.prepare(`UPDATE owner_alerts SET dismissed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+    WHERE owner_id = ? AND dismissed_at IS NULL`),
+  purgeAlerts: db.prepare('DELETE FROM owner_alerts WHERE created_at < ?'),
+
   purgeMessages: db.prepare('DELETE FROM messages WHERE created_at < ?'),
   purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
   purgePresence: db.prepare("DELETE FROM presence WHERE until < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
@@ -553,6 +574,8 @@ function tailRouter(opts) {
     const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
     try {
       q.purgeMessages.run(cutoff);
+      // уведомления в кабинете живут как сообщения: 90 дней, даже если их не читали
+      q.purgeAlerts.run(cutoff);
       q.purgeSessions.run();
       q.purgePresence.run();
       // удаление аккаунта: 30 дней на отмену, дальше стираем каскадом
@@ -1654,9 +1677,12 @@ function tailRouter(opts) {
      */
     let subs;
     let audienceLabel = audience;
+    // Кому именно уйдёт уведомление — нужно и для пуша, и для записи в кабинеты
+    let targetIds = null;
     if (Array.isArray(body.owners) && body.owners.length) {
       const ids = [...new Set(body.owners.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
       if (!ids.length) throw bad('Список получателей пустой или некорректный', 400);
+      targetIds = ids;
       subs = q.adminSubsForOwners(ids);
       const nicks = db.prepare(`SELECT nick FROM owners WHERE id IN (${ids.map(() => '?').join(',')})`)
         .all(...ids).map((r) => r.nick);
@@ -1674,12 +1700,95 @@ function tailRouter(opts) {
       title,
       body: text,
       tag: 'tail-broadcast',
-      url,
+      // Пуш ведёт не на карту, а в уведомления кабинета: там тот же текст
+      // лежит, пока его не прочитают. Админ может задать свою ссылку.
+      url: body.url ? url : './?open=alerts',
+      alerts: true,
     });
-    q.broadcastAdd.run(admin.id, admin.nick, title, text, url, audienceLabel,
+    const info = q.broadcastAdd.run(admin.id, admin.nick, title, text, url, audienceLabel,
       result.ok, result.fail, result.devices, result.recipients);
+    /*
+     * Копия уведомления в личный кабинет каждого получателя. Пуш можно смахнуть
+     * или не заметить — в приложении остаётся то же самое, пока человек сам не
+     * нажмёт «прочитано»/«удалить». Пишем всем, кому выбрали отправку: даже если
+     * до конкретного устройства доставка не дошла, событие было адресовано ему.
+     */
+    let notified = 0;
+    try {
+      const ids = targetIds || [...new Set(subs.map((s) => Number(s.owner_id)).filter(Boolean))];
+      const alerts = db.transaction((list) => {
+        for (const id of list) q.alertAdd.run(id, 'broadcast', info.lastInsertRowid, title, text, url);
+      });
+      alerts(ids);
+      notified = ids.length;
+    } catch (e) { console.error('[tail] уведомления в кабинеты не записаны:', e && e.message, e && e.stack); }
     audit(admin, 'broadcast.send', audienceLabel, `${title}: ${result.ok}/${result.devices}`);
-    res.json({ ok: true, ...result });
+    res.json({ ok: true, ...result, notified });
+  }));
+
+  /*
+   * Уведомления в личном кабинете.
+   *
+   * Зачем: пуш на телефоне — это событие «прямо сейчас». Человек может
+   * смахнуть его, отложить телефон или открыть приложение позже — тогда текст
+   * рассылки должен быть внутри, пока он сам не нажмёт «прочитано»/«удалить».
+   * Храним копию текста на каждого получателя, поэтому отметки у всех свои.
+   */
+  const alertOut = (row) => ({
+    id: row.id,
+    kind: row.kind || 'broadcast',
+    ref_id: row.ref_id == null ? null : Number(row.ref_id),
+    title: row.title,
+    body: row.body,
+    url: row.url || './',
+    created_at: row.created_at,
+    read: !!row.read_at,
+    read_at: row.read_at || null,
+  });
+
+  /** Список уведомлений + счётчик непрочитанных (его показывает значок в приложении). */
+  r.get('/notifications', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.rateLimit('notifications:' + owner.id, 240, 60e3)) throw bad('Слишком часто, подождите минуту', 429);
+    const limit = Math.max(1, Math.min(50, Number(req.query.limit) || 20));
+    const counts = q.alertsCount.get(owner.id) || {};
+    res.json({
+      unread: Number(counts.unread || 0),
+      total: Number(counts.total || 0),
+      items: q.alertsForOwner.all(owner.id, limit).map(alertOut),
+    });
+  }));
+
+  /** Отметить прочитанным одно уведомление (клик по нему) или все сразу. */
+  r.post('/notifications/read', h((req, res) => {
+    const owner = requireOwner(req);
+    const body = req.body || {};
+    if (body.all === true) q.alertsMarkAllRead.run(owner.id);
+    else {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id <= 0) throw bad('Не указано уведомление', 400);
+      const row = q.alertById.get(id);
+      if (!row || row.owner_id !== owner.id) throw bad('Уведомление не найдено', 404);
+      q.alertMarkRead.run(owner.id, id);
+    }
+    const counts = q.alertsCount.get(owner.id) || {};
+    res.json({ ok: true, unread: Number(counts.unread || 0), total: Number(counts.total || 0) });
+  }));
+
+  /** Удалить уведомление (или все): человек сам решает, когда оно исчезнет. */
+  r.post('/notifications/dismiss', h((req, res) => {
+    const owner = requireOwner(req);
+    const body = req.body || {};
+    if (body.all === true) q.alertsDismissAll.run(owner.id);
+    else {
+      const id = Number(body.id);
+      if (!Number.isInteger(id) || id <= 0) throw bad('Не указано уведомление', 400);
+      const row = q.alertById.get(id);
+      if (!row || row.owner_id !== owner.id) throw bad('Уведомление не найдено', 404);
+      q.alertDismiss.run(owner.id, id);
+    }
+    const counts = q.alertsCount.get(owner.id) || {};
+    res.json({ ok: true, unread: Number(counts.unread || 0), total: Number(counts.total || 0) });
   }));
 
   /* Журнал действий владельца: «кто что делал» без персональных данных. */
