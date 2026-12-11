@@ -52,6 +52,9 @@ const q = {
   dropSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
   dropAllSessions: db.prepare('DELETE FROM sessions WHERE owner_id = ?'),
   setPassword: db.prepare('UPDATE owners SET password_hash = ?, recovery_hash = ? WHERE id = ?'),
+  // настройка владельца из окружения: пароль без смены кода восстановления и роль
+  setPasswordOnly: db.prepare('UPDATE owners SET password_hash = ? WHERE id = ?'),
+  setRole: db.prepare('UPDATE owners SET role = ? WHERE id = ?'),
   cleanSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
 
   petsOf: db.prepare('SELECT * FROM pets WHERE owner_id = ? ORDER BY id'),
@@ -406,6 +409,51 @@ function tailRouter(opts) {
   if (purgeTimer.unref) purgeTimer.unref();
 
   /* Регистрация: ник + пароль + первый питомец. Возвращает код восстановления. */
+  /*
+   * Настройка владельца из окружения (TAIL_ADMIN_SETUP).
+   *
+   * Зачем: на хостинге с постоянным хранилищем (Amvera) база лежит в /data,
+   * терминала там нет, и «зайдите в sqlite и выполните UPDATE» невыполнимо.
+   * Владелец задаёт в панели хостинга одну переменную вида
+   *   nick: пароль
+   * или, чтобы только выдать роль уже существующему аккаунту,
+   *   nick
+   * Сервер при старте приводит аккаунт в нужное состояние и пишет в лог
+   * одну строку без секретов. Переменную после применения можно удалить:
+   * повторный запуск с тем же значением ничего не меняет.
+   *
+   * Та же переменная умеет и крайний случай «забыл пароль»: с ней пароль
+   * перестаёт быть тайной, известной только человеку.
+   */
+  function applyAdminSetup() {
+    const raw = String(process.env.TAIL_ADMIN_SETUP || '').trim();
+    if (!raw) return;
+    const sep = raw.indexOf(':');
+    const nick = (sep < 0 ? raw : raw.slice(0, sep)).trim().toLowerCase();
+    const password = sep < 0 ? '' : raw.slice(sep + 1).trim();
+    if (!A.isValidNick(nick)) {
+      console.warn('[admin] TAIL_ADMIN_SETUP: ник не подходит по формату, пропускаю');
+      return;
+    }
+    if (password && password.length < 8) {
+      console.warn('[admin] TAIL_ADMIN_SETUP: пароль короче 8 символов, пропускаю');
+      return;
+    }
+    const owner = q.ownerByNick.get(nick);
+    if (!owner) {
+      console.log(`[admin] аккаунта «${nick}» пока нет — зарегистрируйтесь, потом перезапустите сервис`);
+      return;
+    }
+    if (password) {
+      q.setPasswordOnly.run(A.hashPassword(password), owner.id);
+      q.dropAllSessions.run(owner.id);
+    }
+    if (owner.role !== 'admin') q.setRole.run('admin', owner.id);
+    const now = q.ownerById.get(owner.id);
+    console.log(`[admin] «${now.nick}»: роль ${now.role}${password ? ', пароль заменён, сессии закрыты' : ''}`);
+  }
+  applyAdminSetup();
+
   r.post('/auth/register', h((req, res) => {
     // 20 регистраций в час с одного адреса: хватает семье и гостям с одного Wi-Fi.
     // Лимит по IP защищает от массового создания аккаунтов, но не мешает тестам.

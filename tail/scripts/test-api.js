@@ -67,6 +67,62 @@ async function pushProbe(base, ownerId, cookieClient) {
 (async () => {
   console.log('Сервер:', path.relative(process.cwd(), path.join(TAIL, 'src', 'server.js')));
 
+  /* Владельца из окружения проверяем на отдельной базе и отдельном сервере:
+     TAIL_ADMIN_SETUP срабатывает при старте, а нам нужен ещё и случай
+     «аккаунта ещё нет», чтобы увидеть подсказку в логе. */
+  {
+    const setupDb = path.join(os.tmpdir(), `tail-setup-${process.pid}.db`);
+    const port = PORT + 120;
+    const start = (extra) => spawn(process.execPath, [path.join(TAIL, 'src', 'server.js')], {
+      cwd: TAIL,
+      env: Object.assign({}, process.env, {
+        PORT: String(port), TAIL_DB_PATH: setupDb, TAIL_SECURE_COOKIE: '0',
+        TRUST_PROXY_HOPS: '0', TAIL_OSM_ENDPOINTS: 'off',
+      }, extra),
+    });
+    const wait = async () => {
+      for (let i = 0; i < 100; i++) {
+        try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) return true; } catch { /* ещё стартует */ }
+        await new Promise((rr) => setTimeout(rr, 100));
+      }
+      return false;
+    };
+    const logOf = (proc) => new Promise((res) => {
+      let out = '';
+      proc.stdout.on('data', (d) => { out += d; });
+      proc.stderr.on('data', (d) => { out += d; });
+      setTimeout(() => res(out), 400);
+    });
+
+    let proc = start({ TAIL_ADMIN_SETUP: 'boss:секрет2026' });
+    await wait();
+    const noOwnerLog = await logOf(proc);
+    ok(/аккаунта «boss» пока нет/.test(noOwnerLog), 'TAIL_ADMIN_SETUP без аккаунта подсказывает зарегистрироваться', noOwnerLog.trim().split('\n').pop());
+    // регистрируем «boss» — как это сделал бы владелец в приложении
+    const reg = await fetch(`http://127.0.0.1:${port}/api/tail/auth/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nick: 'boss', password: 'старыйпароль', consent: true, pet: { name: 'Пёс' } }),
+    });
+    ok(reg.status === 201, 'аккаунт владельца зарегистрирован', reg.status);
+    proc.kill('SIGTERM');
+    await new Promise((rr) => setTimeout(rr, 300));
+
+    proc = start({ TAIL_ADMIN_SETUP: 'boss:секрет2026' });
+    await wait();
+    const ownerLog = await logOf(proc);
+    ok(/«boss»: роль admin, пароль заменён/.test(ownerLog), 'TAIL_ADMIN_SETUP выдаёт роль и меняет пароль при старте', ownerLog.trim().split('\n').slice(-3).join(' | '));
+    ok(!/секрет2026/.test(ownerLog), 'пароль в лог не попадает');
+    const login = await fetch(`http://127.0.0.1:${port}/api/tail/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nick: 'boss', password: 'секрет2026' }),
+    });
+    const loginData = await login.json();
+    ok(login.status === 200 && loginData.owner.role === 'admin', 'вход новым паролем, роль admin', loginData.owner);
+    proc.kill('SIGTERM');
+    await new Promise((rr) => setTimeout(rr, 300));
+    try { fs.unlinkSync(setupDb); } catch { /* могла остаться -wal */ }
+  }
+
   const server = spawn(process.execPath, [path.join(TAIL, 'src', 'server.js')], {
     cwd: TAIL,
     env: Object.assign({}, process.env, {
@@ -98,7 +154,7 @@ async function pushProbe(base, ownerId, cookieClient) {
   }
 
   try {
-    const a = client(baseMain); // Аня + Бублик
+    let a = client(baseMain); // Аня + Бублик
     const b = client(baseMain); // Борис + Тофу
     const anon = client(baseMain);
     const rootMount = client(baseRoot); // то же API по /api — как в отдельном приложении
@@ -684,6 +740,36 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(peopleJs.status === 200, 'модуль интерфейса людей доступен');
     const notFound = await fetch(`http://127.0.0.1:${PORT}/api/unknown-endpoint`);
     ok(notFound.status === 404, 'неизвестный API-маршрут — 404 JSON');
+
+    console.log('\nВладелец: выдача роли');
+    // скрипт работает по файлу базы и умеет и роль, и сброс пароля
+    const { execFileSync } = require('child_process');
+    const grant = (...args) => execFileSync(process.execPath,
+      [require('path').join(__dirname, 'grant-admin.js'), '--db', DB, ...args], { encoding: 'utf8' });
+    const listOut = grant('--list');
+    ok(/anya/.test(listOut), 'скрипт показывает аккаунты базы', listOut.split('\n')[1]);
+    ok(/anya\s+user/.test(listOut), 'скрипт показывает роль каждого аккаунта', listOut.split('\n')[1]);
+    let grantErr = '';
+    try { grant('--nick', 'nobody-at-all'); } catch (e) { grantErr = String(e.stderr || e.message); }
+    ok(/Сначала зарегистрируйтесь/.test(grantErr), 'несуществующий ник — понятная подсказка', grantErr.trim());
+    // сброс пароля: старый перестаёт работать, старые сессии закрыты
+    const beforeGrant = client(baseMain);
+    r = await beforeGrant('POST', '/auth/login', { nick: 'anya', password: 'korgi2026' });
+    ok(r.status === 200, 'до выдачи роли Аня входит старым паролем');
+    grant('--nick', 'anya', '--password', 'grantpass2026');
+    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'korgi2026' });
+    ok(r.status === 401, 'после сброса пароля старый не действует', r.status);
+    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'grantpass2026' });
+    ok(r.status === 200 && r.data.owner.role === 'admin', 'вход с выданным паролем и роль админа', r.data.owner);
+    r = await beforeGrant('GET', '/me');
+    ok(r.status === 200 && !r.data.owner, 'сброс пароля закрыл прежние сессии', r.status);
+    // и обратно: роль снимается, чтобы тесты дальше жили как обычный пользователь
+    grant('--nick', 'anya', '--revoke');
+    r = await anon('POST', '/auth/login', { nick: 'anya', password: 'grantpass2026' });
+    ok(r.status === 200 && r.data.owner.role === 'user', 'роль снимается тем же скриптом', r.data.owner && r.data.owner.role);
+    a = client(baseMain);
+    r = await a('POST', '/auth/login', { nick: 'anya', password: 'grantpass2026' });
+    ok(r.status === 200, 'Аня снова в сессии для дальнейших проверок');
 
     console.log('\nВосстановление по коду (почты у нас нет)');
     r = await anon('POST', '/auth/recover', { nick: 'anya', recovery_code: 'aaaa-bbbb-cccc-dddd', password: 'newkorgi2026' });
