@@ -54,16 +54,22 @@ function client() {
   r = await anon('GET', '/tail/api.js');
   ok(r.status === 200, 'клиентский api.js на месте', r.status);
 
+  // /stats закрыт для гостя — «API живо» проверяем по /me (гость = owner: null)
+  r = await anon('GET', '/api/tail/me');
+  ok(r.status === 200 && 'owner' in r.data, 'API «Рядом» подключён', r.status);
   r = await anon('GET', '/api/tail/stats');
-  ok(r.status === 200 && typeof r.data.owners === 'number', 'API «Рядом» подключён', r.data);
+  ok(r.status === 403, 'служебные счётчики закрыты для гостя', r.status);
+  r = await anon('GET', '/admin.html');
+  ok(r.status === 200, 'страница панели владельца отдаётся', r.status);
 
   console.log('\nАккаунт и безопасность');
   const tag = Date.now().toString(36);
-  const email = `check-${tag}@example.com`;
+  // логин — ник (почту приложение не принимает), в нике только латиница/цифры
+  const nick = ('check' + tag).slice(0, 20).toLowerCase().replace(/[^a-z0-9]/g, '');
   const password = 'check-' + tag + '-pass';
 
-  r = await anon('POST', '/api/tail/auth/register', { email, password, pet: { name: 'Проверка' }, consent: true });
-  ok(r.status === 201 && r.data.owner && r.data.owner.email === email, 'регистрация работает', r.data);
+  r = await anon('POST', '/api/tail/auth/register', { nick, password, pet: { name: 'Проверка' }, consent: true });
+  ok(r.status === 201 && r.data.owner && r.data.owner.nick === nick, 'регистрация работает', r.data);
 
   const setCookie = r.headers.getSetCookie ? r.headers.getSetCookie().join(';') : '';
   ok(/HttpOnly/i.test(setCookie), 'cookie сессии HttpOnly');
@@ -73,28 +79,28 @@ function client() {
 
   ok(!!r.data.consent_at, 'согласие зафиксировано при регистрации', r.data.consent_at);
 
-  r = await anon('POST', '/api/tail/auth/register', { email, password, pet: { name: 'X' }, consent: true });
-  ok(r.status === 409, 'повторная регистрация той же почты отклонена', r.status);
+  r = await anon('POST', '/api/tail/auth/register', { nick, password, pet: { name: 'X' }, consent: true });
+  ok(r.status === 409, 'повторная регистрация того же ника отклонена', r.status);
 
   const guest = client();
-  r = await guest('POST', '/api/tail/auth/login', { email, password: 'wrong-password' });
+  r = await guest('POST', '/api/tail/auth/login', { nick, password: 'wrong-password' });
   ok(r.status === 401, 'неверный пароль отклонён', r.status);
-  ok(!/не существует|нет такого/i.test(r.data.error || ''), 'ответ не раскрывает, есть ли такая почта', r.data.error);
+  ok(!/не существует|нет такого/i.test(r.data.error || ''), 'ответ не раскрывает, есть ли такой ник', r.data.error);
 
   console.log('\nДанные и права');
   const me = client();
-  r = await me('POST', '/api/tail/auth/login', { email, password });
+  r = await me('POST', '/api/tail/auth/login', { nick, password });
   ok(r.status === 200 && r.data.owner, 'вход работает');
 
   r = await me('GET', '/api/tail/my-data');
-  ok(r.status === 200 && r.data.account && r.data.account.email === email, 'выгрузка своих данных работает', r.status);
+  ok(r.status === 200 && r.data.account && r.data.account.nick === nick, 'выгрузка своих данных работает', r.status);
   ok(!JSON.stringify(r.data).includes('password'), 'в выгрузке нет пароля и хеша');
 
   console.log('\nПостоянное хранилище');
   r = await me('GET', '/api/tail/me');
   ok(r.status === 200 && r.data.pets && r.data.pets.length === 1, 'питомец сохранился в базе');
   console.log('  i  теперь перезапустите проект в Amvera и запустите скрипт с --cookie:');
-  console.log(`     node scripts/check-amvera.js ${base} --login ${email} ${password}`);
+  console.log(`     node scripts/check-amvera.js ${base} --login ${nick} ${password}`);
   console.log('     (аккаунт проверочный, после теста его можно удалить через «Мои данные → Удалить аккаунт»)');
 
   console.log(failures ? `\nПРОВАЛЕНО: ${failures}` : '\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ');

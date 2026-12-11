@@ -692,6 +692,11 @@
     get isDemo() { return mode === 'demo'; },
     init() { ready = probe(); return ready; },
     me: () => call('GET', '/me'),
+    /* панель владельца: сервер отвечает 403 всем, у кого нет роли admin */
+    adminOverview: (params) => {
+      const qs = new URLSearchParams(params || {}).toString();
+      return call('GET', '/admin/overview' + (qs ? '?' + qs : ''));
+    },
     register: (nick, password, pet, consent) => call('POST', '/auth/register', { nick, password, pet, consent: !!consent }),
     login: (nick, password) => call('POST', '/auth/login', { nick, password }),
     recover: (nick, recovery_code, password) => call('POST', '/auth/recover', { nick, recovery_code, password }),

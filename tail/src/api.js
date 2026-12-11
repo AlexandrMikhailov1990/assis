@@ -152,6 +152,50 @@ const q = {
       last_id = MAX(last_id, excluded.last_id),
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
 
+  /* --- панель владельца (/admin): только чтение, без текстов переписки --- */
+  adminTotals: db.prepare(`SELECT
+      (SELECT COUNT(*) FROM owners) AS owners,
+      (SELECT COUNT(*) FROM owners WHERE delete_requested_at IS NOT NULL) AS owners_deleting,
+      (SELECT COUNT(*) FROM pets) AS pets,
+      (SELECT COUNT(*) FROM threads) AS threads,
+      (SELECT COUNT(*) FROM messages) AS messages,
+      (SELECT COUNT(*) FROM reports) AS reports,
+      (SELECT COUNT(*) FROM reports WHERE resolved_at IS NULL) AS reports_open,
+      (SELECT COUNT(*) FROM blocks) AS blocks,
+      (SELECT COUNT(*) FROM presence WHERE until > strftime('%Y-%m-%dT%H:%M:%fZ','now')) AS online`),
+  adminRegistrations: db.prepare(`SELECT id, nick, created_at, last_seen_at, delete_requested_at, (role = 'admin') AS admin,
+      (SELECT COUNT(*) FROM pets p WHERE p.owner_id = owners.id) AS pets
+    FROM owners ORDER BY id DESC LIMIT ?`),
+  adminRegistrationsByDay: db.prepare(`SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n
+    FROM owners WHERE created_at >= ? GROUP BY day ORDER BY day`),
+  adminThreads: db.prepare(`SELECT t.id, t.created_at,
+      (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id) AS messages,
+      (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = t.id) AS last_id,
+      (SELECT m.created_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.id DESC LIMIT 1) AS last_at,
+      pa.name AS pet_a_name, pb.name AS pet_b_name,
+      oa.nick AS owner_a_nick, ob.nick AS owner_b_nick
+    FROM threads t
+    JOIN pets pa ON pa.id = t.pet_a JOIN pets pb ON pb.id = t.pet_b
+    JOIN owners oa ON oa.id = pa.owner_id JOIN owners ob ON ob.id = pb.owner_id
+    WHERE (:kind = 'all' OR (SELECT COUNT(*) FROM messages m WHERE m.thread_id = t.id) > 0)
+    ORDER BY COALESCE(last_at, t.created_at) DESC LIMIT :limit`),
+  adminReports: db.prepare(`SELECT r.id, r.reason, r.thread_id, r.created_at, r.resolved_at,
+      o.nick AS reporter_nick,
+      (SELECT COUNT(*) FROM messages m WHERE m.thread_id = r.thread_id) AS thread_messages,
+      (SELECT MAX(m.id) FROM messages m WHERE m.thread_id = r.thread_id) AS thread_last_id,
+      (SELECT p.name FROM pets p WHERE p.id = r.pet_id) AS pet_name,
+      (SELECT COUNT(*) FROM reports r2 WHERE r2.thread_id = r.thread_id) AS same_thread
+    FROM reports r JOIN owners o ON o.id = r.owner_id
+    WHERE (:onlyOpen = 0 OR r.resolved_at IS NULL)
+    ORDER BY r.id DESC LIMIT :limit`),
+  adminBlocks: db.prepare(`SELECT b.created_at, o.nick AS owner_nick,
+      p.name AS pet_name, ob.nick AS blocked_owner_nick
+    FROM blocks b
+    JOIN owners o ON o.id = b.owner_id
+    LEFT JOIN pets p ON p.id = b.blocked_pet
+    LEFT JOIN owners ob ON ob.id = COALESCE(b.blocked_owner, (SELECT owner_id FROM pets WHERE id = b.blocked_pet))
+    ORDER BY b.created_at DESC LIMIT ?`),
+
   purgeMessages: db.prepare('DELETE FROM messages WHERE created_at < ?'),
   purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
   purgePresence: db.prepare("DELETE FROM presence WHERE until < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
@@ -387,7 +431,7 @@ function tailRouter(opts) {
     res.setHeader('Set-Cookie', A.sessionCookie(token, req));
     const created = q.ownerById.get(ownerId);
     res.status(201).json({
-      owner: { id: ownerId, nick },
+      owner: { id: ownerId, nick, role: 'user' },
       pets: mePets(ownerId),
       pet_id: petId,
       // Показывается один раз: второго шанса получить код у сервера нет,
@@ -413,7 +457,7 @@ function tailRouter(opts) {
     q.cleanSessions.run();
     res.setHeader('Set-Cookie', A.sessionCookie(token, req));
     res.json({
-      owner: { id: owner.id, nick: owner.nick },
+      owner: { id: owner.id, nick: owner.nick, role: owner.role || 'user' },
       pets: mePets(owner.id),
       consent_at: owner.consent_at || null,
       delete_requested_at: owner.delete_requested_at || null,
@@ -452,7 +496,7 @@ function tailRouter(opts) {
     const owner = currentOwner(req);
     if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS, consent_at: null, friends_incoming: 0, push_enabled: !!push });
     res.json({
-      owner: { id: owner.id, nick: owner.nick, privacy: owner.privacy || 'public' },
+      owner: { id: owner.id, nick: owner.nick, privacy: owner.privacy || 'public', role: owner.role || 'user' },
       pets: mePets(owner.id),
       stickers: A.STICKERS,
       consent_at: owner.consent_at || null,
@@ -1041,14 +1085,61 @@ function tailRouter(opts) {
     res.json({ ok: true, text: 'Удаление отменено, данные на месте' });
   }));
 
-  /* Диагностика состояния (без персональных данных). */
+  /* Служебные счётчики. Раньше роут был открыт всем — теперь только
+     администратору: числа не персональные, но и незачем публиковать. */
   r.get('/stats', h((req, res) => {
+    const owner = currentOwner(req);
+    if (!owner || owner.role !== 'admin') throw bad('Недостаточно прав', 403);
     res.json({
       owners: db.prepare('SELECT COUNT(*) n FROM owners').get().n,
       pets: db.prepare('SELECT COUNT(*) n FROM pets').get().n,
       online: db.prepare("SELECT COUNT(*) n FROM presence WHERE until > strftime('%Y-%m-%dT%H:%M:%fZ','now')").get().n,
       threads: db.prepare('SELECT COUNT(*) n FROM threads').get().n,
       messages: db.prepare('SELECT COUNT(*) n FROM messages').get().n,
+    });
+  }));
+
+  /*
+   * Панель владельца. Отдельный роут, а не «ещё один пункт в клиентском
+   * приложении»: сюда попадают только аккаунты с role = 'admin' (роль
+   * ставится вручную в базе), и отсюда видно то, что владельцу нужно для
+   * контроля: регистрации, активность, жалобы и блокировки.
+   *
+   * Приватность: тексты сообщений не отдаём — только счётчики, ники и
+   * причины жалоб. Этого хватает, чтобы решить, открывать ли диалог в базе.
+   */
+  function requireAdmin(req) {
+    const owner = currentOwner(req);
+    if (!owner) throw bad('Нужно войти в аккаунт', 401);
+    if (owner.role !== 'admin') throw bad('Недостаточно прав', 403);
+    return owner;
+  }
+  r.get('/admin/overview', h((req, res) => {
+    const owner = requireAdmin(req);
+    const days = Math.max(1, Math.min(30, Number(req.query.days) || 14));
+    const since = new Date(Date.now() - (days - 1) * 86400e3);
+    since.setUTCHours(0, 0, 0, 0);
+
+    const totals = q.adminTotals.get();
+    // дневные ряды добиваем нулями: «сегодня 0» важнее, чем пропуск даты
+    const byDay = new Map(q.adminRegistrationsByDay.all(since.toISOString()).map(r => [r.day, r.n]));
+    const registrations = [];
+    for (let i = 0; i < days; i++) {
+      const d = new Date(since.getTime() + i * 86400e3).toISOString().slice(0, 10);
+      registrations.push({ day: d, n: byDay.get(d) || 0 });
+    }
+
+    res.json({
+      role: owner.role,
+      now: new Date().toISOString(),
+      totals,
+      registrations,
+      recentOwners: q.adminRegistrations.all(20),
+      threads: q.adminThreads.all({ kind: req.query.threads === 'all' ? 'all' : 'active', limit: 25 }),
+      reports: q.adminReports.all({ onlyOpen: req.query.reports === 'all' ? 0 : 1, limit: 50 }),
+      blocks: q.adminBlocks.all(15),
+      note: 'Тексты сообщений в панель не попадают. Жалобы — причина, диалог и время; '
+        + 'содержимое смотрите в базе, если нужно решение по конкретному случаю.',
     });
   }));
 
