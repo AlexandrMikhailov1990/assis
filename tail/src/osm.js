@@ -151,6 +151,13 @@ async function fetchEveryType(lat, lng, radiusKm) {
     return withDeadline(fetchOverpass(OSM.queryOne(lat, lng, radiusKm, t, b)), left, t)
       .then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }));
   };
+  /* Дома для адресов спрашиваем ПАРАЛЛЕЛЬНО с местами: если ждать все типы и
+     потом просить дома, бюджет уже кончился и адреса не приходят вовсе. */
+  let housesJson = null;
+  const housesPromise = withDeadline(
+    fetchOverpass(OSM.queryAddresses(lat, lng, radiusKm, groups[0])), BUDGET_MS, 'houses',
+  ).then((v) => { housesJson = v; }, () => { /* без адресов, но справочник живой */ });
+
   const answers = await mapLimit(jobs, PARALLEL, ([t, b]) => ask(t, b));
 
   /* Группа из четырёх плиток — это четверть города. Если такая пачка упала
@@ -224,19 +231,8 @@ async function fetchEveryType(lat, lng, radiusKm) {
      плитка не ответила: иначе «клиники пропали» застряло бы в кэше на неделю. */
   const missing = types.filter(t => !answered[t] || failed[t]);
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
-
-  /* Добираем адреса: клиника/магазин в OSM часто стоит точкой без addr:*,
-     а дом рядом — с номером. Один небольшой запрос на весь город вместо
-     десятков геокодеров; если он не прошёл, просто не будет адресов. */
-  let near = [];
-  try {
-    const centre = groups[0];
-    const left = Math.max(3000, BUDGET_MS - (Date.now() - started));
-    const j = await withDeadline(fetchOverpass(OSM.queryAddresses(lat, lng, radiusKm, centre)), left, 'houses');
-    near = OSM.houses(j);
-  } catch (e) { /* без адресов, но справочник живой */ }
-
-  return { elements, missing, empty, near, error: firstErr };
+  await housesPromise;
+  return { elements, missing, empty, near: housesJson ? OSM.houses(housesJson) : [], error: firstErr };
 }
 
 function createOsm(db) {
