@@ -107,31 +107,59 @@ async function fetchOverpass(ql) {
   throw lastErr || new Error('overpass недоступен');
 }
 
-/* Один тип мест = один запрос, запросы идут параллельно. Часть зеркал может
-   не ответить по отдельному типу — тогда список будет неполным, но не пустым:
-   пустой справочник хуже, чем справочник без пары зоомагазинов. */
+/* Сколько запросов к чужому сервису держим одновременно. Зеркало maps.mail.ru
+   обрывает соединение, если заваливать его пачкой, а десять параллельных
+   маленьких рамок держит спокойно. */
+const PARALLEL = 6;
+
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i], i);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/* Один тип мест = один запрос на плитку, плитки идут с ограничением
+   параллельности. Часть зеркал может не ответить — тогда список будет
+   неполным, но не пустым: пустой справочник хуже, чем справочник без пары
+   зоомагазинов. */
 async function fetchEveryType(lat, lng, radiusKm) {
   const types = OSM.SOURCES.map(s => s.type);
+  const groups = OSM.tileGroups(lat, lng, radiusKm);
   const started = Date.now();
-  const answers = await Promise.allSettled(types.map((t) => {
+  /* Порядок — плитка за плиткой: если бюджет кончится на второй плите,
+     у каждого типа уже будет хоть что-то из центральной. */
+  const jobs = [];
+  groups.forEach((g) => { types.forEach((t) => jobs.push([t, g])); });
+  const answers = await mapLimit(jobs, PARALLEL, ([t, b]) => {
     const left = Math.max(2000, BUDGET_MS - (Date.now() - started));
-    return withDeadline(fetchOverpass(OSM.queryOne(lat, lng, radiusKm, t)), left, t);
-  }));
+    return withDeadline(fetchOverpass(OSM.queryOne(lat, lng, radiusKm, t, b)), left, t)
+      .then((v) => ({ ok: true, v }), (e) => ({ ok: false, e }));
+  });
   const elements = [];
+  const got = {};
+  const failed = {};
   let firstErr = null;
-  const missing = [];
-  answers.forEach((a, i) => {
-    if (a.status === 'fulfilled' && a.value && Array.isArray(a.value.elements)) {
-      elements.push(...a.value.elements);
-      /* Тип, по которому ничего не пришло, тоже считаем неполным: зеркало
-         умеет отвечать 200 с пустым списком, пока данные не готовы, и тогда
-         «клиники пропали» застряло бы в кэше на неделю. */
-      if (!a.value.elements.length) missing.push(types[i]);
+  jobs.forEach(([t], i) => {
+    const a = answers[i];
+    if (a && a.ok && a.v && Array.isArray(a.v.elements)) {
+      elements.push(...a.v.elements);
+      got[t] = (got[t] || 0) + a.v.elements.length;
     } else {
-      missing.push(types[i]);
-      if (!firstErr) firstErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ');
+      failed[t] = (failed[t] || 0) + 1;
+      if (!firstErr) firstErr = (a && a.e) || new Error('overpass: пустой ответ');
     }
   });
+  /* Тип неполный, если по нему не пришло ни одного элемента или хоть одна
+     плитка не ответила: зеркало умеет отвечать 200 с пустым списком, пока
+     данные не готовы, и тогда «клиники пропали» застряло бы в кэше на неделю. */
+  const missing = types.filter(t => !got[t] || failed[t]);
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
   // missing: типы, которые не пришли или пришли пустыми — кэш ненадолго
   return { elements, missing, error: firstErr };

@@ -486,6 +486,17 @@ async function pushProbe(base, ownerId, cookieClient) {
     const qOne = osmShared.queryOne(55.7963, 49.1088, 5, 'vet');
     ok(!/around:/.test(qOne) && /amenity/.test(qOne) && /veterinary/.test(qOne), 'запрос по типу идёт по bbox, без around', qOne.slice(0, 60));
     ok(osmShared.queryOne(55.7963, 49.1088, 5, 'nope') === '', 'неизвестный тип не превращается в пустой запрос');
+    // большая рамка режется на плитки: зеркало роняет bbox шире ~0,1°
+    const oneTile = osmShared.tiles(55.7963, 49.1088, 2);
+    ok(oneTile.length === 1, 'для пары километров хватает одной плитки', oneTile.length);
+    const cityTiles = osmShared.tiles(55.7963, 49.1088, 12);
+    ok(cityTiles.length > 1 && cityTiles.length <= 18, 'город режется на несколько плиток, но не на сотни', cityTiles.length);
+    const tileSide = cityTiles[0].split(',').map(Number);
+    ok((tileSide[2] - tileSide[0]) <= 0.091 && (tileSide[3] - tileSide[1]) <= 0.091, 'плитка не шире 0,09°', cityTiles[0]);
+    const wideTiles = osmShared.tiles(55.7963, 49.1088, 50);
+    ok(wideTiles.length <= 18, 'радиус 50 км не превращается в три сотни запросов', wideTiles.length);
+    const boxedQuery = osmShared.queryOne(55.7963, 49.1088, 12, 'vet', cityTiles[0]);
+    ok(boxedQuery.includes(cityTiles[0]) && !boxedQuery.includes('49.20'), 'запрос по типу спрашивает именно переданную плитку', boxedQuery.slice(0, 80));
 
     const liveSample = osmShared.toPlace({ type: 'node', id: 1, lat: 55.79, lon: 49.11, tags: { amenity: 'veterinary', name: 'Тест', phone: '+78435183911', opening_hours: 'Mo-Fr 08:00-20:00' } });
     ok(liveSample && /^\+7 843 518-39-11$/.test(liveSample.phone) && liveSample.open === 'пн–пт 08:00–20:00', 'живой объект OSM получает нормализованные часы и телефон', liveSample && [liveSample.phone, liveSample.open]);
@@ -541,6 +552,16 @@ async function pushProbe(base, ownerId, cookieClient) {
       }
       const halfEmpty = await fakeOsm.places(56.14, 47.25, 12, {});
       ok(halfEmpty.partial === true && halfEmpty.missing.includes('vet'), 'тип, ответивший пусто, считается неполным', halfEmpty.missing);
+      // часть плиток упала — ответ по типу неполный, кэшировать его нельзя надолго
+      global.fetch = async (url, init) => {
+        const body = String(init && init.body || '');
+        if (/veterinary/.test(body) && body.includes('55.43964,48.46888')) throw new Error('overpass 504');
+        if (/veterinary/.test(body)) return reply([{ type: 'node', id: 44, lat: 55.80, lon: 49.11, tags: { amenity: 'veterinary', name: 'Клиника' } }]);
+        return reply([{ type: 'node', id: 45, lat: 55.79, lon: 49.11, tags: { name: 'Парк', leisure: 'park' } }]);
+      };
+      const tiled = await fakeOsm.places(55.80, 49.11, 40, {});
+      ok(tiled.available === true && tiled.places.length > 0, 'если часть плиток отвалилась — всё равно отдаём что нашлось', tiled.places.length);
+      ok(tiled.partial === true && tiled.missing.includes('vet'), 'упавшая плитка делает тип неполным', tiled.missing);
     } finally {
       global.fetch = realFetch;
     }
