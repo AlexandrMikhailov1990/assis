@@ -508,6 +508,24 @@ async function pushProbe(base, ownerId, cookieClient) {
     const appJs = await fetch(`http://127.0.0.1:${PORT}/app.js`);
     const appText = await appJs.text();
     ok(appJs.status === 200 && /Хвост Рядом/.test(appText) && !/^<!doctype html>/i.test(appText.trim()), 'app.js отдаётся как скрипт, а не как index.html', appText.slice(0, 30));
+    // Панель владельца — отдельная страница. Регрессия: admin.html/admin.js
+    // не попали в сборку образа (COPY в Dockerfile перечисляет файлы
+    // поимённо), и /admin.html молча отдавал index.html — «панель» вела на карту.
+    for (const f of ['admin.html', 'admin.js']) {
+      const r = await fetch(`http://127.0.0.1:${PORT}/${f}`);
+      const txt = (await r.text()).trim();
+      // .js не должен начинаться с <!doctype html>, .html — должен: так и
+      // видно, не подменил ли ответ SPA-обработчик
+      const looksRight = f.endsWith('.js') ? !/^<!doctype html>/i.test(txt) : /^<!doctype html>/i.test(txt);
+      ok(r.status === 200 && looksRight, `${f} отдаётся своим файлом, а не index.html`, txt.slice(0, 40));
+    }
+    const admHtml = await (await fetch(`http://127.0.0.1:${PORT}/admin.html`)).text();
+    ok(/Панель владельца/.test(admHtml) && /admin\.js/.test(admHtml), 'admin.html — это панель, а не главная страница');
+    // пропавший файл должен давать 404, а не «главную страницу»: иначе
+    // отсутствие файла в сборке выглядит как «перекинуло на карту»
+    const miss = await fetch(`http://127.0.0.1:${PORT}/no-such-file.js`);
+    ok(miss.status === 404 && !/<!doctype html>/i.test((await miss.text()).trim()), 'пропавший файл — 404, а не index.html', miss.status);
+
     // поиск по справочнику живёт в app.js, данные о парках — в data.js
     for (const f of ['app.js', 'data.js']) {
       const r = await fetch(`http://127.0.0.1:${PORT}/${f}`);

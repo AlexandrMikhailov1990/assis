@@ -41,7 +41,17 @@ app.use(express.static(root, {
   extensions: ['html'],
 }));
 
-app.get('/{*splat}', (req, res) => res.sendFile(path.join(root, 'index.html')));
+// Всё остальное — главная страница (у приложения один экран и модалки).
+// Но НЕ для пропавших файлов: запрос /admin.html, которого нет в сборке,
+// молча возвращал index.html — панель владельца открывала карту, и причины
+// этого по сети было не увидеть. Теперь такой запрос честно даёт 404.
+app.get('/{*splat}', (req, res, next) => {
+  if (/\.[a-z0-9]{2,5}$/i.test(req.path)) {
+    res.status(404).type('text/plain').send('Not found: ' + req.path);
+    return;
+  }
+  res.sendFile(path.join(root, 'index.html'), (err) => { if (err) next(err); });
+});
 
 const port = Number(process.env.PORT) || 3000;
 const host = process.env.HOST || '0.0.0.0';
