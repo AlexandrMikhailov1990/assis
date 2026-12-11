@@ -75,6 +75,8 @@ async function pushProbe(base, ownerId, cookieClient) {
       // http без TLS: cookie без Secure, иначе fetch не сохранит её в тестах
       TAIL_SECURE_COOKIE: '0',
       TRUST_PROXY_HOPS: '0',
+      // наружу в тестах не ходим: маршрут должен отвечать сразу и без сети
+      TAIL_OSM_ENDPOINTS: 'off',
     }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -476,6 +478,15 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(osmShared.opening('Mo-Fr 09:00-20:00; Sa-Su 10:00-19:00') === 'пн–пт 09:00–20:00, сб–вс 10:00–19:00', 'несколько правил часов переводятся вместе', osmShared.opening('Mo-Fr 09:00-20:00; Sa-Su 10:00-19:00'));
     ok(osmShared.phone('+78125705659') === '+7 812 570-56-59', 'телефон приводится к одному виду', osmShared.phone('+78125705659'));
     ok(osmShared.phone('+73432577022;+7 922 0379759') === '+7 343 257-70-22', 'из нескольких телефонов берём первый');
+    // запрос к зеркалу: bbox, а не around — around зеркало maps.mail.ru не тянет
+    const bboxCase = osmShared.bbox(55.7963, 49.1088, 3);
+    ok(/^55\.7\d+,49\.\d+,55\.8\d+,49\.\d+$/.test(bboxCase), 'bbox считается вокруг точки', bboxCase);
+    const northBox = osmShared.bbox(68.97, 33.07, 3).split(',').map(Number);
+    ok((northBox[3] - northBox[1]) > (northBox[2] - northBox[0]) * 2, 'на севере bbox по долготе шире, чтобы радиус был честным');
+    const qOne = osmShared.queryOne(55.7963, 49.1088, 5, 'vet');
+    ok(!/around:/.test(qOne) && /amenity/.test(qOne) && /veterinary/.test(qOne), 'запрос по типу идёт по bbox, без around', qOne.slice(0, 60));
+    ok(osmShared.queryOne(55.7963, 49.1088, 5, 'nope') === '', 'неизвестный тип не превращается в пустой запрос');
+
     const liveSample = osmShared.toPlace({ type: 'node', id: 1, lat: 55.79, lon: 49.11, tags: { amenity: 'veterinary', name: 'Тест', phone: '+78435183911', opening_hours: 'Mo-Fr 08:00-20:00' } });
     ok(liveSample && /^\+7 843 518-39-11$/.test(liveSample.phone) && liveSample.open === 'пн–пт 08:00–20:00', 'живой объект OSM получает нормализованные часы и телефон', liveSample && [liveSample.phone, liveSample.open]);
 

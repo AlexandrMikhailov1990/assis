@@ -25,6 +25,40 @@
   ];
 
   /** Overpass QL: только точки и площадки внутри радиуса, без лишних тегов. */
+  /* Запрос по одному типу мест. Зеркало maps.mail.ru захлёбывается на пачке
+     операторов в одном запросе (отвечает 504), а по одному — отдаёт стабильно.
+     Поэтому сервер спрашивает типы по отдельности и склеивает ответы. */
+  /* bbox вокруг точки: по градусу широты ~111 км, по долготе — меньше,
+     поэтому долготу делим на косинус широты (в Мурманске иначе «квадрат»
+     оказался бы вдвое уже радиуса). */
+  function bbox(lat, lng, radiusKm) {
+    const dLat = Number(radiusKm) / 111;
+    const dLng = dLat / Math.max(0.2, Math.cos(Number(lat) * Math.PI / 180));
+    const f = (v) => v.toFixed(5);
+    return [f(lat - dLat), f(lng - dLng), f(lat + dLat), f(lng + dLng)].join(',');
+  }
+
+  /* Запрос по одному типу мест. Зеркало maps.mail.ru захлёбывается на
+     around-поиске (отвечает 504) и на пачке операторов в одном запросе, а по
+     bbox и по одному типу отдаёт мгновенно. Точный радиус всё равно отсекает
+     pick(), поэтому bbox — это только грубая рамка вокруг человека. */
+  function queryOne(lat, lng, radiusKm, type) {
+    const km = Math.max(1, Math.min(50, Number(radiusKm) || 15));
+    const around = `(${bbox(lat, lng, km)})`;
+    const src = SOURCES.filter(s => !type || s.type === type);
+    const parts = [];
+    src.forEach((s) => {
+      s.tags.forEach(([k, v]) => {
+        parts.push(`node["${k}"="${v}"]${around};`);
+        parts.push(`way["${k}"="${v}"]${around};`);
+        if (k === 'leisure') return;
+        parts.push(`relation["${k}"="${v}"]${around};`);
+      });
+    });
+    if (!parts.length) return '';
+    return `[out:json][timeout:20];(${parts.join('')});out center 150;`;
+  }
+
   function query(lat, lng, radiusKm) {
     const r = Math.round(Math.max(1, Math.min(50, Number(radiusKm) || 15)) * 1000);
     const around = `(around:${r},${Number(lat).toFixed(5)},${Number(lng).toFixed(5)})`;
@@ -189,5 +223,5 @@
       });
   }
 
-  return { SOURCES, query, parse, pick, toPlace, opening, phone, metersBetween };
+  return { SOURCES, query, queryOne, bbox, parse, pick, toPlace, opening, phone, metersBetween };
 });

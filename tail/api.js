@@ -696,6 +696,8 @@
    */
   const PLACES_KEY = 'tail-osm-places-v1';
   const PLACES_TTL = 24 * 3600e3;
+  /* Пустой ответ не кэшируем: иначе после одного сбоя зеркала справочник на
+     сутки остался бы пустым. Непустой — не больше 12 ячеек. */
   /* Тот же порядок, что на сервере: первым — зеркало, доступное из России. */
   const OVERPASS = [
     'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
@@ -715,7 +717,7 @@
         const all = JSON.parse(localStorage.getItem(PLACES_KEY)) || {};
         all[cell] = { at: Date.now(), places };
         // держим не больше 12 ячеек: справочник не должен съесть всю квоту
-        Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(12).forEach(k => delete all[k]);
+        Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(12).forEach(k => { delete all[k]; });
         localStorage.setItem(PLACES_KEY, JSON.stringify(all));
       } catch { /* переполнение квоты — не критично */ }
     },
@@ -757,7 +759,19 @@
       }
       const OSM = window.TailOsm;
       if (!OSM) return { places: [], available: false };
-      const json = await osmDirect(OSM.query(lat, lng, radius));
+      /* По типу — отдельный запрос: зеркало maps.mail.ru отдаёт bbox-выборку
+         по одному типу, а пачку операторов в одном запросе роняет в 504. */
+      const answers = await Promise.allSettled(
+        OSM.SOURCES.map(src => osmDirect(OSM.queryOne(lat, lng, radius, src.type))),
+      );
+      const elements = [];
+      let lastErr = null;
+      answers.forEach((a) => {
+        if (a.status === 'fulfilled' && a.value && Array.isArray(a.value.elements)) elements.push(...a.value.elements);
+        else if (!lastErr) lastErr = (a.status === 'rejected' && a.reason) || new Error('overpass: пустой ответ');
+      });
+      if (!elements.length) throw lastErr || new Error('overpass недоступен');
+      const json = { elements };
       const parsed = OSM.pick(OSM.parse(json, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 });
       if (parsed.length) placesCache.write(cell, parsed);
       return { places: parsed, available: true, cached: false };
