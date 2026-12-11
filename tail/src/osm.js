@@ -224,7 +224,19 @@ async function fetchEveryType(lat, lng, radiusKm) {
      плитка не ответила: иначе «клиники пропали» застряло бы в кэше на неделю. */
   const missing = types.filter(t => !answered[t] || failed[t]);
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
-  return { elements, missing, empty, error: firstErr };
+
+  /* Добираем адреса: клиника/магазин в OSM часто стоит точкой без addr:*,
+     а дом рядом — с номером. Один небольшой запрос на весь город вместо
+     десятков геокодеров; если он не прошёл, просто не будет адресов. */
+  let near = [];
+  try {
+    const centre = groups[0];
+    const left = Math.max(3000, BUDGET_MS - (Date.now() - started));
+    const j = await withDeadline(fetchOverpass(OSM.queryAddresses(lat, lng, radiusKm, centre)), left, 'houses');
+    near = OSM.houses(j);
+  } catch (e) { /* без адресов, но справочник живой */ }
+
+  return { elements, missing, empty, near, error: firstErr };
 }
 
 function createOsm(db) {
@@ -262,14 +274,25 @@ function createOsm(db) {
     }
     try {
       const json = await fetchEveryType(lat, lng, radius);
+      /* Клиники без addr:* подписываем ближайшим домом: «около проспект
+         Победы, 43» честнее, чем «адрес уточняется» при наличии координат. */
+      const housesNear = json.near || [];
+      let approxHit = 0;
       const parsed = OSM.pick(OSM.parse(json, { cityId: o.cityId || '', cityName: o.cityName || '' }), {
         lat, lng, radiusKm: radius, perType: 40,
+      }).map((p) => {
+        if (!/^адрес не указан/.test(p.address)) return p;
+        const near = housesNear.length ? OSM.nearAddress(p, housesNear) : null;
+        if (!near) return p;
+        approxHit += 1;
+        return { ...p, address: near.address, addrApprox: true, addrDist: near.distance };
       });
       /* Частичный ответ (какой-то тип не успел) кэшируем ненадолго: иначе
          «клиники не пришли» висело бы в справочнике неделю — ровно так и
          вышло с Иркутском, где пришли одни парки. */
       const partial = !!(json.missing && json.missing.length);
       put.run(cell, JSON.stringify({ places: parsed, missing: json.missing || [], empty: json.empty || [] }), Date.now());
+      if (process.env.TAIL_DEBUG_OSM) console.log('[osm] approx-адресов:', approxHit, 'из', parsed.length);
       if (Math.random() < 0.05) prune.run(Date.now() - 30 * 24 * 3600e3);
       return {
         places: parsed,

@@ -469,6 +469,8 @@ async function pushProbe(base, ownerId, cookieClient) {
     const swJs = await (await fetch(`http://127.0.0.1:${PORT}/sw.js`)).text();
     ok(/data-regions\.js/.test(swJs), 'service worker кэширует снимок OSM');
     ok(/TAIL_RU_OSM/.test(appText) && /regionOsmPlaces/.test(appText), 'справочник берёт места из снимка OSM');
+    ok(/addrApprox/.test(appText), 'интерфейс честно помечает адрес, взятый по соседнему дому');
+    ok(/точку смотрите на карте/.test(appText), 'без улицы карточка отправляет на карту, а не пишет «адрес уточняется» в пустоту');
 
     // разбор OSM: часы и телефоны одинаково и в снимке, и в живом ответе
     const osmShared = require('../osm-shared.js');
@@ -502,6 +504,17 @@ async function pushProbe(base, ownerId, cookieClient) {
     const demoApi = await (await fetch(`http://127.0.0.1:${PORT}/api.js`)).text();
     ok(/tileGroups/.test(demoApi), 'демо-режим тоже режет рамку на плитки');
     ok(/partial: !!missing\.length/.test(demoApi), 'демо-режим помечает частичный ответ');
+
+    // в снимке адрес — из OSM, без выдумок; пустой помечен как «уточняется»
+    const regionsSnap = (() => {
+      const sandbox = { window: {} };
+      require('vm').runInNewContext(require('fs').readFileSync(require('path').join(__dirname, '..', 'data-regions.js'), 'utf8'), sandbox);
+      return sandbox.window.TAIL_RU_OSM;
+    })();
+    const snapPlaces = regionsSnap.PLACES || [];
+    const snapNoAddr = snapPlaces.filter(p => /адрес уточняется/.test(p.address));
+    ok(snapNoAddr.every(p => isFinite(p.lat) && isFinite(p.lng)), 'места без адреса всё равно имеют координаты');
+    ok(snapPlaces.every(p => p.address !== ''), 'у каждого места снимка есть подпись адреса');
 
     const liveSample = osmShared.toPlace({ type: 'node', id: 1, lat: 55.79, lon: 49.11, tags: { amenity: 'veterinary', name: 'Тест', phone: '+78435183911', opening_hours: 'Mo-Fr 08:00-20:00' } });
     ok(liveSample && /^\+7 843 518-39-11$/.test(liveSample.phone) && liveSample.open === 'пн–пт 08:00–20:00', 'живой объект OSM получает нормализованные часы и телефон', liveSample && [liveSample.phone, liveSample.open]);
@@ -568,9 +581,35 @@ async function pushProbe(base, ownerId, cookieClient) {
       const twiceEmpty = await fakeOsm.places(57.02, 46.10, 12, {});
       ok(vetAsks > 1, 'пустой тип перепроверяется повторным запросом, а не принимается сразу', vetAsks);
       ok(twiceEmpty.partial === false && twiceEmpty.empty.includes('vet'), 'пусто и после повтора — это «мест нет», а не «не догрузилось»', twiceEmpty);
-      const againRows = [...osmStore.rows.values()];
-      const emptyStored = JSON.parse(againRows[againRows.length - 1].payload);
-      ok(emptyStored.empty && emptyStored.empty.includes('vet'), 'подтверждённая пустота записана отдельно от непрошедших типов', emptyStored);
+
+      // адрес клиники без addr:* достаём по соседнему дому — но не выдумываем
+      const nearHit = osmShared.nearAddress({ lat: 55.7543, lng: 49.2140 }, [
+        { street: 'проспект Победы', house: '43', lat: 55.7548, lng: 49.2151 },
+        { street: 'улица Родины', house: '43Б', lat: 55.7693, lng: 49.2095 },
+      ]);
+      ok(nearHit && nearHit.address === 'проспект Победы, 43' && nearHit.approx === true, 'адрес берётся по ближайшему дому', nearHit);
+      ok(osmShared.nearAddress({ lat: 55.7100, lng: 49.1900 }, [{ street: 'улица Родины', house: '43Б', lat: 55.7693, lng: 49.2095 }]) === null, 'дом дальше 150 м адресом не считается');
+      const houseList = osmShared.houses({ elements: [
+        { type: 'node', lat: 55.75, lon: 49.21, tags: { 'addr:street': 'проспект Победы', 'addr:housenumber': '43' } },
+        { type: 'node', lat: 55.76, lon: 49.22, tags: { 'addr:street': 'без номера' } },
+      ] });
+      ok(houseList.length === 1 && houseList[0].house === '43', 'дома берём только с улицей и номером', houseList.length);
+      ok(/addr:housenumber/.test(osmShared.queryAddresses(55.75, 49.21, 6)), 'запрос домов спрашивает addr:housenumber');
+
+      // клиника без addr:* в живом ответе получает адрес по дому рядом
+      global.fetch = async (url, init) => {
+        const body = String(init && init.body || '');
+        if (/addr:housenumber/.test(body)) return reply([{ type: 'node', id: 900, lat: 55.7548, lon: 49.2151, tags: { 'addr:street': 'проспект Победы', 'addr:housenumber': '43' } }]);
+        if (/veterinary/.test(body)) return reply([{ type: 'node', id: 901, lat: 55.7543, lon: 49.2140, tags: { amenity: 'veterinary', name: 'Три кота' } }]);
+        return reply([]);
+      };
+      const withAddr = await fakeOsm.places(55.7601, 49.2201, 6, {});
+      const clinic = withAddr.places.find(p => p.type === 'vet');
+      ok(clinic && clinic.address === 'проспект Победы, 43' && clinic.addrApprox === true, 'клинике без addr:* достался соседний дом', clinic && clinic.address);
+      // ячейку берём по ключу: соседние проверки пишут в те же rows
+      const emptyCell = osmModule.cellKey(57.02, 46.10, 12);
+      const emptyStored = JSON.parse((osmStore.rows.get(emptyCell) || {}).payload || '{}');
+      ok(emptyStored.empty && emptyStored.empty.includes('vet'), 'подтверждённая пустота записана отдельно от непрошедших типов', emptyStored && emptyStored.empty);
       // часть плиток упала — ответ по типу неполный, кэшировать его нельзя надолго
       global.fetch = async (url, init) => {
         const body = String(init && init.body || '');
