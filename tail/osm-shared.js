@@ -25,9 +25,6 @@
   ];
 
   /** Overpass QL: только точки и площадки внутри радиуса, без лишних тегов. */
-  /* Запрос по одному типу мест. Зеркало maps.mail.ru захлёбывается на пачке
-     операторов в одном запросе (отвечает 504), а по одному — отдаёт стабильно.
-     Поэтому сервер спрашивает типы по отдельности и склеивает ответы. */
   /* bbox вокруг точки: по градусу широты ~111 км, по долготе — меньше,
      поэтому долготу делим на косинус широты (в Мурманске иначе «квадрат»
      оказался бы вдвое уже радиуса). */
@@ -38,21 +35,67 @@
     return [f(lat - dLat), f(lng - dLng), f(lat + dLat), f(lng + dLng)].join(',');
   }
 
-  /* Запрос по одному типу мест. Зеркало maps.mail.ru захлёбывается на
-     around-поиске (отвечает 504) и на пачке операторов в одном запросе, а по
-     bbox и по одному типу отдаёт мгновенно. Точный радиус всё равно отсекает
-     pick(), поэтому bbox — это только грубая рамка вокруг человека. */
-  function queryOne(lat, lng, radiusKm, type) {
+  /* Предел одной выборки. Зеркало maps.mail.ru падает (504) и на around-поиске,
+     и на bbox шире ~0.1° по широте, а маленькую рамку отдаёт мгновенно.
+     Поэтому большой радиус режем на плитки и склеиваем ответы. */
+  const TILE_DEG = 0.09;
+  const MAX_TILES = 18;
+
+  /* Плитки, покрывающие bbox вокруг точки. Одна плитка для обычного города —
+     это один запрос; для 50 км их будет несколько. */
+  function tiles(lat, lng, radiusKm) {
     const km = Math.max(1, Math.min(50, Number(radiusKm) || 15));
-    const around = `(${bbox(lat, lng, km)})`;
+    const dLat = km / 111;
+    const dLng = dLat / Math.max(0.2, Math.cos(Number(lat) * Math.PI / 180));
+    const north = Number(lat) + dLat, south = Number(lat) - dLat;
+    const west = Number(lng) - dLng, east = Number(lng) + dLng;
+    /* Шаг не мельче TILE_DEG, но и не больше, чем нужно для MAX_TILES плиток:
+       иначе радиус 50 км превратился бы в три сотни запросов к чужому сервису. */
+    const h = north - south, w = east - west;
+    let step = Math.max(TILE_DEG, Math.sqrt((h * w) / MAX_TILES));
+    const count = (st) => Math.ceil(h / st - 1e-9) * Math.ceil(w / st - 1e-9);
+    while (count(step) > MAX_TILES) step *= 1.15;
+    const out = [];
+    for (let la = south; la < north - 1e-9; la += step) {
+      for (let lo = west; lo < east - 1e-9; lo += step) {
+        out.push([
+          la.toFixed(5), lo.toFixed(5),
+          Math.min(la + step, north).toFixed(5),
+          Math.min(lo + step, east).toFixed(5),
+        ].join(','));
+      }
+    }
+    return out.length ? out : [bbox(lat, lng, km)];
+  }
+
+  /* По скольку плиток объединяем в один запрос: 4 маленькие рамки зеркало
+     переваривает, а десяток уже роняет. */
+  const TILES_PER_QUERY = 4;
+
+  /* Плитки, сгруппированные в запросы. Для радиуса 12 км это 4 запроса на тип
+     вместо 15 — чужой сервис не надо заваливать пачкой. */
+  function tileGroups(lat, lng, radiusKm) {
+    const list = tiles(lat, lng, radiusKm);
+    const groups = [];
+    for (let i = 0; i < list.length; i += TILES_PER_QUERY) groups.push(list.slice(i, i + TILES_PER_QUERY));
+    return groups;
+  }
+
+  /* Запрос по одному типу мест и одной рамке (или пачке рамок). Точный радиус
+     всё равно отсекает pick(), поэтому bbox — только грубая рамка. */
+  function queryOne(lat, lng, radiusKm, type, box) {
+    const boxes = (Array.isArray(box) ? box : [box]).filter(Boolean);
+    if (!boxes.length) boxes.push(bbox(lat, lng, Math.max(1, Math.min(50, Number(radiusKm) || 15))));
     const src = SOURCES.filter(s => !type || s.type === type);
     const parts = [];
     src.forEach((s) => {
       s.tags.forEach(([k, v]) => {
-        parts.push(`node["${k}"="${v}"]${around};`);
-        parts.push(`way["${k}"="${v}"]${around};`);
-        if (k === 'leisure') return;
-        parts.push(`relation["${k}"="${v}"]${around};`);
+        boxes.forEach((b) => {
+          parts.push(`node["${k}"="${v}"](${b});`);
+          parts.push(`way["${k}"="${v}"](${b});`);
+          if (k === 'leisure') return;
+          parts.push(`relation["${k}"="${v}"](${b});`);
+        });
       });
     });
     if (!parts.length) return '';
@@ -223,5 +266,5 @@
       });
   }
 
-  return { SOURCES, query, queryOne, bbox, parse, pick, toPlace, opening, phone, metersBetween };
+  return { SOURCES, query, queryOne, bbox, tiles, tileGroups, parse, pick, toPlace, opening, phone, metersBetween };
 });
