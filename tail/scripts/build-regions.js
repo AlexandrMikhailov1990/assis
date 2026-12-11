@@ -46,43 +46,9 @@ function loadSnapshot() {
   return sandbox.window.TAIL_RU_OSM;
 }
 
-const HOURS = [
-  [/^24\/7$/, 'круглосуточно'],
-  [/^Mo-Su 00:00-00:00$/, 'круглосуточно'],
-  [/^Mo-Su (\d\d:\d\d)-(\d\d:\d\d)$/, (m) => `ежедневно ${m[1]}–${m[2]}`],
-  [/^Mo-Fr (\d\d:\d\d)-(\d\d:\d\d); ?Sa-Su (\d\d:\d\d)-(\d\d:\d\d)$/, (m) => `пн–пт ${m[1]}–${m[2]}, сб–вс ${m[3]}–${m[4]}`],
-  [/^Mo-Sa (\d\d:\d\d)-(\d\d:\d\d); ?Su (\d\d:\d\d)-(\d\d:\d\d)$/, (m) => `пн–сб ${m[1]}–${m[2]}, вс ${m[3]}–${m[4]}`],
-  [/^Mo-Sa (\d\d:\d\d)-(\d\d:\d\d); ?Su off$/, (m) => `пн–сб ${m[1]}–${m[2]}, вс выходной`],
-  [/^Mo-Fr (\d\d:\d\d)-(\d\d:\d\d)$/, (m) => `пн–пт ${m[1]}–${m[2]}`],
-  [/^Mo-Sa (\d\d:\d\d)-(\d\d:\d\d)$/, (m) => `пн–сб ${m[1]}–${m[2]}`],
-  [/^(\d\d:\d\d)-(\d\d:\d\d)$/, (m) => `ежедневно ${m[1]}–${m[2]}`],
-];
-
-/** Часы из OSM в человеческую строку. Непонятный формат — пустая строка. */
-function hours(osm) {
-  if (!osm) return '';
-  const src = String(osm)
-    .replace(/^PH,?/, '')                       // «PH,Mo-Su …» — как без уточнения
-    .replace(/\s+/g, ' ')
-    .trim();
-  for (const [re, out] of HOURS) {
-    const m = src.match(re);
-    if (m) return typeof out === 'function' ? out(m) : out;
-  }
-  return '';
-}
-
-/** Телефон в виде +7 383 281-30-16 из «+73832813016» / «+7 383 2813016». */
-function phone(raw) {
-  const first = String(raw || '').split(';')[0].trim();
-  const digits = first.replace(/[^\d+]/g, '');
-  if (digits.length < 10) return '';
-  let d = digits.replace(/^\+/, '');
-  if (d.length === 11 && d.startsWith('8')) d = '7' + d.slice(1);
-  if (d.length !== 11 || !d.startsWith('7')) return '';
-  const rest = d.slice(1);
-  return `+7 ${rest.slice(0, 3)} ${rest.slice(3, 6)}-${rest.slice(6, 8)}-${rest.slice(8, 10)}`;
-}
+/* Часы и телефоны разбираем тем же кодом, что и живой Overpass — иначе
+   снимок и сеть показывали бы один объект по-разному. */
+const OSM = require(path.join(ROOT, 'osm-shared.js'));
 
 const TYPES = [
   ['v', (t) => t.amenity === 'veterinary'],
@@ -130,7 +96,7 @@ async function cityRows(city) {
     rows.push([
       el.id, kind[0], t.name,
       t['addr:street'] || '', t['addr:housenumber'] || '',
-      phone(t.phone || t['contact:phone']), hours(t.opening_hours),
+      OSM.phone(t.phone || t['contact:phone']), OSM.opening(t.opening_hours),
       Number(lat.toFixed(7)), Number(lng.toFixed(7)),
     ]);
   });
@@ -226,7 +192,7 @@ function rewrite() {
   console.log(`Перезаписано: ${Object.keys(rows).length} городов, ${total} мест`);
 }
 
-module.exports = { hours, phone, render, cityRows };
+module.exports = { render, cityRows, opening: OSM.opening, phone: OSM.phone };
 
 if (require.main !== module) return;
 

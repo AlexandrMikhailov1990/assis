@@ -61,21 +61,54 @@
     return parts.join(', ');
   }
 
-  /* Часы OSM обычно в виде «Mo-Su 10:00-22:00» — переводим дни на русский,
-     остальное оставляем как есть. Не поняли формат — оставляем строку целиком. */
+  /* Часы OSM обычно в виде «Mo-Su 10:00-22:00» — переводим дни на русский.
+     Правил бывает несколько («Mo-Fr 09:00-20:00; Sa-Su 10:00-19:00») —
+     переводим каждое и склеиваем через запятую. Не поняли формат — оставляем
+     строку целиком: лучше сырой OSM, чем выдуманные часы. */
   const DAYS = [['Mo', 'пн'], ['Tu', 'вт'], ['We', 'ср'], ['Th', 'чт'], ['Fr', 'пт'], ['Sa', 'сб'], ['Su', 'вс']];
+  const RANGES = {
+    'Mo-Su': 'ежедневно', 'Mo-Sa': 'пн–сб', 'Mo-Fr': 'пн–пт', 'Sa-Su': 'сб–вс',
+    'Tu-Su': 'вт–вс', 'Mo,Tu,We,Th,Fr': 'пн–пт', 'Sa,Su': 'сб–вс',
+  };
+  function dayName(code) {
+    return RANGES[code] || (DAYS.find(d => d[0] === code) || [, ''])[1];
+  }
+  function oneRule(rule) {
+    // «09:00-21:00» без дней в OSM значит «каждый день»
+    const bare = rule.match(/^(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/);
+    if (bare) return 'ежедневно ' + bare[1] + '–' + bare[2];
+    const m = rule.match(/^([A-Za-z,\-]+)\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/);
+    if (!m) return '';
+    const days = dayName(m[1]);
+    if (!days) return '';
+    return days + ' ' + m[2] + '–' + m[3];
+  }
   function opening(raw) {
     const s = String(raw || '').trim();
     if (!s) return '';
-    if (/^24\/7$/.test(s)) return 'круглосуточно';
-    const m = s.match(/^(Mo-Su|Mo-Sa|Mo-Fr|Sa-Su|Mo|Tu|We|Th|Fr|Sa|Su)\s+(\d{1,2}:\d{2})-(\d{1,2}:\d{2})$/);
-    if (m) {
-      const days = m[1] === 'Mo-Su' ? 'ежедневно' : m[1] === 'Mo-Sa' ? 'пн–сб'
-        : m[1] === 'Mo-Fr' ? 'пн–пт' : m[1] === 'Sa-Su' ? 'сб–вс'
-          : (DAYS.find(d => d[0] === m[1]) || [, m[1]])[1];
-      return days + ' ' + m[2] + '–' + m[3];
-    }
+    if (/^24\/7$/.test(s) || /^Mo-Su 00:00-00:00$/.test(s)) return 'круглосуточно';
+    const parts = s.split(';').map(x => x.trim()).filter(Boolean)
+      // «Su off» — честнее сказать, что выходной, чем промолчать про вс
+      .map((x) => {
+        const off = x.match(/^([A-Za-z,\-]+)\s+off$/);
+        if (off) { const d = dayName(off[1]); return d ? d + ' выходной' : ''; }
+        return oneRule(x);
+      });
+    if (parts.length && parts.every(Boolean)) return parts.join(', ');
     return s;
+  }
+
+  /* Телефон из OSM бывает «+78125705659», «+7 812 5705659», «+7 (928) 600-86-35».
+     Приводим к одному виду: +7 812 570-56-59. Не разобрали — оставляем как есть. */
+  function phone(raw) {
+    const first = String(raw || '').split(';')[0].trim();
+    if (!first) return '';
+    const digits = first.replace(/[^\d+]/g, '');
+    let d = digits.replace(/^\+/, '');
+    if (d.length === 11 && d.startsWith('8')) d = '7' + d.slice(1);
+    if (d.length !== 11 || !d.startsWith('7')) return first;
+    const r = d.slice(1);
+    return `+7 ${r.slice(0, 3)} ${r.slice(3, 6)}-${r.slice(6, 8)}-${r.slice(8, 10)}`;
   }
 
   /** Один элемент Overpass → место в формате приложения (или null). */
@@ -89,7 +122,6 @@
     const c = el.center || {};
     const lat = el.lat != null ? el.lat : c.lat;
     const lng = el.lon != null ? el.lon : (el.lng != null ? el.lng : c.lon);
-    if (!isFinite(lat) || !isFinite(lng)) return null;
     if (!isFinite(lat) || !isFinite(lng)) return null;
     const o = opts || {};
     const streetLine = street(tags);
@@ -110,7 +142,7 @@
       district,
       cityName: tags['addr:city'] || (o.cityName || ''),
       open: opening(tags.opening_hours),
-      phone: tags.phone || tags['contact:phone'] || '',
+      phone: phone(tags.phone || tags['contact:phone'] || tags['contact:mobile'] || ''),
       site: tags.website || tags['contact:website'] || '',
       note: note || (type === 'park' ? 'Парк по данным OpenStreetMap' : ''),
       fenced: tags.barrier === 'fence' || tags.fenced === 'yes' || undefined,
@@ -157,5 +189,5 @@
       });
   }
 
-  return { SOURCES, query, parse, pick, toPlace, opening, metersBetween };
+  return { SOURCES, query, parse, pick, toPlace, opening, phone, metersBetween };
 });

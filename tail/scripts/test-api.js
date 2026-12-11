@@ -468,6 +468,17 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(/data-regions\.js/.test(swJs), 'service worker кэширует снимок OSM');
     ok(/TAIL_RU_OSM/.test(appText) && /regionOsmPlaces/.test(appText), 'справочник берёт места из снимка OSM');
 
+    // разбор OSM: часы и телефоны одинаково и в снимке, и в живом ответе
+    const osmShared = require('../osm-shared.js');
+    ok(osmShared.opening('24/7') === 'круглосуточно', 'часы 24/7 переводятся');
+    ok(osmShared.opening('Mo-Su 10:00-22:00') === 'ежедневно 10:00–22:00', 'часы Mo-Su переводятся', osmShared.opening('Mo-Su 10:00-22:00'));
+    ok(osmShared.opening('09:00-21:00') === 'ежедневно 09:00–21:00', 'часы без дней — ежедневно', osmShared.opening('09:00-21:00'));
+    ok(osmShared.opening('Mo-Fr 09:00-20:00; Sa-Su 10:00-19:00') === 'пн–пт 09:00–20:00, сб–вс 10:00–19:00', 'несколько правил часов переводятся вместе', osmShared.opening('Mo-Fr 09:00-20:00; Sa-Su 10:00-19:00'));
+    ok(osmShared.phone('+78125705659') === '+7 812 570-56-59', 'телефон приводится к одному виду', osmShared.phone('+78125705659'));
+    ok(osmShared.phone('+73432577022;+7 922 0379759') === '+7 343 257-70-22', 'из нескольких телефонов берём первый');
+    const liveSample = osmShared.toPlace({ type: 'node', id: 1, lat: 55.79, lon: 49.11, tags: { amenity: 'veterinary', name: 'Тест', phone: '+78435183911', opening_hours: 'Mo-Fr 08:00-20:00' } });
+    ok(liveSample && /^\+7 843 518-39-11$/.test(liveSample.phone) && liveSample.open === 'пн–пт 08:00–20:00', 'живой объект OSM получает нормализованные часы и телефон', liveSample && [liveSample.phone, liveSample.open]);
+
     const peopleJs = await fetch(`http://127.0.0.1:${PORT}/js/people.js`);
     ok(peopleJs.status === 200, 'модуль интерфейса людей доступен');
     const notFound = await fetch(`http://127.0.0.1:${PORT}/api/unknown-endpoint`);
