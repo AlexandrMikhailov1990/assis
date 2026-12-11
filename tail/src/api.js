@@ -415,11 +415,12 @@ function tailRouter(opts) {
    * Зачем: на хостинге с постоянным хранилищем (Amvera) база лежит в /data,
    * терминала там нет, и «зайдите в sqlite и выполните UPDATE» невыполнимо.
    * Владелец задаёт в панели хостинга одну переменную вида
-   *   nick: пароль
-   * или, чтобы только выдать роль уже существующему аккаунту,
-   *   nick
+   *   ник:пароль
    * Сервер при старте приводит аккаунт в нужное состояние и пишет в лог
-   * одну строку без секретов. Переменную после применения можно удалить:
+   * одну строку без секретов. Аккаунта нет — создаётся сразу (согласие на
+   * обработку ПДн фиксируется по текущей версии текста), иначе владельцу
+   * пришлось бы регистрироваться в приложении, возвращаться в «Переменные»
+   * и ждать второго перезапуска. Переменную после применения можно удалить:
    * повторный запуск с тем же значением ничего не меняет.
    *
    * Та же переменная умеет и крайний случай «забыл пароль»: с ней пароль
@@ -427,7 +428,14 @@ function tailRouter(opts) {
    */
   function applyAdminSetup() {
     const raw = String(process.env.TAIL_ADMIN_SETUP || '').trim();
-    if (!raw) return;
+    if (!raw) {
+      // Молчать нельзя: на хостинге это единственный способ понять, дошла ли
+      // переменная до контейнера. Строка одна и без секретов.
+      if (process.env.NODE_ENV === 'production') {
+        console.log('[admin] TAIL_ADMIN_SETUP не задана — панель владельца закрыта');
+      }
+      return;
+    }
     const sep = raw.indexOf(':');
     const nick = (sep < 0 ? raw : raw.slice(0, sep)).trim().toLowerCase();
     const password = sep < 0 ? '' : raw.slice(sep + 1).trim();
@@ -439,18 +447,31 @@ function tailRouter(opts) {
       console.warn('[admin] TAIL_ADMIN_SETUP: пароль короче 8 символов, пропускаю');
       return;
     }
-    const owner = q.ownerByNick.get(nick);
-    if (!owner) {
-      console.log(`[admin] аккаунта «${nick}» пока нет — зарегистрируйтесь, потом перезапустите сервис`);
+    if (!password) {
+      console.warn('[admin] TAIL_ADMIN_SETUP: нужен вид «ник:пароль» — без пароля аккаунт не создать');
       return;
     }
-    if (password) {
+    // Аккаунта может ещё не быть — тогда создаём его здесь же. Иначе владельцу
+    // пришлось бы сначала регистрироваться, потом идти в «Переменные» и ждать
+    // второго перезапуска; на практике регистрация остаётся недоделанной, и в
+    // панель не попасть. Одна переменная — один перезапуск.
+    let owner = q.ownerByNick.get(nick);
+    const created = !owner;
+    if (!owner) {
+      const ownerId = Number(q.createOwner.run(
+        nick, A.hashPassword(password), null, 1,
+      ).lastInsertRowid);
+      q.setConsent.run(CONSENT_VERSION, ownerId);
+      q.createPet.run(ownerId, 'Питомец', null, null, A.AVATARS[0], null, null, null, null, null, '[]');
+      owner = q.ownerById.get(ownerId);
+    } else {
       q.setPasswordOnly.run(A.hashPassword(password), owner.id);
       q.dropAllSessions.run(owner.id);
     }
     if (owner.role !== 'admin') q.setRole.run('admin', owner.id);
     const now = q.ownerById.get(owner.id);
-    console.log(`[admin] «${now.nick}»: роль ${now.role}${password ? ', пароль заменён, сессии закрыты' : ''}`);
+    const tail = created ? ', аккаунт создан' : ', пароль заменён, сессии закрыты';
+    console.log(`[admin] «${now.nick}»: роль ${now.role}${tail}`);
   }
   applyAdminSetup();
 

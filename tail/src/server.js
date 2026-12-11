@@ -53,6 +53,9 @@ app.listen(port, host, () => {
   try { dbFile = tailDb.prepare('PRAGMA database_list').get().file || ''; } catch { /* не критично */ }
   console.log(`«Хвост Рядом» запущен: http://${host}:${port}`);
   if (dbFile) console.log(`База данных: ${dbFile}`);
+  if (dbFile && !dbFile.startsWith('/data')) {
+    console.warn('⚠️  База данных не на постоянном хранилище — при перезапуске аккаунты исчезнут. Задайте TAIL_DB_PATH=/data/tail.db');
+  }
   if (process.env.TAIL_SECURE_COOKIE === '1' && process.env.NODE_ENV !== 'production') {
     console.warn('TAIL_SECURE_COOKIE=1 при NODE_ENV != production: cookie Secure не будет выставлена по http');
   }

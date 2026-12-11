@@ -94,30 +94,42 @@ async function pushProbe(base, ownerId, cookieClient) {
       setTimeout(() => res(out), 400);
     });
 
+    const loginAs = (nick, pass) => fetch(`http://127.0.0.1:${port}/api/tail/auth/login`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nick, password: pass }),
+    });
+
+    // База пустая: переменная должна создать владельца за один перезапуск,
+    // без похода в приложение за регистрацией.
     let proc = start({ TAIL_ADMIN_SETUP: 'boss:секрет2026' });
     await wait();
-    const noOwnerLog = await logOf(proc);
-    ok(/аккаунта «boss» пока нет/.test(noOwnerLog), 'TAIL_ADMIN_SETUP без аккаунта подсказывает зарегистрироваться', noOwnerLog.trim().split('\n').pop());
-    // регистрируем «boss» — как это сделал бы владелец в приложении
-    const reg = await fetch(`http://127.0.0.1:${port}/api/tail/auth/register`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nick: 'boss', password: 'старыйпароль', consent: true, pet: { name: 'Пёс' } }),
-    });
-    ok(reg.status === 201, 'аккаунт владельца зарегистрирован', reg.status);
+    const freshLog = await logOf(proc);
+    ok(/«boss»: роль admin, аккаунт создан/.test(freshLog), 'TAIL_ADMIN_SETUP создаёт аккаунт с ролью admin', freshLog.trim().split('\n').slice(-3).join(' | '));
+    ok(!/секрет2026/.test(freshLog), 'пароль в лог не попадает');
+    const freshLogin = await loginAs('boss', 'секрет2026');
+    const freshData = await freshLogin.json();
+    ok(freshLogin.status === 200 && freshData.owner.role === 'admin', 'созданный владелец сразу входит со своим паролем', freshData.owner);
     proc.kill('SIGTERM');
     await new Promise((rr) => setTimeout(rr, 300));
 
-    proc = start({ TAIL_ADMIN_SETUP: 'boss:секрет2026' });
+    // Повторный старт с тем же ником: аккаунт уже есть — проверяем сброс
+    // пароля и закрытие сессий.
+    proc = start({ TAIL_ADMIN_SETUP: 'boss:новыйпароль' });
     await wait();
     const ownerLog = await logOf(proc);
-    ok(/«boss»: роль admin, пароль заменён/.test(ownerLog), 'TAIL_ADMIN_SETUP выдаёт роль и меняет пароль при старте', ownerLog.trim().split('\n').slice(-3).join(' | '));
-    ok(!/секрет2026/.test(ownerLog), 'пароль в лог не попадает');
-    const login = await fetch(`http://127.0.0.1:${port}/api/tail/auth/login`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nick: 'boss', password: 'секрет2026' }),
-    });
-    const loginData = await login.json();
-    ok(login.status === 200 && loginData.owner.role === 'admin', 'вход новым паролем, роль admin', loginData.owner);
+    ok(/«boss»: роль admin, пароль заменён, сессии закрыты/.test(ownerLog), 'TAIL_ADMIN_SETUP меняет пароль существующему аккаунту', ownerLog.trim().split('\n').slice(-3).join(' | '));
+    const relogin = await loginAs('boss', 'новыйпароль');
+    const reloginData = await relogin.json();
+    ok(relogin.status === 200 && reloginData.owner.role === 'admin', 'вход новым паролем, роль admin', reloginData.owner);
+    ok((await loginAs('boss', 'секрет2026')).status === 401, 'старый пароль больше не подходит');
+
+    // Без пароля аккаунт не создать — в логе подсказка, а не молчание.
+    const noPass = start({ TAIL_ADMIN_SETUP: 'mute' });
+    await wait();
+    const noPassLog = await logOf(noPass);
+    ok(/нужен вид «ник:пароль»/.test(noPassLog), 'TAIL_ADMIN_SETUP без пароля объясняет, как надо', noPassLog.trim().split('\n').pop());
+    noPass.kill('SIGTERM');
+
     proc.kill('SIGTERM');
     await new Promise((rr) => setTimeout(rr, 300));
     try { fs.unlinkSync(setupDb); } catch { /* могла остаться -wal */ }
