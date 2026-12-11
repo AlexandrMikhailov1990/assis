@@ -551,7 +551,7 @@ async function pushProbe(base, ownerId, cookieClient) {
         };
       }
       const halfEmpty = await fakeOsm.places(56.14, 47.25, 12, {});
-      ok(halfEmpty.partial === true && halfEmpty.missing.includes('vet'), 'тип, ответивший пусто, считается неполным', halfEmpty.missing);
+      ok(halfEmpty.partial === false && halfEmpty.empty.includes('vet'), 'тип, ответивший пусто, перепроверяется и попадает в empty', halfEmpty);
       // пустой тип перепроверяем один раз: если и повтор молчит — тип правда пуст,
       // но ответ всё равно неполный и в кэше живёт 15 минут
       let vetAsks = 0;
@@ -562,7 +562,10 @@ async function pushProbe(base, ownerId, cookieClient) {
       };
       const twiceEmpty = await fakeOsm.places(57.02, 46.10, 12, {});
       ok(vetAsks > 1, 'пустой тип перепроверяется повторным запросом, а не принимается сразу', vetAsks);
-      ok(twiceEmpty.partial === true && twiceEmpty.missing.includes('vet'), 'после перепроверки пустой тип всё равно неполный', twiceEmpty.missing);
+      ok(twiceEmpty.partial === false && twiceEmpty.empty.includes('vet'), 'пусто и после повтора — это «мест нет», а не «не догрузилось»', twiceEmpty);
+      const againRows = [...osmStore.rows.values()];
+      const emptyStored = JSON.parse(againRows[againRows.length - 1].payload);
+      ok(emptyStored.empty && emptyStored.empty.includes('vet'), 'подтверждённая пустота записана отдельно от непрошедших типов', emptyStored);
       // часть плиток упала — ответ по типу неполный, кэшировать его нельзя надолго
       global.fetch = async (url, init) => {
         const body = String(init && init.body || '');

@@ -40,6 +40,10 @@ const TTL_MS = 7 * 24 * 3600e3;
 /* Ответ, в котором часть типов мест не пришла, живёт в кэше 15 минут:
    следующий заход попробует добрать пропущенное. */
 const PARTIAL_TTL_MS = 15 * 60e3;
+/* Пустой тип, подтверждённый повтором (площадок для собак в городе нет),
+   не ошибка: ответ кэшируем на 3 часа, без подписи «часть мест догружается».
+   Через 3 часа переспросим — вдруг сообщество добавило объекты. */
+const EMPTY_TTL_MS = 3 * 3600e3;
 
 function safeParse(text) {
   try {
@@ -151,12 +155,14 @@ async function fetchEveryType(lat, lng, radiusKm) {
 
   const elements = [];
   const got = {};
+  const answered = {};
   const failed = {};
   let firstErr = null;
   jobs.forEach(([t], i) => {
     const a = answers[i];
     if (a && a.ok && a.v && Array.isArray(a.v.elements)) {
       elements.push(...a.v.elements);
+      answered[t] = (answered[t] || 0) + 1;
       got[t] = (got[t] || 0) + a.v.elements.length;
     } else {
       failed[t] = (failed[t] || 0) + 1;
@@ -166,7 +172,7 @@ async function fetchEveryType(lat, lng, radiusKm) {
 
   /* Тип ответил, но ни одного элемента не нашлось — возможно, зеркало отдало
      пустой список раньше времени. Перепроверяем один раз, центральной плиткой. */
-  const silent = types.filter(t => got[t] && !failed[t]);
+  const silent = types.filter(t => answered[t] && !failed[t] && !got[t]);
   const empty = [];
   await mapLimit(silent, 3, async (t) => {
     const a = await ask(t, groups[0]);
@@ -180,7 +186,7 @@ async function fetchEveryType(lat, lng, radiusKm) {
 
   /* Тип неполный, если по нему не пришло ни одного элемента или хоть одна
      плитка не ответила: иначе «клиники пропали» застряло бы в кэше на неделю. */
-  const missing = types.filter(t => !got[t] || failed[t]);
+  const missing = types.filter(t => !answered[t] || failed[t]);
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
   return { elements, missing, empty, error: firstErr };
 }
@@ -206,7 +212,8 @@ function createOsm(db) {
     const hit = get.get(cell);
     const hitData = hit ? safeParse(hit.payload) : null;
     const partialHit = hitData && hitData.missing && hitData.missing.length;
-    const ttl = partialHit ? PARTIAL_TTL_MS : TTL_MS;
+    const emptyHit = hitData && hitData.empty && hitData.empty.length;
+    const ttl = partialHit ? PARTIAL_TTL_MS : (emptyHit ? EMPTY_TTL_MS : TTL_MS);
     if (hit && hitData && Date.now() - hit.ts < ttl) {
       return {
         places: hitData.places || [],
@@ -214,6 +221,7 @@ function createOsm(db) {
         cached: true,
         partial: !!partialHit,
         missing: hitData.missing || [],
+        empty: hitData.empty || [],
       };
     }
     try {
@@ -225,7 +233,7 @@ function createOsm(db) {
          «клиники не пришли» висело бы в справочнике неделю — ровно так и
          вышло с Иркутском, где пришли одни парки. */
       const partial = !!(json.missing && json.missing.length);
-      put.run(cell, JSON.stringify({ places: parsed, missing: json.missing || [] }), Date.now());
+      put.run(cell, JSON.stringify({ places: parsed, missing: json.missing || [], empty: json.empty || [] }), Date.now());
       if (Math.random() < 0.05) prune.run(Date.now() - 30 * 24 * 3600e3);
       return {
         places: parsed,
@@ -233,6 +241,7 @@ function createOsm(db) {
         cached: false,
         partial,
         missing: json.missing || [],
+        empty: json.empty || [],
       };
     } catch (e) {
       // сеть/таймаут: отдаём прошлый ответ, если он был
