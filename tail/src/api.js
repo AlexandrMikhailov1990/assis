@@ -253,6 +253,30 @@ const q = {
     FROM push_subs s JOIN owners o ON o.id = s.owner_id
     WHERE (:audience = 'all' OR (:audience = 'active7' AND o.last_seen_at >= :since))
     ORDER BY s.owner_id`),
+  // Получатели рассылки «как их видит владелец»: по одному нику с числом
+  // устройств и признаками (активность, согласие). Именно этот список
+  // отмечают чекбоксами в панели — «на какие ники уйдёт».
+  adminBroadcastRecipients: db.prepare(`SELECT o.id, o.nick, o.privacy,
+      o.last_seen_at, o.created_at,
+      (o.consent_at IS NULL) AS no_consent,
+      (o.delete_requested_at IS NOT NULL) AS deleting,
+      COUNT(s.id) AS devices,
+      MAX(s.last_ok_at) AS last_ok_at
+    FROM owners o JOIN push_subs s ON s.owner_id = o.id
+    WHERE (:filter = 'all'
+        OR (:filter = 'active7' AND o.last_seen_at >= :since)
+        OR (:filter = 'silent' AND o.last_seen_at IS NULL)
+        OR (:filter = 'friends' AND o.privacy = 'friends'))
+      AND (:q = '' OR o.nick LIKE :like)
+    GROUP BY o.id
+    ORDER BY o.nick COLLATE NOCASE`),
+  // Подписки конкретных аккаунтов: отправляем ровно тем, кого отметили.
+  adminSubsForOwners: (ids) => {
+    if (!ids.length) return [];
+    const marks = ids.map(() => '?').join(',');
+    return db.prepare(`SELECT id, owner_id, endpoint, p256dh, auth FROM push_subs
+      WHERE owner_id IN (${marks})`).all(...ids);
+  },
 
   // Кто ни разу не заходил после регистрации — типичная «мёртвая» регистрация
   adminSilentOwners: db.prepare(`SELECT COUNT(*) AS n FROM owners WHERE last_seen_at IS NULL`),
@@ -1569,6 +1593,14 @@ function tailRouter(opts) {
     requireAdmin(req);
     const last = q.broadcastList.all(10);
     const subs = q.adminPushStats.get(new Date(Date.now() - 7 * 86400e3).toISOString());
+    const since = new Date(Date.now() - 7 * 86400e3).toISOString();
+    // filters: по какому признаку показывать получателей; q: поиск по нику
+    const filter = ['all', 'active7', 'silent', 'friends'].includes(String(req.query.filter))
+      ? String(req.query.filter) : 'all';
+    const qtext = String(req.query.q || '').trim().toLowerCase().slice(0, 40);
+    const recipients = q.adminBroadcastRecipients.all({
+      filter, since, q: qtext, like: '%' + qtext + '%',
+    });
     res.json({
       enabled: !!push,
       reason: push ? null : 'push-модуль недоступен (web-push не установлен)',
@@ -1576,10 +1608,17 @@ function tailRouter(opts) {
         all: { owners: subs.owners, devices: subs.devices },
         active7: { owners: q.adminSeenBuckets.get({
           d1: new Date(Date.now() - 86400e3).toISOString(),
-          d7: new Date(Date.now() - 7 * 86400e3).toISOString(),
+          d7: since,
           d30: new Date(Date.now() - 30 * 86400e3).toISOString(),
-        }).d7, devices: q.adminPushStats.get(new Date(Date.now() - 7 * 86400e3).toISOString()).owners },
+        }).d7, devices: subs.owners },
       },
+      // Кому реально можно отправить пуш — по нику, с числом устройств.
+      // Панель показывает это списком с чекбоксами: владелец видит, кому уйдёт.
+      recipients,
+      recipients_total: recipients.length,
+      recipients_devices: recipients.reduce((n, r) => n + Number(r.devices || 0), 0),
+      filter,
+      q: qtext,
       history: last,
       min_interval_sec: BROADCAST_MIN_INTERVAL_SEC,
       max_chars: BROADCAST_MAX_CHARS,
@@ -1608,11 +1647,27 @@ function tailRouter(opts) {
       }
     }
 
-    const subs = q.adminSubsOfAudience.all({
-      audience,
-      since: new Date(Date.now() - 7 * 86400e3).toISOString(),
-    });
-    if (!subs.length) throw bad('Некуда отправлять: ни у кого нет подписки на пуши', 400);
+    /*
+     * Кому отправлять — решает явный список ников (owners) или аудитория.
+     * Владелец в панели видит список с чекбоксами, поэтому «отправилось не
+     * туда» быть не должно: если список передан, берём ровно его.
+     */
+    let subs;
+    let audienceLabel = audience;
+    if (Array.isArray(body.owners) && body.owners.length) {
+      const ids = [...new Set(body.owners.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+      if (!ids.length) throw bad('Список получателей пустой или некорректный', 400);
+      subs = q.adminSubsForOwners(ids);
+      const nicks = db.prepare(`SELECT nick FROM owners WHERE id IN (${ids.map(() => '?').join(',')})`)
+        .all(...ids).map((r) => r.nick);
+      audienceLabel = 'owners:' + ids.length + (nicks.length ? ' (' + nicks.slice(0, 8).join(', ') + (nicks.length > 8 ? '…' : '') + ')' : '');
+    } else {
+      subs = q.adminSubsOfAudience.all({
+        audience,
+        since: new Date(Date.now() - 7 * 86400e3).toISOString(),
+      });
+    }
+    if (!subs.length) throw bad('Некуда отправлять: у выбранных аккаунтов нет подписки на пуши', 400);
 
     const result = await push.sendBroadcast(subs, {
       type: 'tail-broadcast',
@@ -1621,9 +1676,9 @@ function tailRouter(opts) {
       tag: 'tail-broadcast',
       url,
     });
-    q.broadcastAdd.run(admin.id, admin.nick, title, text, url, audience,
+    q.broadcastAdd.run(admin.id, admin.nick, title, text, url, audienceLabel,
       result.ok, result.fail, result.devices, result.recipients);
-    audit(admin, 'broadcast.send', audience, `${title}: ${result.ok}/${result.devices}`);
+    audit(admin, 'broadcast.send', audienceLabel, `${title}: ${result.ok}/${result.devices}`);
     res.json({ ok: true, ...result });
   }));
 

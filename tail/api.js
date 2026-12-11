@@ -831,7 +831,10 @@
     adminOwnerAction: (id, action) => call('POST', '/admin/owner/' + encodeURIComponent(id) + '/action', { action }),
     adminResolveReport: (id, { open, note } = {}) =>
       call('POST', '/admin/reports/' + encodeURIComponent(id), { open: !!open, note: note || '' }),
-    adminBroadcastState: () => call('GET', '/admin/broadcast'),
+    adminBroadcastState: (params) => {
+      const qs = new URLSearchParams(params || {}).toString();
+      return call('GET', '/admin/broadcast' + (qs ? '?' + qs : ''));
+    },
     adminBroadcastSend: (payload) => call('POST', '/admin/broadcast', payload),
     adminAudit: (limit) => call('GET', '/admin/audit' + (limit ? '?limit=' + limit : '')),
     register: (nick, password, pet, consent) => call('POST', '/auth/register', { nick, password, pet, consent: !!consent }),

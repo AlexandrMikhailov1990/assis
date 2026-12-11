@@ -128,6 +128,8 @@ async function login(nick, pass) {
 
     const $ = (s) => window.document.querySelector(s);
     const $$ = (s) => [...window.document.querySelectorAll(s)];
+    // кнопка ↻ в шапке перезагружает и сводку, и получателей рассылки
+    const loadBroadcastForTest = async () => { $('#adm-refresh').click(); await wait(800); };
 
     ok(!$('#adm-body').classList.contains('hidden'), 'панель загрузила данные под владельцем');
     ok(/\d/.test($('#adm-audience').textContent), 'раздел «Кто пользуется» заполнен');
@@ -174,6 +176,61 @@ async function login(nick, pass) {
     await wait(500);
     const names = $$('#adm-people [data-owner] b').map((b) => b.textContent);
     ok(names.length === 1 && /petya/.test(names[0]), 'поиск по нику сужает список', names.join(','));
+
+    // ---- рассылка: получатели по никам с чекбоксами ----
+    // подписки: anya — 2 устройства, petya — 1 (как в жизни, у людей их 1–2)
+    for (const [nick, n] of [['anya', 2], ['petya', 1]]) {
+      const c = await login(nick, 'пароль12345');
+      for (let i = 0; i < n; i++) {
+        await fetch(BASE + '/api/tail/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: c },
+          body: JSON.stringify({ subscription: { endpoint: `https://push.example/${nick}-${i}`, keys: { p256dh: 'p', auth: 'a' } } }),
+        });
+      }
+    }
+    await loadBroadcastForTest();
+    await wait(500);
+    ok($$('#adm-bc-people [data-rcp]').length === 2, 'получатели показаны списком ников', $$('#adm-bc-people .adm-rcp-nick').map((n) => n.textContent).join(','));
+    ok(/@anya/.test($('#adm-bc-people').textContent) && /@petya/.test($('#adm-bc-people').textContent), 'видно имена, а не «N человек»');
+    ok($('#adm-bc-send').disabled, 'без выбранных получателей отправка закрыта');
+
+    // отметить одного
+    const cbAnya = $$('#adm-bc-people [data-rcp]').find((cb) => cb.closest('.adm-rcp').textContent.includes('@anya'));
+    cbAnya.click();
+    await wait(100);
+    ok(/1 человеку/.test($('#adm-bc-sum').textContent) && /2 устройства/.test($('#adm-bc-sum').textContent), 'счётчик выбора: человек и устройства', $('#adm-bc-sum').textContent);
+    ok($('#adm-bc-reach').textContent.includes('@anya'), 'в «кому» виден ник', $('#adm-bc-reach').textContent);
+
+    // «Выбрать всех» и «Снять все»
+    $('#adm-bc-all').click();
+    await wait(100);
+    ok(/2 человекам/.test($('#adm-bc-sum').textContent), '«Выбрать всех» отмечает всех', $('#adm-bc-sum').textContent);
+    $('#adm-bc-none').click();
+    await wait(100);
+    ok(/никого не выбрано/.test($('#adm-bc-sum').textContent), '«Снять все» очищает выбор');
+
+    // подтверждение показывает ники
+    let asked = '';
+    window.confirm = (text) => { asked = text; return true; };
+    $('#adm-bc-body').value = 'Проверка адресной рассылки';
+    $('#adm-bc-body').dispatchEvent(new window.Event('input', { bubbles: true }));
+    // после «Снять все» перерисовка заменила чекбокс — берём актуальный
+    const cbAnya2 = $$('#adm-bc-people [data-rcp]').find((cb) => cb.closest('.adm-rcp').textContent.includes('@anya'));
+    cbAnya2.click();
+    $('#adm-bc-confirm').checked = true;
+    $('#adm-bc-confirm').dispatchEvent(new window.Event('change', { bubbles: true }));
+    await wait(100);
+    ok(!$('#adm-bc-send').disabled, 'с выбранным получателем и подтверждением отправка доступна');
+    $('#adm-bc-send').click();
+    await wait(900);
+    ok(/@anya/.test(asked) && !/@petya/.test(asked), 'в подтверждении перечислены ники получателей', asked.split('\n')[2]);
+
+    // отправилось ровно одному: 2 устройства anya, petya не тронут
+    const hist = await (await window.fetch('/api/tail/admin/broadcast')).json();
+    const last = hist.history[0];
+    ok(last && last.devices === 2 && last.recipients === 1, 'ушло ровно одному человеку (2 устройства)', last && { devices: last.devices, recipients: last.recipients });
+    ok(/anya/.test(last.audience), 'в истории записано, кому именно', last.audience);
 
     ok(errors.length === 0, 'ошибок JS в панели нет', errors.join(' | ').slice(0, 200));
 

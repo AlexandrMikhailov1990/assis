@@ -1001,6 +1001,46 @@ async function pushProbe(base, ownerId, cookieClient) {
     r = await admin('GET', '/admin/broadcast');
     ok(r.status === 200 && r.data.enabled === true && Array.isArray(r.data.history), 'состояние рассылки', r.data && r.data.enabled);
     ok(r.data.audience && typeof r.data.audience.all.devices === 'number', 'рассылка: видно, скольким устройствам уйдёт', r.data && r.data.audience);
+    // получатели — по никам: именно их отмечают чекбоксами в панели
+    ok(Array.isArray(r.data.recipients), 'рассылка отдаёт список получателей по никам', r.data && r.data.recipients);
+
+    // подписки двум людям, чтобы проверить адресность
+    const before = (await admin('GET', '/admin/broadcast')).data;
+    const borisId = (await admin('GET', '/admin/owners?q=boris')).data.owners[0].id;
+    const Database3 = require('better-sqlite3');
+    const raw3 = new Database3(DB);
+    for (const [owner, ep] of [[anyaId, 'https://push.example/a1'], [anyaId, 'https://push.example/a2'], [borisId, 'https://push.example/p1']]) {
+      raw3.prepare('INSERT INTO push_subs (owner_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)').run(owner, ep, 'p', 'a');
+    }
+    raw3.close();
+    r = await admin('GET', '/admin/broadcast');
+    const anyaRow = r.data.recipients.find((x) => x.id === anyaId);
+    const anyaDevices = (before.recipients.find((x) => x.id === anyaId) || { devices: 0 }).devices + 2;
+    ok(anyaRow && anyaRow.devices === anyaDevices, 'у получателя видно число устройств', { got: anyaRow && anyaRow.devices, want: anyaDevices });
+    ok(r.data.recipients_total === 2 && r.data.recipients_devices === before.recipients_devices + 3,
+      'сумма по получателям', { n: r.data.recipients_total, d: r.data.recipients_devices, was: before.recipients_devices });
+
+    const filtered = await admin('GET', '/admin/broadcast?q=bor');
+    ok(filtered.data.recipients.length === 1 && filtered.data.recipients[0].nick === 'boris', 'поиск получателя по нику', filtered.data.recipients.map((x) => x.nick));
+
+    // отправка ровно одному отмеченному (endpoint'ы фиктивные — доставка не пройдёт,
+    // но важно, кому именно сервер адресовал рассылку)
+    r = await admin('POST', '/admin/broadcast', { body: 'только Ане', owners: [anyaId], confirm: 'SEND' });
+    ok(r.status === 200 && r.data.devices === anyaDevices && r.data.recipients === 1, 'адресная рассылка: только выбранному, все его устройства', r.data);
+    const hist1 = await admin('GET', '/admin/broadcast');
+    ok(hist1.data.history[0].audience.startsWith('owners:1'), 'в истории записано, что рассылка адресная', hist1.data.history[0].audience);
+    ok(/anya/.test(hist1.data.history[0].audience), 'и кому именно', hist1.data.history[0].audience);
+    // «Мёртвые» подписки после неудачной доставки не должны мешать следующим тестам
+    r = await admin('POST', '/admin/broadcast', { body: 'ещё раз', owners: [borisId], confirm: 'SEND' });
+    ok(r.status === 429, 'пауза между рассылками соблюдается и для адресных', r.status);
+
+    // пустой/некорректный выбор
+    const Database4 = new Database3(DB);
+    Database4.prepare("UPDATE admin_broadcasts SET created_at = datetime('now','-1 hour')").run();
+    Database4.close();
+    r = await admin('POST', '/admin/broadcast', { body: 'x', owners: [999999], confirm: 'SEND' });
+    ok(r.status === 400 && /Некуда отправлять/.test(r.data.error), 'рассылка несуществующим никам отклонена', r.data);
+
     r = await admin('POST', '/admin/broadcast', { body: 'привет' });
     ok(r.status === 400, 'рассылка без подтверждения не отправляется', r.status);
 
