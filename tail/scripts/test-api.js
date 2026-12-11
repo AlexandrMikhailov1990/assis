@@ -75,6 +75,8 @@ async function pushProbe(base, ownerId, cookieClient) {
       // http без TLS: cookie без Secure, иначе fetch не сохранит её в тестах
       TAIL_SECURE_COOKIE: '0',
       TRUST_PROXY_HOPS: '0',
+      // наружу в тестах не ходим: маршрут должен отвечать сразу и без сети
+      TAIL_OSM_ENDPOINTS: 'off',
     }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
