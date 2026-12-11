@@ -16,7 +16,13 @@ ENV NODE_ENV=production \
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
 COPY src ./src
+# Интерфейс: только то, что нужно браузеру. Список поимённый (а не COPY . .),
+# чтобы в образ не попали scripts/, data/ и .env, — но именно из-за этого
+# admin.html/admin.js однажды «потерялись»: панель владельца открывала
+# index.html вместо себя. Новый файл интерфейса — сразу добавьте сюда.
 COPY index.html styles.css data.js data-ru.js data-regions.js osm-shared.js map.js api.js app.js sw.js manifest.webmanifest ./
+# admin.html + admin.js — панель владельца (/admin.html), отдельная страница
+COPY admin.html admin.js ./
 COPY assets ./assets
 # модули интерфейса (аккаунт, друзья, поиск, пуши) подключаются как обычные script
 COPY js ./js

@@ -33,9 +33,10 @@ function client() {
     });
     const set = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
     set.forEach((c) => { if (c.startsWith('tail_sid=') && !c.includes('Max-Age=0')) cookie = c.split(';')[0]; });
+    const raw = await res.text();
     let data = {};
-    try { data = await res.json(); } catch { /* html или пусто */ }
-    return { status: res.status, data, headers: res.headers };
+    try { data = JSON.parse(raw); } catch { /* html или пусто */ }
+    return { status: res.status, data, text: raw, headers: res.headers };
   };
 }
 
@@ -49,7 +50,7 @@ function client() {
   ok(r.status === 200 && r.data.ok === true, '/api/health отвечает', r.status);
 
   r = await anon('GET', '/tail/');
-  ok(r.status === 200 && /Хвост Рядом|Рядом гуляют/.test(JSON.stringify(r.data)) || r.status === 200, '/tail/ отдаётся', r.status);
+  ok(r.status === 200 && /Хвост Рядом|Рядом гуляют/.test(r.text), '/tail/ отдаётся', r.status);
 
   r = await anon('GET', '/tail/api.js');
   ok(r.status === 200, 'клиентский api.js на месте', r.status);
@@ -59,8 +60,12 @@ function client() {
   ok(r.status === 200 && 'owner' in r.data, 'API «Рядом» подключён', r.status);
   r = await anon('GET', '/api/tail/stats');
   ok(r.status === 403, 'служебные счётчики закрыты для гостя', r.status);
+  // Проверяем именно содержимое: однажды admin.html не попал в образ, и
+  // SPA-обработчик вместо 404 отдавал index.html — «панель» открывала карту.
   r = await anon('GET', '/admin.html');
-  ok(r.status === 200, 'страница панели владельца отдаётся', r.status);
+  ok(r.status === 200 && /Панель владельца/.test(r.text), 'страница панели владельца отдаётся', r.status);
+  r = await anon('GET', '/admin.js');
+  ok(r.status === 200 && !/<html/i.test(r.text), 'admin.js отдаётся скриптом, а не index.html', r.status);
 
   console.log('\nАккаунт и безопасность');
   const tag = Date.now().toString(36);

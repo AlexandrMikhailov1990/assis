@@ -35,3 +35,11 @@ jobs:
       - run: node scripts/test-api.js
       - name: Собрать отдельный образ
         run: docker build -t tail-nearby:test .
+      # Dockerfile копирует интерфейс поимённым списком: забытый файл не ломает
+      # сборку, а просто исчезает из образа. Ради этого и проверка.
+      - name: Файлы интерфейса действительно в образе
+        run: |
+          for f in index.html app.js api.js admin.html admin.js styles.css                    data.js data-regions.js osm-shared.js map.js sw.js                    manifest.webmanifest; do
+            docker run --rm --entrypoint sh tail-nearby:test -c "test -f /app/$f" \
+              || { echo "::error::/app/$f нет в образе — допишите его в COPY tail/Dockerfile"; exit 1; }
+          done
