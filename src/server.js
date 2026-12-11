@@ -472,4 +472,7 @@ app.listen(port, host, () => {
   try { tailDbFile = require('../tail/src/db').db.prepare('PRAGMA database_list').get().file || ''; } catch { /* не критично */ }
   console.log(`«Хвост Рядом» запущен на /api/tail и /tail: http://${host}:${port}`);
   if (tailDbFile) console.log(`База данных «Хвоста»: ${tailDbFile}`);
+  if (tailDbFile && !tailDbFile.startsWith('/data')) {
+    console.warn('⚠️  База «Хвоста» не на постоянном хранилище — при перезапуске аккаунты исчезнут. Задайте TAIL_DB_PATH=/data/tail.db');
+  }
 });

@@ -11,7 +11,30 @@ const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
 
-const dbPath = path.resolve(process.env.TAIL_DB_PATH || path.join(__dirname, '..', 'data', 'tail.db'));
+/*
+ * Где лежит база.
+ *
+ * 1. TAIL_DB_PATH — если задан, спорить не о чем.
+ * 2. Иначе, если есть примонтированное постоянное хранилище /data (так делает
+ *    Amvera и большинство хостингов), берём его: без этого база попадает
+ *    внутрь контейнера и аккаунты с перепиской исчезают при каждом деплое —
+ *    самая дорогая из «тихих» ошибок настройки.
+ * 3. Иначе — tail/data/tail.db (локальная разработка).
+ */
+function pickDbPath() {
+  const explicit = process.env.TAIL_DB_PATH;
+  if (explicit) return path.resolve(explicit);
+  const shared = '/data';
+  try {
+    if (fs.statSync(shared).isDirectory()) {
+      fs.accessSync(shared, fs.constants.W_OK);
+      return path.join(shared, 'tail.db');
+    }
+  } catch { /* каталога нет или он только для чтения — значит локальный запуск */ }
+  return path.join(__dirname, '..', 'data', 'tail.db');
+}
+
+const dbPath = pickDbPath();
 // база содержит ники, питомцев и переписку: каталог 0700, файл 0600 — читает только владелец процесса
 fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
 
