@@ -770,8 +770,9 @@
       const jobs = [];
       groups.forEach((g) => { types.forEach(t => jobs.push([t, g])); });
       // дома для адресов — параллельно с местами, иначе ждём их в самом конце
-      const housesPromise = osmDirect(OSM.queryAddresses(lat, lng, radius, groups[0]))
-        .then(OSM.houses, () => []);
+      // дома по всему городу, а не по первой группе плиток
+      const housesPromise = Promise.all(groups.map(g => osmDirect(OSM.queryAddresses(lat, lng, radius, g))
+        .then(OSM.houses, () => []))).then(parts => [].concat(...parts));
       const answers = await Promise.allSettled(
         jobs.map(([t, g]) => osmDirect(OSM.queryOne(lat, lng, radius, t, g))),
       );

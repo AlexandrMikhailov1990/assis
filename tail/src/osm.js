@@ -153,10 +153,14 @@ async function fetchEveryType(lat, lng, radiusKm) {
   };
   /* Дома для адресов спрашиваем ПАРАЛЛЕЛЬНО с местами: если ждать все типы и
      потом просить дома, бюджет уже кончился и адреса не приходят вовсе. */
-  let housesJson = null;
-  const housesPromise = withDeadline(
-    fetchOverpass(OSM.queryAddresses(lat, lng, radiusKm, groups[0])), BUDGET_MS, 'houses',
-  ).then((v) => { housesJson = v; }, () => { /* без адресов, но справочник живой */ });
+  /* Дома нужны по всему городу, а не по первой группе плиток: иначе адреса
+     достанутся только объектам в одном углу. Запрашиваем по группам, но
+     не больше четырёх сразу. */
+  let near = [];
+  const housesPromise = mapLimit(groups, 4, (g) => withDeadline(
+    fetchOverpass(OSM.queryAddresses(lat, lng, radiusKm, g)), BUDGET_MS, 'houses',
+  ).then((v) => OSM.houses(v), () => []))
+    .then((parts) => { near = [].concat(...parts); }, () => { /* без адресов, но справочник живой */ });
 
   const answers = await mapLimit(jobs, PARALLEL, ([t, b]) => ask(t, b));
 
@@ -232,7 +236,7 @@ async function fetchEveryType(lat, lng, radiusKm) {
   const missing = types.filter(t => !answered[t] || failed[t]);
   if (!elements.length) throw firstErr || new Error('overpass недоступен');
   await housesPromise;
-  return { elements, missing, empty, near: housesJson ? OSM.houses(housesJson) : [], error: firstErr };
+  return { elements, missing, empty, near, error: firstErr };
 }
 
 function createOsm(db) {
