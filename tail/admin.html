@@ -46,6 +46,89 @@
 
       <div class="kpi-grid" id="adm-kpi"></div>
 
+      <!-- Состояние приложения: не «сколько всего», а «сколько живых» -->
+      <section class="adm-card">
+        <div class="adm-card-head">
+          <h2>Кто пользуется</h2>
+          <span class="adm-updated">за 1 / 7 / 30 дней</span>
+        </div>
+        <div class="adm-stats" id="adm-audience"></div>
+        <p class="micro">«Спят» — не заходили больше 30 дней. «Молчат» — ни разу после регистрации: им обычно и нужна рассылка.</p>
+      </section>
+
+      <section class="adm-card">
+        <div class="adm-card-head"><h2>Пуши и доставка</h2></div>
+        <div class="adm-stats" id="adm-push"></div>
+        <p class="micro">Охват — доля аккаунтов с хотя бы одним подписанным устройством. Процент доставки считается по журналу рассылок за 30 дней.</p>
+      </section>
+
+      <!-- Рассылка: единственное действие панели, которое видит человек -->
+      <section class="adm-card" id="adm-bc-card">
+        <div class="adm-card-head">
+          <h2>Рассылка в пуши</h2>
+          <span class="adm-count" id="adm-bc-status"></span>
+        </div>
+        <div class="adm-form">
+          <label class="adm-field">
+            <span>Заголовок</span>
+            <input id="adm-bc-title" type="text" maxlength="60" placeholder="Хвост Рядом" autocomplete="off">
+          </label>
+          <label class="adm-field">
+            <span>Текст <b id="adm-bc-left">0</b>/160</span>
+            <textarea id="adm-bc-body" rows="3" maxlength="160" placeholder="Например: добавили поиск клиник по адресу — проверьте на карте"></textarea>
+          </label>
+          <label class="adm-field">
+            <span>Ссылка при открытии</span>
+            <input id="adm-bc-url" type="text" maxlength="120" placeholder="./ или ./#nearby" autocomplete="off">
+          </label>
+          <div class="adm-field-row">
+            <label class="adm-field">
+              <span>Кому</span>
+              <select id="adm-bc-audience">
+                <option value="all">все с подпиской</option>
+                <option value="active7">заходили за 7 дней</option>
+              </select>
+            </label>
+            <div class="adm-bc-reach" id="adm-bc-reach">—</div>
+          </div>
+          <label class="adm-consent-line">
+            <input type="checkbox" id="adm-bc-confirm">
+            <span>Понимаю, что уведомление увидят реальные люди</span>
+          </label>
+          <button class="btn-primary wide" id="adm-bc-send" disabled>Отправить</button>
+          <p class="micro" id="adm-bc-note"></p>
+        </div>
+        <div class="adm-list" id="adm-bc-history"></div>
+      </section>
+
+      <!-- Люди: поиск, фильтры, карточка -->
+      <section class="adm-card">
+        <div class="adm-card-head">
+          <h2>Люди <span class="adm-count" id="adm-people-count"></span></h2>
+        </div>
+        <div class="adm-search">
+          <input id="adm-search" type="search" placeholder="поиск по нику" autocomplete="off">
+        </div>
+        <div class="seg-row tabs adm-filters" id="adm-filters">
+          <button class="seg active" data-filter="all">все</button>
+          <button class="seg" data-filter="active7">активные</button>
+          <button class="seg" data-filter="silent">молчат</button>
+          <button class="seg" data-filter="push">с пушами</button>
+          <button class="seg" data-filter="nopush">без пушей</button>
+          <button class="seg" data-filter="noconsent">без согласия</button>
+        </div>
+        <div class="adm-list" id="adm-people"></div>
+        <button class="btn-ghost wide hidden" id="adm-people-more">Показать ещё</button>
+      </section>
+
+      <section class="adm-card hidden" id="adm-card-one">
+        <div class="adm-card-head">
+          <h2 id="adm-one-title">Аккаунт</h2>
+          <button class="btn-ghost" id="adm-one-close">Закрыть</button>
+        </div>
+        <div id="adm-one-body"></div>
+      </section>
+
       <section class="adm-card">
         <div class="adm-card-head">
           <h2 id="adm-chart-title">Регистрации</h2>
@@ -79,6 +162,14 @@
       <section class="adm-card">
         <div class="adm-card-head"><h2>Блокировки</h2></div>
         <div class="adm-list" id="adm-blocks"></div>
+      </section>
+
+      <section class="adm-card">
+        <div class="adm-card-head">
+          <h2>Журнал владельца</h2>
+          <span class="adm-updated">последние действия</span>
+        </div>
+        <div class="adm-list" id="adm-audit"></div>
       </section>
 
       <p class="micro admin-foot">

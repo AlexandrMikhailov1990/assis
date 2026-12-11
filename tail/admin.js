@@ -26,6 +26,10 @@
   let showAllReports = false;
   let showEmptyThreads = false;
 
+  // Люди: страница списка, поиск и фильтр. Сервер отдаёт по 30 за раз —
+  // держим это в состоянии, чтобы «Показать ещё» не сбрасывало фильтр.
+  const people = { offset: 0, limit: 30, filter: 'all', q: '', total: 0, busy: false };
+
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -137,7 +141,27 @@
           ${r.resolved_at ? ` · закрыта ${esc(when(r.resolved_at))}` : ''}
         </p>
         ${!r.resolved_at ? `<p class="adm-hint">Смотреть переписку — в базе: <code>SELECT * FROM messages WHERE thread_id = ${Number(r.thread_id) || 0} ORDER BY id</code></p>` : ''}
+        <div class="adm-actions">
+          ${r.resolved_at
+            ? `<button class="btn-ghost" data-report="${Number(r.id)}" data-open="1">Вернуть в очередь</button>`
+            : `<button class="btn-primary" data-report="${Number(r.id)}">Разобрана</button>`}
+        </div>
       </div>`).join('');
+
+    // решение по жалобе фиксируется в базе и попадает в журнал владельца
+    box.querySelectorAll('[data-report]').forEach((btn) => btn.addEventListener('click', async () => {
+      const id = btn.dataset.report;
+      const open = btn.dataset.open === '1';
+      const note = open ? '' : (prompt('Что сделали? (необязательно)', '') || '');
+      btn.disabled = true;
+      try {
+        await API.adminResolveReport(id, { open, note });
+        load();
+      } catch (e) {
+        btn.disabled = false;
+        alert('Не получилось: ' + (e.message || 'ошибка'));
+      }
+    }));
   }
 
   function renderThreads(list) {
@@ -182,6 +206,257 @@
       : '<p class="empty-note">Блокировок нет.</p>';
   }
 
+  /* ---------- кто пользуется и пуши ---------- */
+
+  function pct(n, total) {
+    if (!total) return '—';
+    return Math.round((n / total) * 100) + '%';
+  }
+
+  function stat(label, value, sub, tone) {
+    return `<div class="adm-stat${tone ? ' ' + tone : ''}">
+      <b>${esc(value)}</b>
+      <span>${esc(label)}</span>
+      ${sub ? `<small>${esc(sub)}</small>` : ''}
+    </div>`;
+  }
+
+  function renderAudience(m) {
+    const a = m.audience;
+    $('#adm-audience').innerHTML = [
+      stat('Всего аккаунтов', a.total, `за 7 дней: +${m.today.registrations} сегодня`),
+      stat('Живых за сутки', a.active_1d, pct(a.active_1d, a.total) + ' от всех'),
+      stat('За 7 дней', a.active_7d, pct(a.active_7d, a.total) + ' от всех'),
+      stat('За 30 дней', a.active_30d, pct(a.active_30d, a.total) + ' от всех'),
+      stat('Спят > 30 дней', a.sleeping, 'не заходили давно', a.sleeping ? 'warn' : ''),
+      stat('Ни разу не заходили', a.silent, 'зарегистрировался и ушёл', a.silent ? 'warn' : ''),
+      stat('Сообщений сегодня', m.today.messages, 'новые за сутки'),
+      stat('Без согласия на ПДн', m.consent.missing, `из ${m.consent.total} аккаунтов`, m.consent.missing ? 'warn' : ''),
+    ].join('');
+  }
+
+  function renderPush(m) {
+    const p = m.push;
+    const b = m.broadcasts;
+    $('#adm-push').innerHTML = [
+      stat('Устройств с пушами', p.devices, `${p.owners} ${plural(p.owners, 'аккаунт', 'аккаунта', 'аккаунтов')}`),
+      stat('Охват', p.reach + '%', 'доля аккаунтов с подпиской', p.reach < 30 ? 'warn' : ''),
+      stat('Доставка за 30 дней', b.delivery_30d == null ? '—' : b.delivery_30d + '%', `${b.ok_30d} из ${b.ok_30d + b.fail_30d}`, (b.delivery_30d != null && b.delivery_30d < 80) ? 'warn' : ''),
+      stat('Мёртвых подписок', p.failing, 'были ошибки доставки', p.failing ? 'warn' : ''),
+      stat('Рассылок за 30 дней', b.total_30d, b.last_at ? 'последняя ' + when(b.last_at) : 'ещё не было'),
+      stat('База', m.health.db_size_bytes ? Math.round(m.health.db_size_bytes / 1024 / 1024 * 10) / 10 + ' МБ' : '—', `uptime ${Math.round(m.health.uptime_sec / 3600)} ч`),
+    ].join('');
+  }
+
+  /* ---------- люди: список и карточка ---------- */
+
+  function ownerRow(o) {
+    const tags = [
+      o.role === 'admin' ? '<span class="adm-tag role">владелец</span>' : '',
+      o.delete_requested_at ? '<span class="adm-tag open">удаляется</span>' : '',
+      o.no_consent ? '<span class="adm-tag open">нет согласия</span>' : '',
+      o.push_devices ? `<span class="adm-tag push">${o.push_devices} 🔔</span>` : '<span class="adm-tag done">без пушей</span>',
+    ].filter(Boolean).join(' ');
+    const seen = o.last_seen_at ? `был(а) ${when(o.last_seen_at)}` : 'ни разу не заходил(а)';
+    return `<button class="adm-row compact adm-row-btn" data-owner="${Number(o.id)}">
+      <div class="adm-row-top">
+        <b>${esc(o.nick)}</b>
+        <time>${esc(when(o.created_at))}</time>
+      </div>
+      <p class="adm-sub">${o.pets} ${plural(o.pets, 'питомец', 'питомца', 'питомцев')} · ${esc(seen)} · ${tags}</p>
+    </button>`;
+  }
+
+  async function loadPeople({ append } = {}) {
+    if (people.busy) return;
+    people.busy = true;
+    if (!append) people.offset = 0;
+    try {
+      const res = await API.adminOwners({
+        filter: people.filter, q: people.q, limit: people.limit, offset: people.offset,
+      });
+      people.total = res.total;
+      const html = res.owners.map(ownerRow).join('');
+      if (append) $('#adm-people').insertAdjacentHTML('beforeend', html);
+      else $('#adm-people').innerHTML = html || '<p class="empty-note">Никого не нашли.</p>';
+      people.offset += res.owners.length;
+      $('#adm-people-count').textContent = res.total ? `${res.total}` : '';
+      $('#adm-people-more').classList.toggle('hidden', people.offset >= res.total);
+    } catch (e) {
+      $('#adm-people').innerHTML = `<p class="empty-note">Не удалось загрузить список: ${esc(e.message || 'ошибка сети')}</p>`;
+    } finally {
+      people.busy = false;
+    }
+  }
+
+  /**
+   * Карточка человека. Здесь только то, что помогает решить «нужно ли
+   * вмешательство»: активность, питомцы, с кем переписывается (без текстов)
+   * и три безопасных действия с записью в журнал.
+   */
+  async function openOwner(id) {
+    const card = $('#adm-card-one');
+    card.classList.remove('hidden');
+    $('#adm-one-title').textContent = 'Загрузка…';
+    $('#adm-one-body').innerHTML = '<p class="empty-note">Загружаем карточку…</p>';
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try {
+      const [data, audit] = await Promise.all([API.adminOwner(id), API.adminAudit(20)]);
+      const o = data.owner;
+      const flags = [
+        o.role === 'admin' ? '<span class="adm-tag role">владелец</span>' : '',
+        o.no_consent ? '<span class="adm-tag open">нет согласия на ПДн</span>' : '<span class="adm-tag done">согласие есть</span>',
+        o.delete_requested_at ? '<span class="adm-tag open">просил удалить</span>' : '',
+        o.privacy === 'friends' ? '<span class="adm-tag done">приватный</span>' : '',
+      ].filter(Boolean).join(' ');
+      $('#adm-one-title').textContent = '@' + o.nick;
+      $('#adm-one-body').innerHTML = `
+        <div class="adm-stats">
+          ${stat('Аккаунт с', new Date(o.created_at).toLocaleDateString('ru-RU'), o.admin ? 'роль владельца' : 'обычный')}
+          ${stat('Был(а)', o.last_seen_at ? when(o.last_seen_at) : 'никогда', `${o.sessions} ${plural(o.sessions, 'сессия', 'сессии', 'сессий')}`)}
+          ${stat('Сообщений', o.messages, o.last_message_at ? 'последнее ' + when(o.last_message_at) : 'не писал(а)')}
+          ${stat('Пуши', o.push_devices ? o.push_devices + ' 🔔' : 'нет', o.push_devices ? 'устройств подписано' : 'достать пушем нельзя', o.push_devices ? '' : 'warn')}
+          ${stat('Жалоб подал(а)', o.reports_made, 'на других')}
+          ${stat('Жалоб на него', o.reports_against, 'на его питомцев', o.reports_against ? 'warn' : '')}
+        </div>
+        <p class="adm-sub" style="margin-top:8px">${flags}</p>
+
+        <h3 class="adm-h3">Питомцы</h3>
+        <div class="adm-list">${data.pets.length ? data.pets.map((p) => `
+          <div class="adm-row compact">
+            <div class="adm-row-top"><b>${esc(p.avatar || '🐕')} ${esc(p.name)}</b></div>
+            <p class="adm-sub">${[p.breed, p.gender, p.age, p.weight].filter(Boolean).map(esc).join(' · ') || 'без подробностей'}</p>
+          </div>`).join('') : '<p class="empty-note">Питомцев нет.</p>'}</div>
+
+        <h3 class="adm-h3">Переписки (без текстов)</h3>
+        <div class="adm-list">${data.threads.length ? data.threads.map((t) => `
+          <div class="adm-row compact">
+            <div class="adm-row-top"><b>#${t.id} · с ${esc(t.peer_nick)} (${esc(t.peer_pet)})</b><time>${esc(when(t.last_at || t.created_at))}</time></div>
+            <p class="adm-sub">${t.messages} ${plural(t.messages, 'сообщение', 'сообщения', 'сообщений')}</p>
+          </div>`).join('') : '<p class="empty-note">Переписок нет.</p>'}</div>
+
+        <h3 class="adm-h3">Действия</h3>
+        <div class="adm-actions">
+          ${o.no_consent ? '<button class="btn-ghost" data-act="consent">Зафиксировать согласие</button>' : ''}
+          <button class="btn-ghost" data-act="logout">Закрыть все сессии</button>
+          ${o.role === 'admin'
+            ? '<button class="btn-ghost" data-act="revoke">Снять роль владельца</button>'
+            : '<button class="btn-ghost" data-act="grant">Выдать роль владельца</button>'}
+        </div>
+        <p class="micro" id="adm-one-note">Действия записываются в журнал владельца. Тексты переписки панель не показывает — это осознанно.</p>
+
+        <h3 class="adm-h3">Последние действия владельца</h3>
+        <div class="adm-list">${audit.actions.slice(0, 6).map((a) => `
+          <div class="adm-row compact">
+            <div class="adm-row-top"><b>${esc(a.action)}</b><time>${esc(when(a.created_at))}</time></div>
+            <p class="adm-sub">${esc(a.actor_nick || '—')}${a.target ? ' → ' + esc(a.target) : ''}${a.note ? ' · ' + esc(a.note) : ''}</p>
+          </div>`).join('') || '<p class="empty-note">Пока ничего не делали.</p>'}</div>
+      `;
+
+      card.querySelectorAll('[data-act]').forEach((btn) => btn.addEventListener('click', async () => {
+        const act = btn.dataset.act;
+        const labels = { consent: 'зафиксировать согласие', logout: 'закрыть все сессии', grant: 'выдать роль владельца', revoke: 'снять роль владельца' };
+        if (!confirm(`Точно ${labels[act]} для @${o.nick}?`)) return;
+        btn.disabled = true;
+        try {
+          await API.adminOwnerAction(o.id, act);
+          await openOwner(o.id);
+          await loadAudit();
+          await loadPeople({ append: false });
+        } catch (e) {
+          $('#adm-one-note').textContent = 'Не получилось: ' + (e.message || 'ошибка');
+          btn.disabled = false;
+        }
+      }));
+    } catch (e) {
+      $('#adm-one-title').textContent = 'Аккаунт';
+      $('#adm-one-body').innerHTML = `<p class="empty-note">Не удалось открыть: ${esc(e.message || 'ошибка сети')}</p>`;
+    }
+  }
+
+  /* ---------- журнал ---------- */
+
+  const AUDIT_LABELS = {
+    'report.resolve': 'жалоба разобрана',
+    'report.reopen': 'жалоба возвращена в очередь',
+    'owner.consent': 'зафиксировано согласие',
+    'owner.logout': 'сессии закрыты',
+    'owner.grant': 'выдана роль владельца',
+    'owner.revoke': 'снята роль владельца',
+    'broadcast.send': 'рассылка',
+  };
+
+  async function loadAudit() {
+    try {
+      const { actions } = await API.adminAudit(30);
+      $('#adm-audit').innerHTML = actions.length
+        ? actions.map((a) => `
+          <div class="adm-row compact">
+            <div class="adm-row-top"><b>${esc(AUDIT_LABELS[a.action] || a.action)}</b><time>${esc(when(a.created_at))}</time></div>
+            <p class="adm-sub">${esc(a.actor_nick || '—')}${a.target ? ' → ' + esc(a.target) : ''}${a.note ? ' · ' + esc(a.note) : ''}</p>
+          </div>`).join('')
+        : '<p class="empty-note">Журнал пуст: вы ещё ничего не меняли из панели.</p>';
+    } catch { /* журнал не критичен для остальных блоков */ }
+  }
+
+  /* ---------- рассылка ---------- */
+
+  let bcState = null;
+
+  function bcReach() {
+    if (!bcState) return;
+    const aud = $('#adm-bc-audience').value;
+    const a = bcState.audience[aud] || { owners: 0, devices: 0 };
+    const reach = a.owners ? a.devices : 0;
+    $('#adm-bc-reach').textContent = aud === 'active7'
+      ? `активные за 7 дней: ${a.owners} ${plural(a.owners, 'аккаунт', 'аккаунта', 'аккаунтов')}`
+      : `${a.owners} ${plural(a.owners, 'аккаунт', 'аккаунта', 'аккаунтов')} с пушами`;
+    if (!reach) $('#adm-bc-status').textContent = 'некуда';
+  }
+
+  function bcValidate() {
+    const ok = $('#adm-bc-confirm').checked
+      && $('#adm-bc-body').value.trim().length > 0
+      && bcState && bcState.enabled
+      && !bcState.blocked;
+    $('#adm-bc-send').disabled = !ok;
+  }
+
+  function renderBroadcast(state) {
+    bcState = state;
+    const enabled = state.enabled;
+    const sub = $('#adm-bc-note');
+    if (!enabled) {
+      sub.textContent = 'Пуши недоступны на сервере: ' + (state.reason || 'модуль выключен');
+    } else {
+      sub.textContent = `Пауза между рассылками — ${Math.round(state.min_interval_sec / 60)} мин, длина — до ${state.max_chars} символов.`;
+    }
+    bcReach();
+    $('#adm-bc-history').innerHTML = state.history.length
+      ? state.history.map((b) => `
+        <div class="adm-row compact">
+          <div class="adm-row-top">
+            <b>${esc(b.title)}</b>
+            <time>${esc(when(b.created_at))}</time>
+          </div>
+          <p class="adm-sub">${esc(b.body)}</p>
+          <p class="adm-sub">${b.audience === 'active7' ? 'активные за 7 дней' : 'все с подпиской'} ·
+            доставлено ${b.sent_ok} из ${b.devices} устройств
+            ${b.sent_fail ? ` · <span class="adm-warn">${b.sent_fail} ошибок</span>` : ''}
+            · ${b.recipients} ${plural(b.recipients, 'человек', 'человека', 'человек')}</p>
+        </div>`).join('')
+      : '<p class="empty-note">Рассылок ещё не было.</p>';
+    bcValidate();
+  }
+
+  async function loadBroadcast() {
+    try {
+      renderBroadcast(await API.adminBroadcastState());
+    } catch (e) {
+      $('#adm-bc-note').textContent = 'Не удалось получить состояние рассылки: ' + (e.message || 'ошибка сети');
+    }
+  }
+
   /* ---------- загрузка ---------- */
 
   let busy = false;
@@ -219,6 +494,8 @@
       renderOwners(data.recentOwners);
       renderBlocks(data.blocks);
       $('#adm-updated').textContent = 'обновлено ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      // новые блоки не должны ронять основные цифры, если один из них отвалится
+      await Promise.all([refreshExtras(), loadPeople({ append: false }), loadBroadcast(), loadAudit()]);
       $('#adm-error').classList.add('hidden');
     } catch (e) {
       if (e && e.status === 401) {
@@ -238,6 +515,21 @@
     }
   }
 
+  /**
+   * Метрики, которые грузятся отдельно от сводки: если что-то из них
+   * отвалится (например, журнал рассылок на старой базе), основные
+   * счётчики всё равно должны остаться на экране.
+   */
+  async function refreshExtras() {
+    try {
+      const m = await API.adminMetrics();
+      renderAudience(m);
+      renderPush(m);
+    } catch (e) {
+      $('#adm-audience').innerHTML = `<p class="empty-note">Метрики недоступны: ${esc(e.message || 'ошибка')}</p>`;
+    }
+  }
+
   /* ---------- управление ---------- */
   $$('#adm-range .seg').forEach((b) => b.addEventListener('click', () => {
     range = Number(b.dataset.days) || 14;
@@ -253,6 +545,64 @@
     load();
   });
   $('#adm-refresh').addEventListener('click', load);
+
+  // люди: фильтр, поиск (с паузой, чтобы не дёргать сервер на каждую букву)
+  $$('#adm-filters .seg').forEach((b) => b.addEventListener('click', () => {
+    people.filter = b.dataset.filter;
+    $$('#adm-filters .seg').forEach((x) => x.classList.toggle('active', x === b));
+    loadPeople({ append: false });
+  }));
+  let searchTimer = 0;
+  $('#adm-search').addEventListener('input', (e) => {
+    clearTimeout(searchTimer);
+    const val = e.target.value.trim();
+    searchTimer = setTimeout(() => {
+      people.q = val;
+      loadPeople({ append: false });
+    }, 250);
+  });
+  $('#adm-people-more').addEventListener('click', () => loadPeople({ append: true }));
+  $('#adm-people').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-owner]');
+    if (row) openOwner(Number(row.dataset.owner));
+  });
+  $('#adm-one-close').addEventListener('click', () => $('#adm-card-one').classList.add('hidden'));
+
+  // рассылка: счётчик символов, подтверждение и отправка
+  $('#adm-bc-body').addEventListener('input', (e) => {
+    $('#adm-bc-left').textContent = String(e.target.value.length);
+    bcValidate();
+  });
+  $('#adm-bc-confirm').addEventListener('change', bcValidate);
+  $('#adm-bc-audience').addEventListener('change', bcReach);
+  $('#adm-bc-send').addEventListener('click', async () => {
+    const btn = $('#adm-bc-send');
+    const payload = {
+      title: $('#adm-bc-title').value.trim(),
+      body: $('#adm-bc-body').value.trim(),
+      url: $('#adm-bc-url').value.trim() || './',
+      audience: $('#adm-bc-audience').value,
+      confirm: 'SEND',
+    };
+    if (!confirm(`Отправить «${payload.body.slice(0, 60)}…» на пуши? Отменить будет нельзя.`)) return;
+    btn.disabled = true;
+    $('#adm-bc-note').textContent = 'Отправляем…';
+    try {
+      const res = await API.adminBroadcastSend(payload);
+      $('#adm-bc-note').textContent = `Готово: принято ${res.ok} из ${res.devices} устройств (${res.recipients} чел.), ошибок ${res.fail}.`;
+      $('#adm-bc-body').value = '';
+      $('#adm-bc-title').value = '';
+      $('#adm-bc-left').textContent = '0';
+      $('#adm-bc-confirm').checked = false;
+      await loadBroadcast();
+      await refreshExtras();
+      await loadAudit();
+    } catch (e) {
+      $('#adm-bc-note').textContent = 'Не отправлено: ' + (e.message || 'ошибка');
+    } finally {
+      bcValidate();
+    }
+  });
   $('#adm-gate-login').addEventListener('click', () => { location.href = './index.html'; });
 
   // демо-режим (GitHub Pages): сервера нет, панель честно об этом говорит

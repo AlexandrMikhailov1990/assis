@@ -822,6 +822,18 @@
       const qs = new URLSearchParams(params || {}).toString();
       return call('GET', '/admin/overview' + (qs ? '?' + qs : ''));
     },
+    adminMetrics: () => call('GET', '/admin/metrics'),
+    adminOwners: (params) => {
+      const qs = new URLSearchParams(params || {}).toString();
+      return call('GET', '/admin/owners' + (qs ? '?' + qs : ''));
+    },
+    adminOwner: (id) => call('GET', '/admin/owner/' + encodeURIComponent(id)),
+    adminOwnerAction: (id, action) => call('POST', '/admin/owner/' + encodeURIComponent(id) + '/action', { action }),
+    adminResolveReport: (id, { open, note } = {}) =>
+      call('POST', '/admin/reports/' + encodeURIComponent(id), { open: !!open, note: note || '' }),
+    adminBroadcastState: () => call('GET', '/admin/broadcast'),
+    adminBroadcastSend: (payload) => call('POST', '/admin/broadcast', payload),
+    adminAudit: (limit) => call('GET', '/admin/audit' + (limit ? '?limit=' + limit : '')),
     register: (nick, password, pet, consent) => call('POST', '/auth/register', { nick, password, pet, consent: !!consent }),
     login: (nick, password) => call('POST', '/auth/login', { nick, password }),
     recover: (nick, recovery_code, password) => call('POST', '/auth/recover', { nick, recovery_code, password }),

@@ -91,7 +91,42 @@ function createPush(db) {
     return sent;
   }
 
-  return { publicKey: keys.publicKey, sendToOwner, subject: VAPID_SUBJECT };
+  /**
+   * Отправить уведомление всем подписанным устройствам (рассылка владельца).
+   *
+   * В отличие от sendToOwner, здесь важен итог по всей базе: сколько устройств
+   * приняло пуш, сколько подписок оказалось мёртвыми. Идём последовательно и
+   * порциями — у сервисов уведомлений есть лимиты на частоту, а рассылка
+   * запускается редко и не должна заваливать их параллельными запросами.
+   *
+   * Возвращает { devices, ok, fail, recipients }.
+   */
+  async function sendBroadcast(subs, payload) {
+    const body = JSON.stringify(payload);
+    let ok = 0;
+    let fail = 0;
+    const touched = new Set();
+    for (const s of subs) {
+      touched.add(s.owner_id);
+      try {
+        await webpush.sendNotification(
+          { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+          body,
+          { TTL: 6 * 3600, urgency: payload.urgency || 'normal' },
+        );
+        okSub.run(s.id);
+        ok += 1;
+      } catch (err) {
+        const status = err && err.statusCode;
+        if (status === 404 || status === 410 || status === 403 || status === 400) dropSub.run(s.id);
+        else failSub.run(s.id);
+        fail += 1;
+      }
+    }
+    return { devices: subs.length, ok, fail, recipients: touched.size };
+  }
+
+  return { publicKey: keys.publicKey, sendToOwner, sendBroadcast, subject: VAPID_SUBJECT };
 }
 
 /** Короткий, безопасный для уведомления текст: без переносов и «простыней». */
