@@ -346,8 +346,8 @@ d.prepare(\"UPDATE owners SET role='admin' WHERE nick=?\").run('ваш_ник');
 ## Проверки после деплоя
 
 ```bash
-node scripts/test-tail-api.js                   # локально, из корня репозитория
-node tail/scripts/test-api.js                   # локально, из папки tail/
+node tail/scripts/test-api.js                    # локально, из корня репозитория
+node scripts/test-api.js                         # из папки tail/ (в CIworking-directory=tail)
 ```
 
 CI (`.github/workflows/tail-images.yml`) прогоняет те же тесты и собирает образ

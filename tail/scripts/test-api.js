@@ -138,8 +138,8 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 200 && r.data.owner.nick === 'anya', 'вход по нику и паролю');
 
     // Самостоятельное приложение монтирует API в /api (без префикса /tail).
-    r = await rootMount('GET', '/stats');
-    ok(r.status === 200 && typeof r.data.owners === 'number', 'API доступно и по /api (отдельное приложение)', r.data);
+    r = await rootMount('GET', '/me');
+    ok(r.status === 200 && 'owner' in r.data, 'API доступно и по /api (отдельное приложение)', r.status);
 
     console.log('\nПитомцы');
     r = await a('GET', '/me');
@@ -438,6 +438,17 @@ async function pushProbe(base, ownerId, cookieClient) {
     const appJs = await fetch(`http://127.0.0.1:${PORT}/app.js`);
     const appText = await appJs.text();
     ok(appJs.status === 200 && /Хвост Рядом/.test(appText) && !/^<!doctype html>/i.test(appText.trim()), 'app.js отдаётся как скрипт, а не как index.html', appText.slice(0, 30));
+    // поиск по справочнику и данные о парках/площадках
+    for (const f of ['guide-search.js', 'data.js']) {
+      const r = await fetch(`http://127.0.0.1:${PORT}/${f}`);
+      const txt = await r.text();
+      ok(r.status === 200 && !/^<!doctype html>/i.test(txt.trim()), `${f} отдаётся как скрипт`, txt.slice(0, 30));
+      if (f === 'guide-search.js') ok(/TailGuideSearch/.test(txt), 'guide-search.js содержит поиск по справочнику');
+      if (f === 'data.js') {
+        ok(/CITY_PARKS/.test(txt), 'data.js содержит парки Москвы');
+        ok(/CITY_DOG_AREAS/.test(txt), 'data.js содержит площадки для выгула по Москве');
+      }
+    }
     const peopleJs = await fetch(`http://127.0.0.1:${PORT}/js/people.js`);
     ok(peopleJs.status === 200, 'модуль интерфейса людей доступен');
     const notFound = await fetch(`http://127.0.0.1:${PORT}/api/unknown-endpoint`);
@@ -524,14 +535,56 @@ async function pushProbe(base, ownerId, cookieClient) {
     r = await a('GET', '/me');
     ok(r.data.delete_requested_at === null, 'после отмены данных не удаляем');
 
+    console.log('\nРайон по координатам (обратный геокодер)');
+    // Внешней сети в тесте нет: смотрим, что маршрут отвечает и не падает,
+    // валидирует вход и не отдаёт точный адрес.
+    r = await guest('GET', '/geo/district?lat=55.75&lng=37.61');
+    ok(r.status === 200 && 'district' in r.data, 'район для гостя: 200 и поле district', r.data);
+    ok(r.data.district === null || typeof r.data.district === 'string', 'район — строка или null', r.data.district);
+    ok(!JSON.stringify(r.data).includes('55.7'), 'в ответе нет исходных координат');
+    r = await guest('GET', '/geo/district?lat=abc&lng=37.61');
+    ok(r.status === 400, 'некорректные координаты отклонены', r.status);
+    r = await guest('GET', '/geo/district?lat=91&lng=37.61');
+    ok(r.status === 400, 'широта вне диапазона отклонена', r.status);
+
     console.log('\nВыход');
     r = await a('POST', '/auth/logout');
     ok(r.status === 200, 'выход');
     r = await a('GET', '/me');
     ok(r.status === 200 && r.data.owner === null, 'после выхода — гость');
 
+    // /stats теперь закрыт: числа видит только администратор
     r = await anon('GET', '/stats');
-    ok(r.status === 200 && r.data.owners === 8 && r.data.pets === 9 && r.data.messages === 6, 'счётчики базы', r.data);
+    ok(r.status === 403, 'счётчики базы закрыты для гостя', r.status);
+    // отдельный клиент администратора: роль выдана в базе, вход обычный
+    const admin = client(baseMain);
+    r = await admin('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
+    ok(r.status === 200 && r.data.owner.role === 'user', 'до выдачи роли — обычный пользователь', r.data.owner);
+    r = await admin('GET', '/stats');
+    ok(r.status === 403, 'счётчики базы закрыты для обычного пользователя', r.status);
+
+    console.log('\nПанель владельца');
+    r = await anon('GET', '/admin/overview');
+    ok(r.status === 401, 'панель: гость получает 401', r.status);
+    r = await admin('GET', '/admin/overview');
+    ok(r.status === 403, 'панель: обычный пользователь получает 403', r.status);
+    r = await admin('GET', '/me');
+    ok(r.status === 200 && r.data.owner && r.data.owner.role === 'user', 'в /me приходит роль', r.data.owner);
+    // роль выдаётся вручную в базе — как это сделает владелец на сервере
+    const Database = require('better-sqlite3');
+    const adm = new Database(DB);
+    adm.prepare("UPDATE owners SET role = 'admin' WHERE nick = 'anya'").run();
+    adm.close();
+    r = await admin('GET', '/stats');
+    ok(r.status === 200 && r.data.owners === 8 && r.data.pets === 9 && r.data.messages === 6, 'счётчики базы для владельца', r.data);
+    r = await admin('GET', '/admin/overview?days=7');
+    ok(r.status === 200 && r.data.totals && r.data.totals.owners === 8, 'панель: сводка', r.data && r.data.totals);
+    ok(Array.isArray(r.data.registrations) && r.data.registrations.length === 7, 'панель: 7 дней регистраций', r.data && r.data.registrations && r.data.registrations.length);
+    ok(Array.isArray(r.data.reports) && r.data.reports.length >= 1, 'панель: очередь жалоб', r.data && r.data.reports && r.data.reports.length);
+    ok(Array.isArray(r.data.threads) && r.data.threads.length >= 1 && r.data.threads[0].messages >= 1, 'панель: диалоги с числом сообщений');
+    ok(!/text/i.test(JSON.stringify(r.data.reports)), 'панель не отдаёт тексты сообщений');
+    r = await admin('GET', '/admin/overview?days=999');
+    ok(r.status === 200 && r.data.registrations.length <= 30, 'панель: окно дней ограничено', r.data.registrations.length);
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
     failures += 1;
