@@ -464,4 +464,12 @@ if (!process.env.ADMIN_PASSWORD) {
 app.listen(port, host, () => {
   console.log(`Сервис рассылок запущен: http://localhost:${port}`);
   scheduler.start(Number(process.env.SCHEDULER_INTERVAL_SEC) || 15);
+  // Тот же роутер смонтирован на /api/tail (см. выше), но собственная строка
+  // «запущен» приложения живёт только в tail/src/server.js. Владелец ищет в
+  // логах именно её — печатаем здесь же, чтобы «База данных: …» и
+  // «[admin] …» были видны и в этой сборке.
+  let tailDbFile = '';
+  try { tailDbFile = require('../tail/src/db').db.prepare('PRAGMA database_list').get().file || ''; } catch { /* не критично */ }
+  console.log(`«Хвост Рядом» запущен на /api/tail и /tail: http://${host}:${port}`);
+  if (tailDbFile) console.log(`База данных «Хвоста»: ${tailDbFile}`);
 });
