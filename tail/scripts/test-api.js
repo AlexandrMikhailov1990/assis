@@ -526,6 +526,21 @@ async function pushProbe(base, ownerId, cookieClient) {
       ok(servedTypes.length === 0, 'свежий частичный ответ берётся из кэша, а не долбит сеть заново', servedTypes.length);
       const stored = JSON.parse([...osmStore.rows.values()][0].payload);
       ok(Array.isArray(stored.missing) && stored.missing.includes('vet'), 'в кэше записано, каких типов не хватает');
+      // пустой ответ по типу — тоже неполный: зеркало умеет отвечать 200 и без данных
+      global.fetch = async () => reply([]);
+      try {
+        // другая точка — чтобы не попасть в кэш от прошлой проверки
+        const empty = await fakeOsm.places(54.31, 48.40, 12, {});
+        ok(empty.available === false, 'когда пусто по всем типам — честно говорим, что нет связи', empty);
+      } finally {
+        global.fetch = async (url, init) => {
+          const body = String(init && init.body || '');
+          if (/veterinary/.test(body)) return reply([]);
+          return reply([{ type: 'node', id: 43, lat: 55.79, lon: 49.11, tags: { name: 'Парк', leisure: 'park' } }]);
+        };
+      }
+      const halfEmpty = await fakeOsm.places(56.14, 47.25, 12, {});
+      ok(halfEmpty.partial === true && halfEmpty.missing.includes('vet'), 'тип, ответивший пусто, считается неполным', halfEmpty.missing);
     } finally {
       global.fetch = realFetch;
     }
