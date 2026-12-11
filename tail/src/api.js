@@ -34,6 +34,7 @@ const { db } = require('./db');
 const A = require('./auth');
 const { createPush, pushText } = require('./push');
 const { createGeocode } = require('./geo');
+const { createOsm } = require('./osm');
 
 const MAX_MESSAGE = 200;
 const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-10';
@@ -369,6 +370,11 @@ function tailRouter(opts) {
 
   /* Район по координатам (обратный геокодер с кэшем в базе). */
   const geo = (opts && opts.geo === false) ? null : createGeocode(db);
+
+  /* Места из OpenStreetMap по всей стране (кэш ~5 км в базе). В тестах
+     подменяется внешним загрузчиком через opts.osmLoader. */
+  const osm = (opts && opts.osm === false) ? null : createOsm(db);
+  const osmLoader = (opts && opts.osmLoader) || null;
 
   /* Web Push: ключи VAPID хранятся в базе, поэтому подписки не ломаются
      после перезапуска контейнера. В тестах модуль можно отключить. */
@@ -767,6 +773,30 @@ function tailRouter(opts) {
     if (!geo) return res.json({ district: null, available: false });
     const out = await geo.district(lat, lng);
     res.json({ district: out.label || null, available: true, cached: !!out.cached });
+  }));
+
+  /* Места вокруг точки: клиники, зоомагазины, груминг, парки и площадки из
+     OpenStreetMap. Нужны, когда человек вне Москвы: держать в приложении
+     адреса всех городов страны бессмысленно, они устаревают за месяц. */
+  r.get('/geo/places', h(async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    const radius = Number(req.query.radius) || 15;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      throw bad('Нужны координаты');
+    }
+    if (radius < 1 || radius > 50) throw bad('Радиус — от 1 до 50 км');
+    if (!A.rateLimit('osm:' + ip(req), 60, 3600e3)) throw bad('Слишком много запросов, подождите', 429);
+    const cityId = A.cleanText(req.query.city || '', 40).toLowerCase();
+    const cityName = A.cleanText(req.query.city_name || '', 60);
+    const loader = osmLoader || (o => osm.places(lat, lng, radius, o));
+    const out = await loader({ lat, lng, radius, cityId, cityName });
+    res.json({
+      places: out.places || [],
+      available: out.available !== false,
+      cached: !!out.cached,
+      source: 'OpenStreetMap',
+    });
   }));
 
   /* ================= друзья ================= */

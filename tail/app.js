@@ -19,13 +19,177 @@
   const HOUR = 3600e3, DAY = 86400e3;
   const BUILD = '2026-12-12.1';
 
-  /* Местоположение: стартовое значение — центр демо-района (Хамовники),
-     реальные координаты подставляются после разрешения геолокации. */
-  const DEMO_USER = { lat: 55.7353, lng: 37.5838 };
-  const USER = { lat: DEMO_USER.lat, lng: DEMO_USER.lng };
+  /* ---------------- Россия: города и точка отсчёта ----------------
+   * Раньше без геолокации приложение считало всё от «демо-района» в
+   * Хамовниках — за пределами Москвы это давало «≈ 700 км» до ближайшей
+   * клиники. Теперь точки отсчёта две: реальные координаты, когда геолокация
+   * разрешена, и выбранный город, когда нет. Демо-района нет вовсе.
+   */
+  const RU = window.TAIL_RU || { CITIES: [{ id: 'moscow', name: 'Москва', region: 'Москва', lat: 55.7558, lng: 37.6173, radius: 30 }], REGION_PARKS: [] };
+  const CITIES = RU.CITIES;
+  const CITY_KEY = 'tail-city-v1';
+  function cityById(id) { return CITIES.find(c => c.id === id) || CITIES[0]; }
+  /* Выбранный город: последний выбор или Москва — как и было по умолчанию. */
+  const CITY = { id: 'moscow' };
+  try { const saved = localStorage.getItem(CITY_KEY); if (saved && cityById(saved).id === saved) CITY.id = saved; } catch { /* приватный режим */ }
+  /* Точка отсчёта: настоящие координаты или центр выбранного города. */
+  const USER = { lat: cityById(CITY.id).lat, lng: cityById(CITY.id).lng };
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   const fmt = n => n.toFixed(2).replace('.', ',');
+
+  function cityName() { return cityById(CITY.id).name; }
+  /** Точка, от которой считаются расстояния и списки «рядом». */
+  function originPoint() {
+    return GEO.real ? USER : { lat: cityById(CITY.id).lat, lng: cityById(CITY.id).lng };
+  }
+  function inCity(p, city) {
+    if (!p || !isFinite(p.lat) || !isFinite(p.lng)) return false;
+    const c = city || cityById(CITY.id);
+    const radius = (c.radius || 20) * 1000;
+    return M.metersBetween(c.lat, c.lng, p.lat, p.lng) <= radius;
+  }
+  /** Радиус, в котором показываем офлайн-каталог: вокруг вас или города. */
+  function originRadiusM() {
+    return (GEO.real ? 40 : (cityById(CITY.id).radius || 20)) * 1000;
+  }
+  /* Офлайн-каталог Москвы не должен всплывать в Казани: «Ветклиника
+     Хамовники» за 800 км — не «рядом». Региональные парки берём по id города. */
+  function nearOrigin(p) {
+    if (!p || !isFinite(p.lat) || !isFinite(p.lng)) return false;
+    const f = originPoint();
+    return M.metersBetween(f.lat, f.lng, p.lat, p.lng) <= originRadiusM();
+  }
+  function catalog(list) { return list.filter(nearOrigin); }
+  function setCity(id, opts) {
+    const city = cityById(id);
+    CITY.id = city.id;
+    try { localStorage.setItem(CITY_KEY, city.id); } catch { /* приватный режим */ }
+    if (!GEO.real) { USER.lat = city.lat; USER.lng = city.lng; }
+    osmPlaces = [];
+    osmState.loaded = false;
+    osmState.error = '';
+    if (!GEO.real) {
+      map.centerOn(city.lat, city.lng, map.zoom || 15);
+      map.setData({ user: { lat: city.lat, lng: city.lng } });
+      map.draw();
+    }
+    try { syncMap(); } catch (e) {}
+    try { renderGuide(); } catch (e) {}
+    try { fitPlaces('all'); } catch (e) {}
+    renderCityChip();
+    loadOsmPlaces({ force: true });
+    if (!(opts && opts.silent)) {
+      toast(`Город: ${city.name}. Расстояния считаются от центра города — включите геолокацию, чтобы видеть «рядом»`, { icon: 'pin', stack: '#toast-stack-guide', time: 3800 });
+    }
+  }
+  function renderCityChip() {
+    const city = cityById(CITY.id);
+    $$('[data-city-name]').forEach(el => { el.textContent = city.name; });
+    const note = $('#guide-city-note');
+    if (note) {
+      note.textContent = GEO.real
+        ? 'Расстояния — от вас'
+        : 'Геолокация выключена: считаем от центра города';
+      note.classList.toggle('city-note-geo', GEO.real);
+    }
+  }
+
+  /* ---------------- места из OpenStreetMap ----------------
+   * Офлайн-каталог (data.js, data-ru.js) знает Москву и крупные парки страны.
+   * Всё остальное — клиники, магазины, груминг, площадки — приходит из OSM
+   * вокруг выбранного города либо вокруг человека, если геолокация включена.
+   * Загрузка асинхронная: справочник рисуется сразу без неё, а когда места
+   * пришли — тихо перерисовывается (renderGuide) и на карте.
+   */
+  let osmPlaces = [];
+  const osmState = { loading: false, loaded: false, error: '', at: 0 };
+
+  function osmFocus() {
+    if (GEO.real) {
+      const city = nearestCity(USER.lat, USER.lng);
+      return { lat: USER.lat, lng: USER.lng, radius: 8, city: city || null };
+    }
+    const city = cityById(CITY.id);
+    return { lat: city.lat, lng: city.lng, radius: city.radius || 20, city };
+  }
+  /** Ближайший город из списка — чтобы подписать, где мы (и в каком регионе). */
+  function nearestCity(lat, lng) {
+    let best = null, bestD = Infinity;
+    CITIES.forEach((c) => {
+      const d = M.metersBetween(lat, lng, c.lat, c.lng);
+      if (d < bestD) { bestD = d; best = c; }
+    });
+    return best && bestD < 120 * 1000 ? best : null;
+  }
+  function loadOsmPlaces(opts) {
+    const o = opts || {};
+    if (osmState.loading) return Promise.resolve(osmPlaces);
+    if (osmState.loaded && !o.force) return Promise.resolve(osmPlaces);
+    if (!window.TailApi || !window.TailApi.placesNear) return Promise.resolve(osmPlaces);
+    const f = osmFocus();
+    osmState.loading = true;
+    osmState.error = '';
+    renderOsmNote();
+    return window.TailApi.placesNear({
+      lat: f.lat, lng: f.lng, radius: f.radius,
+      cityId: f.city ? f.city.id : '', cityName: f.city ? f.city.name : '',
+      force: !!o.force,
+    }).then((res) => {
+      osmPlaces = (res && res.places) || [];
+      osmState.loaded = true;
+      osmState.at = Date.now();
+      if (res && res.available === false) osmState.error = 'нет связи с OpenStreetMap';
+      osmState.loading = false;
+      renderOsmNote();
+      try { renderGuide(); } catch (e) {}
+      try { syncMap(); } catch (e) {}
+      try { map.draw(); } catch (e) {}
+      return osmPlaces;
+    }).catch(() => {
+      osmState.loading = false;
+      osmState.loaded = true;
+      osmState.error = 'нет связи с OpenStreetMap';
+      renderOsmNote();
+      return osmPlaces;
+    });
+  }
+  /** Подпись под справочником: откуда места и чего не хватает. */
+  function renderOsmNote() {
+    const boxes = ['#osm-note', '#osm-note-clinics'].map(sel => $(sel)).filter(Boolean);
+    if (!boxes.length) return;
+    const n = osmPlaces.length;
+    const vets = osmPlaces.filter(p => p.type === 'vet').length;
+    let text, cls = 'data-note osm-note';
+    if (osmState.loading) {
+      text = 'Ищем клиники, магазины и площадки рядом в OpenStreetMap…';
+    } else if (osmState.error) {
+      text = `OpenStreetMap не ответил (${osmState.error}) — показываем сохранённый каталог. Проверьте связь и обновите.`;
+      cls += ' warn';
+    } else if (n) {
+      const tail = 'данные сообщества, уточняйте часы и адрес';
+      text = GEO.real
+        ? `Ещё ${n} мест из OpenStreetMap вокруг вас, клиник ${vets} · ${tail}`
+        : `Ещё ${n} мест из OpenStreetMap в городе «${cityName()}», клиник ${vets} · ${tail}`;
+    } else {
+      text = `Каталог городов: Москва и крупные парки страны. Клиники и магазины подтягиваются из OpenStreetMap, когда есть связь.`;
+    }
+    boxes.forEach((box) => { box.textContent = text; box.className = cls; });
+  }
+  /** Места, догруженные из OSM, — в общий список справочника и карты. */
+  function osmAll() {
+    return osmPlaces.map(p => ({ ...p, type: p.type, src: 'osm' }));
+  }
+  function regionParks() {
+    return (RU.REGION_PARKS || []).map(p => ({ ...p, type: 'park', kind: 'park', src: 'region' }));
+  }
+  /* Парки страны — только те, что рядом с точкой отсчёта: иначе в Казани
+     висел бы калининградский «Парк Юность» за 2000 км. */
+  function nearRegionParks() {
+    const f = originPoint();
+    const radius = originRadiusM();
+    return regionParks().filter(p => M.metersBetween(f.lat, f.lng, p.lat, p.lng) <= radius);
+  }
 
 
   /* ---------------- геолокация ---------------- */
@@ -70,8 +234,10 @@
     const lat = pos.coords.latitude, lng = pos.coords.longitude;
     if (!isFinite(lat) || !isFinite(lng)) return;
     const firstFix = !GEO.real;
-    // слишком далёкая точка (например, IP-геолокация) не должна ломать карту
-    const kmFromDemo = M.metersBetween(DEMO_USER.lat, DEMO_USER.lng, lat, lng) / 1000;
+    // насколько далеко от точки отсчёта (выбранный город): далёкая точка —
+    // повод переставить карту, а не ломать её
+    const from = originPoint();
+    const kmFromOrigin = M.metersBetween(from.lat, from.lng, lat, lng) / 1000;
     USER.lat = lat; USER.lng = lng;
     GEO.real = true;
     GEO.status = 'on';
@@ -100,7 +266,7 @@
     map.setData({ user: { lat, lng }, places: mapPlaces(), vets: mapVets() });
     map.draw();
     if (firstFix) {
-      // первый реальный фикс — показываем пользователя, а не демо-район
+      // первый реальный фикс — карта переезжает на человека
       map.centerOn(lat, lng, map.zoom);
       if (nearbyMap) nearbyMap.centerOn(lat, lng, 0.7);
       if (walkMap && !S.walk) walkMap.center = { lat: lat - 0.0008, lng };
@@ -112,9 +278,12 @@
       try { syncMap(); } catch (e) {}
       try { fitPlaces('all'); } catch (e) {}
       try { renderNearby(); } catch (e) {}
+      // места вокруг реальной точки, а не вокруг выбранного города
+      loadOsmPlaces({ force: osmPlaces.length === 0 });
+      renderCityChip();
     }
     syncGeoRow();
-    if (!map.follow && kmFromDemo > 25) map.flyTo(lat, lng, 1.6);
+    if (!map.follow && kmFromOrigin > 25) map.flyTo(lat, lng, 1.6);
     if (wdMap) wdMap.setData({ user: { lat, lng } });
     document.body.classList.add('has-geo');
   }
@@ -123,10 +292,10 @@
     GEO.status = 'error';
     GEO.error = err && err.code === 1 ? 'denied' : 'unavailable';
     const msg = err && err.code === 1
-      ? 'Геолокация выключена — показываем демо-район. Разрешите её в браузере: замок у адреса → «Местоположение».'
+      ? `Геолокация выключена — считаем от города «${cityName()}». Разрешите её в браузере: замок у адреса → «Местоположение».`
       : err && err.code === 3
         ? 'GPS не отвечает — попробуйте на улице или включите его в настройках телефона.'
-        : 'Не удалось определить местоположение. Показываем демо-район.';
+        : `Не удалось определить местоположение. Считаем от города «${cityName()}».`;
     setGeoStatus(msg, 'err');
     syncGeoRow();
     try { renderNearby(); } catch (e) {} // экран «Рядом» объясняет, что нужна геолокация
@@ -134,8 +303,9 @@
     PLACE.district = ''; PLACE.cell = '';
     if (err && err.code === 1 && !S.settings.geoAsked) {
       S.settings.geoAsked = true; store.save();
-      toast('Геолокация запрещена — карта показывает демо-район', { icon: 'warn', kind: 'warn' });
+      toast(`Геолокация запрещена — карта и расстояния от города «${cityName()}». Город можно сменить в справочнике`, { icon: 'warn', kind: 'warn' });
     }
+    renderCityChip();
   }
 
   function askGeo(opts) {
@@ -434,7 +604,7 @@
     if (name === 'nearby') { setTimeout(() => { nearbyMap.resize(); nearbyMap.draw(); }, 30); }
     if (name === 'walk') { renderWalk(); setTimeout(() => { walkMap.resize(); renderWalkMap(); }, 40); }
     if (name === 'health') { renderHealth(); }
-    if (name === 'guide') { renderGuide(); }
+    if (name === 'guide') { renderGuide(); loadOsmPlaces(); }
     window.scrollTo(0, 0);
   }
   $$('.tab').forEach(t => t.addEventListener('click', () => goto(t.dataset.tab)));
@@ -467,7 +637,10 @@
     if (holder && !$('.map-tile-warn')) {
       const hint = document.createElement('div');
       hint.className = 'map-tile-warn';
-      hint.textContent = 'Карта не загрузилась — показываем схему района';
+      const c = originPoint();
+      hint.textContent = M.isMoscow && M.isMoscow(c.lat, c.lng)
+        ? 'Карта не загрузилась — показываем схему района'
+        : 'Карта не загрузилась — нужен интернет для подложки';
       hint.dataset.born = String(Date.now());
       holder.appendChild(hint);
       setTimeout(() => hint.remove(), 6000);
@@ -475,12 +648,14 @@
   };
   map.onBackground = () => { map.selectedId = null; map.draw(); };
   /* клиники + сервисные точки в одном списке */
-  /* все точки: клиники Хамовников + локальный сервис + сети и клиники по всей Москве */
+  /* Офлайн-каталог: клиники и места Москвы из data.js + парки страны из
+     data-ru.js. Места из OpenStreetMap лежат в osmAll() и подмешиваются ниже,
+     в uniqPlaces(), — так они не дублируют каталог. */
   function localClinics() { return D.CLINICS.map(c => ({ type: 'vet', ...c })); }
   function localPlaces() { return D.PLACES.map(p => ({ ...p, type: p.type || p.kind })); }
   function chainVets() { return (D.CHAIN_PLACES || []).filter(p => p.type === 'vet'); }
   function dogAreas() {
-    // свои площадки рядом с демо-районом + специализированные по всей Москве
+    // площадки рядом с выбранным районом + специализированные по Москве
     return (D.DOG_AREAS || []).concat(D.CITY_DOG_AREAS || []).map(a => ({
       ...a, type: 'dogpark',
       open: a.open || 'круглосуточно',
@@ -525,9 +700,20 @@
     const ta = typeOf(a), tb = typeOf(b);
     return ta !== tb && ranks[ta] && ranks[tb] && Math.min(ranks[ta], ranks[tb]) === 2;
   }
+  /* «адрес не указан · Казань» в карточке читается как ошибка: если улицы
+     нет, показываем город и подпись, что адрес уточняется по телефону. */
+  function withAddress(p) {
+    if (!p) return p;
+    if (p.address && !/^адрес не указан/.test(p.address)) return p;
+    const city = p.cityName || p.district || cityName();
+    return { ...p, address: city ? `${city} · адрес уточняется` : 'адрес уточняется' };
+  }
   function uniqPlaces(list) {
     const out = [];
-    list.forEach((p) => {
+    list.forEach((incoming) => {
+      // расстояния считались до склейки: после неё карточка могла остаться без
+      // «≈ 1,6 км». Переносим _d на итоговую запись.
+      const p = incoming;
       const k = placeKey(p);
       const hit = out.findIndex(o => placeKey(o) === k
         || (samePlace(o, p) && typeOf(o) === typeOf(p))
@@ -542,7 +728,10 @@
       const old = out[hit];
       const score = x => (typeOf(x) === 'dogpark' ? 4 : 0) + (x.district ? 2 : 0)
         + (x.phone ? 1 : 0) + (x.note ? 1 : 0) + (x.metro ? 1 : 0);
-      if (score(p) > score(old)) out[hit] = p;
+      const winner = score(p) > score(old) ? p : old;
+      const keep = [old, p].filter(x => x._d != null);
+      if (keep.length) winner._d = keep.length > 1 ? Math.min(old._d, p._d) : keep[0]._d;
+      out[hit] = winner;
     });
     return out;
   }
@@ -552,16 +741,26 @@
     const seen = new Set((D.CORE_SHOPS || []).map(key));
     return (D.CORE_SHOPS || []).concat((D.CHAIN_PLACES || []).filter(p => p.type !== 'vet' && !seen.has(key(p))));
   }
-  function allPlaces() { return localClinics().concat(localPlaces(), dogAreas(), cityParks(), D.CHAIN_PLACES || []); }
-  /* На карту попадают только объекты в пределах города: список парков и
-     площадок — по всей Москве, и без фильтра они «раздували» карту до
-     границ области. В справочнике они видны всегда (и ищутся). */
+  /** Весь справочник: офлайн-каталог + парки страны + места из OSM. */
+  function allPlaces() {
+    return uniqPlaces(catalog(localClinics()).concat(catalog(localPlaces()), catalog(dogAreas()),
+      catalog(cityParks()), nearRegionParks(), catalog(D.CHAIN_PLACES || []), osmAll()));
+  }
+  /* На карту попадают только объекты рядом с точкой отсчёта: парки страны и
+     догруженные из OSM места иначе раздували бы карту до границ региона.
+     В справочнике они видны всегда (и ищутся). */
   function onMap(p) {
     if (!p) return false;
-    return p.lat > 55.55 && p.lat < 55.95 && p.lng > 37.3 && p.lng < 37.95;
+    const from = originPoint();
+    return M.metersBetween(from.lat, from.lng, p.lat, p.lng) <= 40 * 1000;
   }
-  function mapPlaces() { return uniqPlaces(localPlaces().concat(chainShops(), dogAreas(), cityParks())).filter(onMap); }
-  function mapVets() { return localClinics().concat(chainVets()); }
+  function mapPlaces() {
+    return uniqPlaces(catalog(localPlaces()).concat(catalog(chainShops()), catalog(dogAreas()),
+      catalog(cityParks()), nearRegionParks(), osmAll())).filter(onMap);
+  }
+  function mapVets() {
+    return uniqPlaces(catalog(localClinics()).concat(catalog(chainVets()), osmAll().filter(p => p.type === 'vet'))).filter(onMap);
+  }
   const PLACE_LABEL = {
     vet: 'Ветклиника', shop: 'Зоомагазин', grooming: 'Груминг', park: 'Парк',
     dogpark: 'Площадка для выгула', water: 'Вода', metro: 'Метро'
@@ -594,7 +793,7 @@
 
   /* места рядом: подбираем масштаб так, чтобы в кадре было 4+ значка, но не мельче города */
   function fitPlaces(filter) {
-    const from = (GEO.real && USER) ? USER : DEMO_USER;
+    const from = originPoint();
     const list = allPlaces().filter(p => !filter || filter === 'all' || p.type === filter);
     const sheet = $('#map-sheet');
     const sh = sheet ? Math.min(sheet.getBoundingClientRect().height, map.h * 0.45) : 0;
@@ -713,17 +912,13 @@
       selected: map.selectedId, user: USER
     });
     const near = live.filter(h => M.metersBetween(USER.lat, USER.lng, h.lat, h.lng) <= 600);
-    const demoNear = M.metersBetween(USER.lat, USER.lng, DEMO_USER.lat, DEMO_USER.lng) < 600;
     const dogsNear = nearbyDogs().length;
-    // в демо-районе показываем метки сообщества, в реальной точке — только метки этого района
-    const mine = near.filter(h => !DEMO_HAZARD_IDS.includes(h.id));
-    $('#stat-hazards').textContent = demoNear ? near.length : mine.length;
-    $('#stat-hazards-label') && ($('#stat-hazards-label').textContent = demoNear ? 'опасностей в 500 м' : 'ваших меток рядом');
+    // в точке отсчёта показываем все метки сообщества вокруг, а не только свои
+    $('#stat-hazards').textContent = near.length;
+    $('#stat-hazards-label') && ($('#stat-hazards-label').textContent = 'опасностей в 500 м');
     $('#stat-dogs').textContent = isNearbyOn() ? dogsNear : 0;
-    const statWrap = $('#sheet-stats');
-    if (statWrap) statWrap.classList.toggle('demo-mode', demoNear);
     const banner = $('#safety-banner');
-    if (near.length && demoNear) {
+    if (near.length) {
       banner.classList.remove('calm');
       const types = [...new Set(near.map(h => D.HAZARD_TYPES[h.type].short))];
       $('#safety-title').textContent = `На маршруте ${near.length} ${near.length === 1 ? 'метка' : (near.length < 5 ? 'метки' : 'меток')}`;
@@ -731,9 +926,9 @@
     } else {
       banner.classList.add('calm');
       $('#safety-title').textContent = 'Свежих меток рядом нет';
-      $('#safety-text').textContent = demoNear
-        ? 'Маршрут чист. Отмечайте опасности — помогите соседям.'
-        : 'В этой точке сообщество пока ничего не отметило. Поставьте первую метку — её увидят соседи.';
+      $('#safety-text').textContent = GEO.real
+        ? 'В этой точке сообщество пока ничего не отметило. Поставьте первую метку — её увидят соседи.'
+        : `Геолокация выключена: карта стоит на городе «${cityName()}». Включите её, чтобы видеть метки вокруг себя и отмечать свои.`;
     }
     renderQueueChip();
     syncSheetMetrics();
@@ -942,7 +1137,7 @@
     $('#hazard-comment').value = '';
     $('#hazard-coords').textContent = GEO.real
       ? `Точка: ${geoFmt(USER.lat)}, ${geoFmt(USER.lng)} · публикуется без привязки к вам`
-      : 'Точка: центр демо-района (геолокация выключена)';
+      : `Точка: центр города «${cityName()}» (геолокация выключена). Включите геолокацию, чтобы метка встала там, где вы`;
     openModal('modal-hazard');
   }
   $('#btn-add-hazard').addEventListener('click', openHazardModal);
@@ -1391,7 +1586,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const pid = petIdOnServer();
     if (!relay.owner || !pid) return Promise.resolve(false);
     if (minutes && !GEO.real) {
-      // без GPS координаты — демо-район: публиковать чужой адрес нельзя,
+      // без GPS координаты — центр города: публиковать чужой адрес нельзя,
       // поэтому сначала просим геолокацию
       if (askGeoForNearby()) return syncAfterGeoOnFix();
       toast('Не удалось определить местоположение — включите геолокацию, чтобы соседи видели вашу зону', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
@@ -1510,7 +1705,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!on) {
       list.innerHTML = '<p class="empty-note">Включите статус, чтобы увидеть, кто гуляет рядом.<br>Соседи в радиусе ~500 м · без точных адресов</p>';
     } else if (!GEO.real && relay.owner) {
-      // без GPS координаты — демо-район: чужие зоны смотреть нельзя
+      // без GPS координаты — центр города: чужие зоны смотреть нельзя
       list.innerHTML = '<p class="empty-note">Нужна геолокация: соседи видны только тем, кто отметился рядом.<br><button class="btn-ghost" id="btn-nearby-geo">Разрешить геолокацию</button></p>';
       const g = $('#btn-nearby-geo');
       if (g) g.addEventListener('click', () => { askGeo(); });
@@ -3121,7 +3316,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   /*
    * Поиск по справочнику. Одно поле ищет сразу везде: токсины, клиники,
    * магазины и груминг, парки и площадки для выгула. Места сортируются по
-   * расстоянию от пользователя (или демо-района, если геолокации нет) —
+   * расстоянию от пользователя (или центра выбранного города, если геолокации нет) —
    * ближайшее первым. Логика совпадений — рядом, в GS: отдельный файл
    * когда-то не догружался, а его «мягкая» замена совпадала со всем подряд.
    */
@@ -3183,6 +3378,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     return GS.score(GS.secondaryText(p), w) > 0 ? 1 : 0;
   }
   function renderGuide() {
+    renderCityChip();
+    renderOsmNote();
     renderToxins();
     renderClinics();
     renderPlaces();
@@ -3199,10 +3396,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const counts = { toxins: 0, clinics: 0, places: 0, firstaid: 0 };
     if (!w.length) return counts;
     counts.toxins = D.TOXINS.filter(t => GS.score(GS.toxinText(t), w) > 0).length;
-    counts.clinics = localClinics().concat(chainVets())
+    counts.clinics = uniqPlaces(catalog(localClinics()).concat(catalog(chainVets()), osmAll().filter(p => p.type === 'vet')))
       .filter(p => matchPlaceEx(p, w, PLACE_LABEL[p.type] || '')).length;
-    counts.places = uniqPlaces(localPlaces().concat(chainShops(), dogAreas(), cityParks()))
-      .filter(p => matchPlaceEx(p, w, PLACE_LABEL[p.type] || '')).length;
+    counts.places = uniqPlaces(catalog(localPlaces()).concat(catalog(chainShops()), catalog(dogAreas()),
+      catalog(cityParks()), nearRegionParks(), osmAll()))
+      .filter(p => p.type !== 'vet' && matchPlaceEx(p, w, PLACE_LABEL[p.type] || '')).length;
     counts.firstaid = FIRST_AID.filter(a => GS.score(a.title + ' ' + a.steps.join(' '), w) > 0).length;
     return counts;
   }
@@ -3318,12 +3516,12 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (p) openPlaceWithDist(p);
     }));
   }
-  /* Сортировка по расстоянию от пользователя (без геолокации — от демо-района).
+  /* Сортировка по расстоянию от пользователя (без геолокации — от центра выбранного города).
      Никаких «поднятий наверх»: ближайшее всегда первым. */
   function byDistance(list) {
-    const from = (GEO.real && USER) ? USER : DEMO_USER;
+    const from = originPoint();
     return list
-      .map(p => ({ ...p, _d: M.metersBetween(from.lat, from.lng, p.lat, p.lng) }))
+      .map(p => ({ ...withAddress(p), _d: M.metersBetween(from.lat, from.lng, p.lat, p.lng) }))
       .sort((a, b) => a._d - b._d);
   }
   /* Примерное расстояние: «≈ 470 м» / «≈ 1,3 км». Точность намеренная:
@@ -3351,30 +3549,72 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const weak = new Set(scored.filter(x => x.s === 1).map(x => x.p.id));
     return sorted.sort((a, b) => Number(weak.has(a.id)) - Number(weak.has(b.id)) || a._d - b._d);
   }
+  /* Клиники рядом: каталог + сети + то, что нашлось в OSM вокруг точки
+     отсчёта. Сначала ближайшие, потом сети — подпись честно говорит, откуда
+     они (город или вся страна). */
+  /* Блок «круглосуточно» над списком клиник. В Москве — проверенная
+     «Био-Вет», в остальных городах показываем ближайшую круглосуточную из
+     каталога/OSM, а если такой нет — честно говорим, что звонить в общий
+     справочный номер. Московский телефон в Казани не подставляем. */
+  function renderEmergency(all) {
+    const box = $('.emergency-call');
+    if (!box) return;
+    const name = $('#em-name'), text = $('#em-text'), call = $('#em-call');
+    if (!name || !text || !call) return;
+    const isMoscow = cityById(CITY.id).id === 'moscow';
+    const round = (all || []).filter(p => p.round || /круглосуточно|24\/7/i.test(p.open || ''));
+    const best = round[0];
+    if (isMoscow && (!best || /Био-Вет/.test(best.name))) {
+      name.textContent = 'Био-Вет 24/7';
+      text.textContent = 'Круглосуточная клиника в 500 м · Доватора, 3';
+      call.href = 'tel:+74959891605';
+      call.textContent = 'Позвонить';
+      call.innerHTML = '<svg><use href="#i-phone"/></svg> Позвонить';
+      box.classList.remove('general');
+      return;
+    }
+    if (best) {
+      const tel = (best.phone || '').replace(/[^+\d]/g, '');
+      name.textContent = best.name;
+      text.textContent = `Круглосуточно · ${best.address}`;
+      call.href = `tel:${tel || '112'}`;
+      call.innerHTML = `<svg><use href="#i-phone"/></svg> ${tel ? 'Позвонить' : '112'}`;
+      box.classList.remove('general');
+      return;
+    }
+    name.textContent = 'Круглосуточная клиника рядом';
+    text.textContent = `В городе «${cityName()}» нет проверенного круглосуточного адреса — позвоните по общему номеру или включите геолокацию`;
+    call.href = 'tel:112';
+    call.innerHTML = '<svg><use href="#i-phone"/></svg> 112';
+    box.classList.add('general');
+  }
   function renderClinics() {
     const w = GS.words(guideQuery());
-    const near = byDistance(localClinics());
-    const net = byDistance(chainVets());
+    const near = byDistance(catalog(localClinics()));
+    const net = byDistance(catalog(chainVets()));
+    const osmVets = byDistance(osmAll().filter(p => p.type === 'vet'));
     // «Белый Клык · Пресня» есть и в подборке рядом, и в сетях — одна карточка
-    const all = searched(uniqPlaces(near.concat(net)), w, 'ветклиника');
+    const all = searched(uniqPlaces(near.concat(net, osmVets)), w, 'ветклиника');
     cardDist = new Map(all.map(p => [p.id, p._d]));
+    if (!w.length) renderEmergency(all);
     if (w.length) {
       $('#clinic-list').innerHTML = all.length
         ? '<p class="list-title">Найдено · ' + all.length + '</p>' + all.map(c => placeCard(c)).join('')
-        : '<p class="empty-note">Клиник по запросу не нашли. Попробуйте «ветклиника» или название.</p>';
+        : '<p class="empty-note">Клиник по запросу не нашли. Попробуйте «ветклиника», название клиники или выберите другой город.</p>';
       bindPlaceCards('#clinic-list');
       $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
       return;
     }
-    const uniqNear = uniqPlaces(near.concat(net));
+    const uniqNear = uniqPlaces(near.concat(net, osmVets));
     cardDist = new Map(uniqNear.map(p => [p.id, p._d]));
-    const nearIds = new Set(uniqPlaces(near).map(p => p.id));
+    const nearIds = new Set(uniqPlaces(near.concat(osmVets)).map(p => p.id));
     const nearList = uniqNear.filter(c => nearIds.has(c.id));
     const netList = uniqNear.filter(c => !nearIds.has(c.id));
     $('#clinic-list').innerHTML =
       nearList.map(c => placeCard(c)).join('') +
-      (netList.length ? '<p class="list-title">Сети и клиники по Москве · ' + netList.length + '</p>' : '') +
-      netList.map(c => placeCard(c)).join('');
+      (netList.length ? '<p class="list-title">Сети и базы клиник · ' + netList.length + '</p>' : '') +
+      netList.map(c => placeCard(c)).join('') +
+      (nearList.length || netList.length ? '' : '<p class="empty-note">В этом городе клиник в каталоге пока нет. Включите геолокацию — подтянем ближайшие из OpenStreetMap.</p>');
     bindPlaceCards('#clinic-list');
     $('#btn-suggest-clinic').onclick = () => toast('Заявка отправлена. Клиника появится после проверки модератором', { icon: 'shield', kind: 'ok', stack: '#toast-stack-guide', time: 4000 });
   }
@@ -3383,7 +3623,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const w = GS.words(guideQuery());
     if (w.length) {
       // поиск по всему разделу: магазины, груминг, парки, площадки
-      const pool = uniqPlaces(localPlaces().concat(chainShops(), dogAreas(), cityParks()));
+      const pool = uniqPlaces(catalog(localPlaces()).concat(catalog(chainShops()), catalog(dogAreas()), catalog(cityParks()), nearRegionParks(), osmAll()));
       const hit = searched(pool, w, '');
       cardDist = new Map(hit.map(p => [p.id, p._d]));
       $('#place-list').innerHTML = hit.length
@@ -3393,10 +3633,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       return;
     }
     // площадки-парки (у старых записей name = «Парк …») в «Парки» не попадают
-    const dogs = uniqPlaces(dogAreas()).filter(p => placeTab === 'all' || placeTab === 'dogpark')
+    const dogs = uniqPlaces(catalog(dogAreas()).concat(osmAll().filter(p => p.type === 'dogpark')))
+      .filter(p => placeTab === 'all' || placeTab === 'dogpark')
       .map(p => ({ ...p, type: 'dogpark' }));
-    const all = uniqPlaces(localPlaces().filter(p => p.type !== 'dogpark')
-      .concat(chainShops(), cityParks()))
+    const all = uniqPlaces(catalog(localPlaces().filter(p => p.type !== 'dogpark'))
+      .concat(catalog(chainShops()), catalog(cityParks()), nearRegionParks(), osmAll().filter(p => p.type !== 'vet' && p.type !== 'dogpark')))
       .filter(p => placeTab === 'all' || p.type === placeTab);
     const near = byDistance(all.filter(p => (p.chain ? 1 : 0) === 0));
     const net = byDistance(all.filter(p => !!p.chain));
@@ -3406,10 +3647,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (dogNear.length) {
       html += '<p class="list-title">Площадки для выгула · ' + dogNear.length + '</p>' + dogNear.map(p => placeCard(p)).join('');
     }
+    // Подпись честно говорит, откуда список: каталог вокруг вас или город,
+    // который выбран, когда геолокации нет.
     const nearCap = near.filter(p => p.type === 'park').length ? 60 : near.length;
-    if (near.length) html += (dogNear.length ? '<p class="list-title">Рядом с вами</p>' : '') + near.slice(0, nearCap).map(p => placeCard(p)).join('');
-    if (net.length) html += '<p class="list-title">Сети по Москве · ' + net.length + '</p>' + net.map(p => placeCard(p)).join('');
-    $('#place-list').innerHTML = html || '<p class="empty-note">Пока нет мест в этой категории.</p>';
+    if (near.length) {
+      html += '<p class="list-title">' + (GEO.real ? 'Рядом с вами' : `В городе «${cityName()}»`) + ' · ' + Math.min(near.length, nearCap) + '</p>'
+        + near.slice(0, nearCap).map(p => placeCard(p)).join('');
+    }
+    if (net.length) html += '<p class="list-title">Сети: магазины и груминг · ' + net.length + '</p>' + net.map(p => placeCard(p)).join('');
+    $('#place-list').innerHTML = html || `<p class="empty-note">В городе «${cityName()}» в каталоге пока нет таких мест. Включите геолокацию — подтянем ближайшие из OpenStreetMap.</p>`;
     bindPlaceCards('#place-list');
   }
   $$('#place-tabs .seg').forEach(b => b.addEventListener('click', () => {
@@ -3429,7 +3675,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const tel = (p.phone || '').replace(/[^+\d]/g, '');
     $('#place-body').innerHTML = `
       <div class="place-rows">
-        <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || (PLACE.district || 'район рядом')}</small></div></div>
+        <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || (p.src === 'osm' || (p.city && p.city !== 'moscow') ? (p.cityName || cityName()) : (PLACE.district || 'район рядом'))}</small></div></div>
         <div class="place-row"><svg><use href="#i-clock"/></svg><div><b>${p.open || 'уточняется'}</b><small>часы работы</small></div></div>
         ${p._d != null ? `<div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${distLabel(p._d)}</b><small>примерно, по прямой от вас</small></div></div>` : ''}
         ${p.phone ? `<div class="place-row"><svg><use href="#i-phone"/></svg><div><b>${p.phone}</b><small>телефон</small></div></div>` : ''}
@@ -3443,6 +3689,44 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     call.innerHTML = `<svg><use href="#i-phone"/></svg> ${p.phone || 'Позвонить'}`;
     openModal('modal-place');
   }
+  /* ---------------- выбор города ---------------- */
+  /* Список городов с поиском: 60+ пунктов, искать по названию региона тоже
+     нужно — «Крым» и «Татарстан» люди пишут чаще, чем «Симферополь». */
+  function cityMatches(q) {
+    const words = GS.words(q);
+    if (!words.length) return CITIES;
+    return CITIES.filter((c) => {
+      const hay = GS.norm(c.name + ' ' + (c.region || ''));
+      return words.every(w => hay.includes(w));
+    });
+  }
+  function renderCityList(q) {
+    const list = cityMatches(q);
+    const box = $('#city-list');
+    if (!box) return;
+    box.innerHTML = list.length
+      ? list.map(c => `
+        <button class="city-opt${c.id === CITY.id ? ' sel' : ''}" data-city="${c.id}">
+          <b>${c.name}</b><small>${c.region || ''}</small>
+          ${c.id === CITY.id ? '<span class="city-check">выбран</span>' : ''}
+        </button>`).join('')
+      : '<p class="empty-note">Такого города нет в списке. Включите геолокацию — места подтянутся вокруг вас из OpenStreetMap.</p>';
+    box.querySelectorAll('[data-city]').forEach((b) => {
+      b.addEventListener('click', () => {
+        closeModal('modal-city');
+        setCity(b.dataset.city);
+      });
+    });
+  }
+  function openCityPicker() {
+    renderCityList('');
+    const input = $('#city-search');
+    if (input) input.value = '';
+    openModal('modal-city');
+    setTimeout(() => { if (input) input.focus({ preventScroll: true }); }, 120);
+  }
+  $('#city-pick').addEventListener('click', openCityPicker);
+  $('#city-search').addEventListener('input', e => renderCityList(e.target.value));
   $('#place-onmap').addEventListener('click', () => {
     closeModal('modal-place');
     const p = placeRef;
@@ -3716,7 +4000,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     try { store.save(); } catch (e) {}
     setTimeout(() => applyMapLayer(), 300);
     if (!S.onboarded) openModal('modal-onboard');
-    // геолокация: просим сразу, чтобы карта открылась «на вас», а не на демо-районе
+    // геолокация: просим сразу, чтобы карта открылась «на вас», а не на выбранном городе
     if (S.settings.geo !== false) setTimeout(() => { askGeo({ silent: true }); startGeoWatch(); }, S.onboarded ? 400 : 1200);
     window.addEventListener('resize', () => {
       map.resize(); walkMap.resize(); nearbyMap.resize(); if (wdMap) wdMap.resize();

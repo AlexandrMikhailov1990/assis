@@ -685,6 +685,86 @@
     return data;
   }
 
+  /* ================= места по всей России (OpenStreetMap) =================
+   * Боевой режим: запрос к /geo/places, там кэш на сервере.
+   * Демо-режим (GitHub Pages без бэкенда): Overpass напрямую из браузера, у
+   * него открыт CORS. Результат одинаковый по формату, поэтому справочник о
+   * режиме не думает.
+   *
+   * Кэш в localStorage на сутки: без него каждое открытие справочника
+   * дёргало бы чужой сервис, а в электричке без сети список был бы пустым.
+   */
+  const PLACES_KEY = 'tail-osm-places-v1';
+  const PLACES_TTL = 24 * 3600e3;
+  const OVERPASS = [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+  ];
+  const placesCache = {
+    read(cell) {
+      try {
+        const all = JSON.parse(localStorage.getItem(PLACES_KEY)) || {};
+        const hit = all[cell];
+        return hit && Date.now() - hit.at < PLACES_TTL ? hit : null;
+      } catch { return null; }
+    },
+    write(cell, places) {
+      try {
+        const all = JSON.parse(localStorage.getItem(PLACES_KEY)) || {};
+        all[cell] = { at: Date.now(), places };
+        // держим не больше 12 ячеек: справочник не должен съесть всю квоту
+        Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(12).forEach(k => delete all[k]);
+        localStorage.setItem(PLACES_KEY, JSON.stringify(all));
+      } catch { /* переполнение квоты — не критично */ }
+    },
+  };
+  const osmCell = (lat, lng, radius) => lat.toFixed(1) + ',' + lng.toFixed(1) + ',' + Math.round(radius);
+
+  async function osmDirect(query) {
+    let lastErr = null;
+    for (const url of OVERPASS) {
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 14000);
+        const res = await fetch(url, { method: 'POST', signal: ctrl.signal, headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: query });
+        clearTimeout(timer);
+        if (!res.ok) { lastErr = new Error('overpass ' + res.status); continue; }
+        return await res.json();
+      } catch (e) { lastErr = e; }
+    }
+    throw lastErr || new Error('overpass недоступен');
+  }
+
+  async function placesNear(o) {
+    const opts = o || {};
+    const lat = Number(opts.lat), lng = Number(opts.lng);
+    const radius = Math.max(1, Math.min(50, Number(opts.radius) || 15));
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { places: [], available: false };
+    const cell = osmCell(lat, lng, radius);
+    const cached = placesCache.read(cell);
+    if (cached && !opts.force) return { places: cached.places, available: true, cached: true };
+    const qs = `lat=${lat}&lng=${lng}&radius=${radius}`
+      + `&city=${encodeURIComponent(opts.cityId || '')}&city_name=${encodeURIComponent(opts.cityName || '')}`;
+    try {
+      if (mode !== 'demo') {
+        const out = await call('GET', '/geo/places?' + qs);
+        if (out && Array.isArray(out.places)) {
+          if (out.places.length) placesCache.write(cell, out.places);
+          return out;
+        }
+      }
+      const OSM = window.TailOsm;
+      if (!OSM) return { places: [], available: false };
+      const json = await osmDirect(OSM.query(lat, lng, radius));
+      const parsed = OSM.pick(OSM.parse(json, { cityId: opts.cityId || '', cityName: opts.cityName || '' }), { lat, lng, radiusKm: radius, perType: 40 });
+      if (parsed.length) placesCache.write(cell, parsed);
+      return { places: parsed, available: true, cached: false };
+    } catch (e) {
+      // сеть отвалилась, но прошлый ответ есть — показываем его
+      return { places: cached ? cached.places : [], available: !!cached, cached: !!cached, error: e && e.message };
+    }
+  }
+
   window.TailApi = {
     STICKERS, AVATARS, ZONE_DEG, MAX_MESSAGE, CONSENT_VERSION,
     toZone, zoneDistanceM,
@@ -735,6 +815,9 @@
     unblockPerson: id => call('DELETE', '/blocks/' + id),
     /* район по координатам: только название, точный адрес не спрашиваем */
     district: (lat, lng) => call('GET', `/geo/district?lat=${lat}&lng=${lng}`),
+    /* места вокруг точки по всей стране (OpenStreetMap, кэш в базе/браузере) */
+    placesNear,
+    clearPlacesCache() { try { localStorage.removeItem(PLACES_KEY); } catch {} },
     /* пуши */
     pushKey: () => call('GET', '/push/key'),
     pushSubscribe: subscription => call('POST', '/push/subscribe', { subscription, ua: navigator.userAgent.slice(0, 120) }),

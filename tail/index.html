@@ -318,7 +318,17 @@
       <input id="toxin-search" type="search" placeholder="Парк, площадка, клиника, виноград…" autocomplete="off">
       <button class="search-clear hidden" id="search-clear" aria-label="Очистить"><svg><use href="#i-close"/></svg></button>
     </div>
-    <p class="search-hint" id="search-hint">Ищет по всем разделам — токсины, клиники, магазины, парки, выгул. Ближайшее первым</p>
+    
+    <!-- Точка отсчёта. Без геолокации считаем от центра выбранного города:
+         демо-района в приложении больше нет. -->
+    <div class="city-row" id="city-row">
+      <button class="city-chip" id="city-pick" aria-haspopup="dialog">
+        <svg><use href="#i-pin"/></svg>
+        <span data-city-name>Москва</span>
+        <svg class="chev"><use href="#i-chevron-down"/></svg>
+      </button>
+      <p class="city-note" id="guide-city-note">Расстояния считаются от центра города.</p>
+    </div>
 
     <div class="seg-row tabs" id="guide-tabs">
       <button class="seg active" data-gtab="toxins">Токсины</button>
@@ -336,11 +346,15 @@
     </div>
 
     <div class="guide-panel hidden" id="panel-clinics">
+      <!-- Ближайшая круглосуточная клиника: в Москве это проверенный
+           «Био-Вет», за пределами Москвы номер московский смысла не имеет —
+           оставляем общий справочный и честную подпись. -->
       <div class="emergency-call">
-        <div><b>Био-Вет 24/7</b><p>Круглосуточная клиника в 500 м · Доватора, 3</p></div>
-        <a class="btn-danger" href="tel:+74959891605"><svg><use href="#i-phone"/></svg> Позвонить</a>
+        <div><b id="em-name">Био-Вет 24/7</b><p id="em-text">Круглосуточная клиника в 500 м · Доватора, 3</p></div>
+        <a class="btn-danger" id="em-call" href="tel:+74959891605"><svg><use href="#i-phone"/></svg> Позвонить</a>
       </div>
       <div class="clinic-list" id="clinic-list"></div>
+      <p class="data-note osm-note" id="osm-note-clinics">Клиники в вашем городе догружаются из OpenStreetMap.</p>
       <button class="btn-ghost wide" id="btn-suggest-clinic"><svg><use href="#i-plus"/></svg> Предложить клинику (модерация)</button>
     </div>
 
@@ -354,7 +368,8 @@
       </div>
       <div class="clinic-list" id="place-list"></div>
       <button class="btn-ghost wide" id="btn-suggest-place"><svg><use href="#i-plus"/></svg> Добавить место (модерация)</button>
-      <p class="data-note">Адреса и телефоны — из открытых источников (OSM, сайты клиник и сетей). Перед визитом уточните по телефону.</p>
+      <p class="data-note osm-note" id="osm-note">Каталог городов подгружается из OpenStreetMap.</p>
+      <p class="data-note">Адреса, часы и телефоны — из открытых источников (OpenStreetMap, сайты клиник и сетей). Перед визитом уточните по телефону.</p>
     </div>
 
     <div class="guide-panel hidden" id="panel-firstaid">
@@ -905,6 +920,21 @@
     <button class="btn-primary wide" id="wd-save-route"><svg><use href="#i-route"/></svg> Сохранить как безопасный маршрут</button>
   </div>
 </div>
+<div class="modal" id="modal-city" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Точка отсчёта</span><h2>Город</h2></div>
+      <button class="icon-btn" data-close="modal-city" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <p class="muted">Город нужен, когда геолокация выключена: от его центра считаются расстояния, и в нём ищутся клиники, магазины и площадки. С включённой геолокацией всё считается от вас.</p>
+    <div class="search-box city-search">
+      <svg><use href="#i-search"/></svg>
+      <input id="city-search" type="search" placeholder="Найти город — Москва, Казань, Сочи…" autocomplete="off">
+    </div>
+    <div class="city-list" id="city-list"></div>
+  </div>
+</div>
+
 <div class="modal" id="modal-place" role="dialog" aria-modal="true">
   <div class="modal-card">
     <div class="modal-head">
@@ -966,6 +996,8 @@
 
 
 <script src="data.js"></script>
+<script src="data-ru.js"></script>
+<script src="osm-shared.js"></script>
 <script src="api.js"></script>
 <script src="map.js"></script>
 <script src="app.js"></script>

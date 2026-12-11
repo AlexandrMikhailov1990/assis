@@ -447,6 +447,9 @@ async function pushProbe(base, ownerId, cookieClient) {
         ok(/const GS = /.test(txt) && /function countFinds/.test(txt), 'app.js содержит поиск по справочнику');
         ok(!/TailGuideSearch/.test(txt), 'поиск не зависит от отдельного файла (нечего не догрузить)');
         ok(/function distLabel/.test(txt) && /≈ /.test(txt), 'расстояние выводится подписью «≈ …»');
+        ok(/TAIL_RU/.test(txt) && /originPoint/.test(txt), 'точка отсчёта — геолокация или выбранный город');
+        ok(!/DEMO_USER/.test(txt) && !/центр демо-района/.test(txt), 'демо-района в приложении больше нет');
+        ok(/placesNear/.test(txt), 'справочник умеет догружать места из OpenStreetMap');
       }
       if (f === 'data.js') {
         ok(/CITY_PARKS/.test(txt), 'data.js содержит парки Москвы');
@@ -550,6 +553,18 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 400, 'некорректные координаты отклонены', r.status);
     r = await guest('GET', '/geo/district?lat=91&lng=37.61');
     ok(r.status === 400, 'широта вне диапазона отклонена', r.status);
+
+    console.log('\nМеста из OpenStreetMap (по всей России)');
+    // Внешняя сеть в тесте недоступна: маршрут должен ответить 200 и пустым
+    // списком, а не упасть и не отдать точку запроса.
+    r = await guest('GET', '/geo/places?lat=55.79&lng=49.11&radius=15&city=kazan&city_name=Казань');
+    ok(r.status === 200 && Array.isArray(r.data.places), 'места по координатам: 200 и массив', r.data);
+    ok(typeof r.data.available === 'boolean', 'в ответе есть признак доступности OSM', r.data);
+    ok(!JSON.stringify(r.data).includes('55.79'), 'в ответе нет координат запроса');
+    r = await guest('GET', '/geo/places?lat=55.79&lng=49.11&radius=999');
+    ok(r.status === 400, 'радиус больше 50 км отклонён', r.status);
+    r = await guest('GET', '/geo/places?lat=abc&lng=49.11');
+    ok(r.status === 400, 'некорректные координаты отклонены', r.status);
 
     console.log('\nВыход');
     r = await a('POST', '/auth/logout');
