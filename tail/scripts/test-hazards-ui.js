@@ -269,6 +269,8 @@ async function openApp(cookie) {
     A.window.TailApp.openHazardModal();
     await wait(250);
     ok(!!A.$('#hazard-pick-place'), 'в окне метки есть кнопка выбора места на карте');
+    // порядок как у владельца: сначала тип, потом место
+    A.window.document.querySelector('#hazard-grid .hazard-opt[data-type="construction"]').click();
     A.$('#hazard-pick-place').click();
     await wait(300);
     ok(!A.$('#pin-pick').classList.contains('hidden'), 'экран выбора точки открылся');
@@ -283,14 +285,17 @@ async function openApp(cookie) {
       'точка читается из-под булавки в центре карты', underPin);
     ok(A.window.TailApp.map.center.lat !== before, 'карта действительно сдвинулась');
 
+    /*
+     * Тип уже выбран — значит «Здесь» ставит метку сразу. Раньше оно просто
+     * открывало окно «Что случилось?» снова, и это выглядело как «нажал
+     * "Здесь", а мне опять показывают меню опасности».
+     */
+    ok(/Поставить метку здесь/.test(A.$('#pin-pick-ok').textContent), 'кнопка говорит, что поставит метку', A.$('#pin-pick-ok').textContent);
     A.$('#pin-pick-ok').click();
-    await wait(300);
+    await wait(400);
     ok(A.$('#pin-pick').classList.contains('hidden'), 'после «Здесь» экран выбора закрывается');
-    ok(A.$('#modal-hazard').classList.contains('on'), 'возвращаемся в окно метки — тип и комментарий не потеряны');
-    ok(/55,74/.test(A.$('#hazard-coords').textContent), 'выбранное место подписано в окне метки', A.$('#hazard-coords').textContent);
+    ok(!A.$('#modal-hazard').classList.contains('on'), 'меню опасности повторно НЕ открывается', A.$('#modal-hazard').className);
 
-    A.window.document.querySelector('#hazard-grid .hazard-opt[data-type="construction"]').click();
-    A.$('#hazard-submit').click();
     await wait(1200);
     const placed = await api('GET', '/hazards?lat=55.7400&lng=37.5900', undefined, boris.cookie);
     const exact = (placed.data.hazards || []).find((h) => h.type === 'construction');
@@ -298,6 +303,13 @@ async function openApp(cookie) {
     ok(!!exact && Math.abs(exact.lat - 55.7400) < 0.0004 && Math.abs(exact.lng - 37.5900) < 0.0004,
       'на сервере сохранено именно выбранное место, а не «где я» и не центр зоны', exact);
     ok(!!exact && exact.approx === false, 'место помечено как точное', exact && exact.approx);
+
+    // карту можно открыть и без типа: тогда «Здесь» вернёт к выбору типа
+    A.window.TailApp.openHazardModal();
+    await wait(200);
+    A.$('#hazard-pick-place').click();
+    await wait(250);
+    ok(/^\s*Здесь\s*$/.test(A.$('#pin-pick-ok').textContent), 'без типа кнопка называется просто «Здесь»', A.$('#pin-pick-ok').textContent);
 
     // отмена: Esc возвращает в окно метки и не меняет точку
     A.window.TailApp.openHazardModal();
