@@ -19,7 +19,7 @@
   const DEMO_KEY = 'tail-demorelay-v1';
   const ZONE_DEG = 0.0022;
   const MAX_MESSAGE = 200;
-  const CONSENT_VERSION = '2026-12-10';
+  const CONSENT_VERSION = '2026-12-13';
   const STICKERS = ['🐾', '👋', '🌳', '⏱', '🦴', '☀️', '📍', '😊'];
   const AVATARS = ['🐕', '🐩', '🦮', '🐕‍🦺', '🐶', '🦴'];
 
@@ -92,6 +92,8 @@
         return Object.assign({}, p, {
           age: p.age || '', weight: p.weight || '', note: p.note || '',
           health: p.health || { reminders: [], vaccines: [] },
+          // от чьего имени писать в чате: кличка, ник или имя (шаг 5)
+          chat_alias: p.chat_alias === 'nick' || p.chat_alias === 'name' ? p.chat_alias : 'pet',
           presence: pres ? { until: pres.until, duration: pres.duration, zone: { lat: pres.zone_lat, lng: pres.zone_lng } } : null,
         });
       });
@@ -121,6 +123,55 @@
       const p = this.neighbourById(id);
       if (!p) return null;
       return { id: p.id, nick: p.nick, avatar: p.pet.avatar || '🐕', pet: { id: p.pet.id, name: p.pet.name, avatar: p.pet.avatar || '🐕' } };
+    },
+    /**
+     * Своё название группы (демо): у сервера это chat_group_alias. Возвращает
+     * { title, title_shared } — «моё» и «общее», как в ответах сервера.
+     */
+    groupTitle(g) {
+      const st = this.load();
+      const me = st.ownerId || 'me';
+      const mine = ((st.groupAliases || {})[me] || {})[g.id];
+      return { title: mine || g.title, title_shared: g.title };
+    },
+    /**
+     * Кто из «соседей» пишет под каким именем. В демо сосед — это карточка
+     * питомца (nb1…), а имя владельца берём из справочника; для своих
+     * аккаунтов — их собственное имя из профиля.
+     */
+    neighbourNick(id) {
+      const st = this.load();
+      const acc = (st.accounts || []).find(a => a.pets && a.pets.some(p => p.id === id));
+      if (acc) return acc.nick;
+      const n = NEIGHBOUR_NICKS[id];
+      return n || 'Сосед';
+    },
+    /** Имя владельца (для подписи «от имени») по id питомца. */
+    neighbourName(id) {
+      const st = this.load();
+      const acc = (st.accounts || []).find(a => a.pets && a.pets.some(p => p.id === id));
+      return (acc && acc.name) || '';
+    },
+    /** Занят ли адрес почты другим аккаунтом демо (на сервере — unique-индекс). */
+    emailTaken(email) {
+      const st = this.load();
+      const me = st.ownerId;
+      return (st.accounts || []).some(a => a.id !== me && (a.email || '').toLowerCase() === String(email).toLowerCase());
+    },
+    /** Как я подписываюсь в чате: pet | nick | name (настройка питомца в профиле). */
+    myAlias() {
+      const pet = this.myPets()[0];
+      const v = pet && pet.chat_alias;
+      return v === 'nick' || v === 'name' ? v : 'pet';
+    },
+    /** Подпись автора: при выборе «от ника» — с «@», иначе как есть. */
+    authorName(petName, as) {
+      const st = this.load();
+      const acc = this.accountById(st.ownerId) || {};
+      const nick = acc.nick || (st.owner && st.owner.nick) || '';
+      if (as === 'nick' && nick) return '@' + nick;
+      if (as === 'name' && acc.name) return acc.name;
+      return petName || nick || 'Вы';
     },
     /** Группа «молчит»: minutes = 0 — до утра, -1 — пока не включу. */
     muted(groupId) {
@@ -179,6 +230,9 @@
   const DEMO_NICKS = ['anya', 'lucky', 'tofu', 'matilda'];
 
   /* Демо-соседи: как в приложении «кто рядом», но с серверной семантикой. */
+  /* Ники «соседей» в демо: по ним их добавляют в друзья и подписывают сообщения. */
+  const NEIGHBOUR_NICKS = { nb1: 'anya', nb2: 'olga', nb3: 'vera', nb4: 'matilda' };
+
   function demoNeighbours(lat, lng) {
     const z = toZone(lat, lng);
     return [
@@ -255,7 +309,8 @@
         thread_id: null,
         group_id: g.id,
         kind: 'group',
-        title: g.title,
+        title: demo.groupTitle(g).title,
+        title_shared: g.title,
         peer: { id: null, name: g.title, avatar: '👥' },
         unread: msgs.length,
         muted: demo.muted(g.id),
@@ -282,13 +337,66 @@
     if (route === '/me' && method === 'GET') {
       const acc = accNow();
       return {
-        owner: s.owner ? { id: s.ownerId || 'me', nick: s.owner.nick, privacy: (acc && acc.privacy) || 'public' } : null,
+        owner: s.owner ? {
+          id: s.ownerId || 'me', nick: s.owner.nick, name: acc.name || '', email: acc.email || '',
+          privacy: (acc && acc.privacy) || 'public',
+        } : null,
+        // в демо письма не уходят: кнопка «прислать ссылку» честно скрыта
+        mail: { enabled: false },
         pets: demo.mePets(), stickers: STICKERS, demo: true,
         consent_at: (acc && acc.consent_at) || null,
         delete_requested_at: (acc && acc.delete_requested_at) || null,
         friends_incoming: demo.pendingIn().length,
         push_enabled: false,
       };
+    }
+
+    /*
+     * Профиль (демо): те же правила, что на сервере — почту меняем только с
+     * паролем, адрес уникален, имя 2–24 символа. В демо «занятость» адреса
+     * проверить не по чему, поэтому проверяем формат и пароль.
+     */
+    if (route === '/profile' && method === 'PATCH') {
+      need();
+      const acc = accNow();
+      if (!acc) throw bad('Аккаунт не найден', 404);
+      const out = { nick: s.owner.nick, name: (acc.name || ''), email: (acc.email || ''), privacy: acc.privacy || 'public' };
+      if (body.name !== undefined) {
+        const name = clean(body.name, 24);
+        if (name && name.length < 2) throw bad('Имя — от 2 до 24 символов');
+        acc.name = name;
+        out.name = name;
+      }
+      if (body.email !== undefined) {
+        const email = String(body.email || '').trim().toLowerCase();
+        if (email !== (acc.email || '')) {
+          if (email) {
+            if (!body.password) throw bad('Чтобы изменить почту, введите текущий пароль', 403);
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw bad('Проверьте адрес почты');
+            if (demo.emailTaken && demo.emailTaken(email)) throw bad('Этот адрес уже привязан к другому аккаунту', 409);
+          }
+          acc.email = email;
+          out.email = email;
+        }
+      }
+      demo.save();
+      return { ok: true, owner: out, demo: true };
+    }
+
+    /* ---------- сброс пароля по почте (демо) ---------- */
+    if (route === '/auth/forgot' && method === 'POST') {
+      // демо живёт без сервера: письмо отправить некому, честно говорим об этом
+      throw bad('В демо-режиме письма не отправляются. В рабочем приложении здесь придёт ссылка на почту', 503);
+    }
+    {
+      const rm = route.match(/^\/auth\/reset\/(.+)$/);
+      if (rm && method === 'GET') {
+        // ссылки демо-режима не существуют: экран сразу скажет, что она недействительна
+        return { valid: false, demo: true };
+      }
+    }
+    if (route === '/auth/reset' && method === 'POST') {
+      throw bad('Ссылка для сброса недействительна. Запросите новую', 401);
     }
 
     /* ---------- друзья, поиск, приватность (демо-зеркало сервера) ---------- */
@@ -348,7 +456,7 @@
           const last = msgs.slice(-1)[0] || null;
           const read = (s.groupReads || {})[g.id] || 0;
           return {
-            id: g.id, kind: 'group', title: g.title, owner: g.owner_id === meId, members,
+            id: g.id, kind: 'group', title: demo.groupTitle(g).title, title_shared: g.title, owner: g.owner_id === meId, members,
             created_at: g.created_at,
             last: last ? {
               id: last.id, text: last.text, sticker: !!last.sticker, from_owner: last.from_owner,
@@ -391,14 +499,26 @@
       const invites = g.owner_id !== meId ? [] : Object.values(s.invites || {})
         .filter(i => i.group_id === g.id)
         .map(i => ({ created_at: i.created_at || i.expires_at, expires_at: i.expires_at, uses: i.uses, max_uses: i.max_uses, alive: new Date(i.expires_at).getTime() > Date.now() && i.uses < i.max_uses }));
-      return { group: { id: g.id, kind: 'group', title: g.title, owner: g.owner_id === meId, owner_nick: g.owner_id === meId ? s.owner.nick : '', members, friends, invites, created_at: g.created_at }, demo: true };
+      return { group: { id: g.id, kind: 'group', title: demo.groupTitle(g).title, title_shared: g.title, my_title: demo.groupTitle(g).title === g.title ? null : demo.groupTitle(g).title, owner: g.owner_id === meId, owner_nick: g.owner_id === meId ? s.owner.nick : '', members, friends, invites, created_at: g.created_at }, demo: true };
     }
     if (gm && method === 'PATCH') {
       need();
       const g = s.groups.find(x => x.id === Number(gm[1]));
       if (!g) throw bad('Группа не найдена', 404);
-      if (g.owner_id !== (s.ownerId || 'me')) throw bad('Название меняет только создатель группы', 403);
-      g.title = clean(body.title, 40) || g.title;
+      const title = clean(body.title, 40);
+      if (!title) throw bad('Введите название группы');
+      // те же два права, что на сервере: создатель — для всех, участник — своё
+      if (body.personal) {
+        s.groupAliases = s.groupAliases || {};
+        const me = s.ownerId || 'me';
+        s.groupAliases[me] = s.groupAliases[me] || {};
+        if (title === g.title) delete s.groupAliases[me][g.id];
+        else s.groupAliases[me][g.id] = title;
+        demo.save();
+        return { ok: true, title, personal: true, demo: true };
+      }
+      if (g.owner_id !== (s.ownerId || 'me')) throw bad('Название для всех меняет только создатель. Можно задать своё название — оно видно только вам', 403);
+      g.title = title;
       demo.save();
       return { ok: true, title: g.title, demo: true };
     }
@@ -489,9 +609,15 @@
         group: { id, title: g.title, owner: g.owner_id === meId, members },
         messages: slice.map(x => {
           const card = demo.memberCard(x.from_owner) || {};
+          const mine = x.from_owner === meId;
           return {
-            id: x.id, from_me: x.from_owner === meId, from_owner: x.from_owner,
-            author: (card.pet && card.pet.name) || card.nick || 'Участник', avatar: card.avatar || '🐕',
+            id: x.id, from_me: mine, from_owner: x.from_owner,
+            // своя подпись — по настройке профиля, чужая — как её записали в сообщении
+            author: mine
+              ? demo.authorName(card.pet && card.pet.name, demo.myAlias())
+              : (x.sender_name || demo.authorName(card.pet && card.pet.name, x.sender_as) || card.nick || 'Участник'),
+            author_as: mine ? demo.myAlias() : (x.sender_as || 'pet'),
+            avatar: card.avatar || '🐕',
             text: x.text, sticker: !!x.sticker, created_at: x.created_at,
           };
         }),
@@ -524,7 +650,8 @@
         }, 1600 + Math.random() * 1200);
       }
       const me = demo.memberCard('me') || {};
-      return { message: { id: msg.id, from_me: true, from_owner: 'me', author: (me.pet && me.pet.name) || 'Вы', avatar: me.avatar || '🐕', text, sticker: !!msg.sticker, created_at: msg.created_at }, demo: true };
+      const as = demo.myAlias();
+      return { message: { id: msg.id, from_me: true, from_owner: 'me', author: demo.authorName(me.pet && me.pet.name, as), author_as: as, avatar: me.avatar || '🐕', text, sticker: !!msg.sticker, created_at: msg.created_at }, demo: true };
     }
 
     /* ---- приглашения в группу (демо): те же правила, что на сервере ---- */
@@ -837,6 +964,10 @@
       ['name', 'breed', 'gender', 'avatar', 'age', 'weight', 'note', 'health'].forEach(k => {
         if (body[k] === undefined) patch[k] = pet[k];
       });
+      // подпись — только из списка значений, как на сервере
+      if (body.chat_alias !== undefined) {
+        patch.chat_alias = ['pet', 'nick', 'name'].includes(body.chat_alias) ? body.chat_alias : pet.chat_alias || 'pet';
+      }
       Object.assign(pet, patch);
       demo.save();
       return { pets: demo.mePets(), demo: true };
@@ -1018,8 +1149,22 @@
         slice = allMsgs.slice(-limit);
         hasMore = allMsgs.length > slice.length;
       }
+      /*
+       * Подпись автора в демо. Своё сообщение — по настройке «от чьего имени»,
+       * чужое — по сохранённой в сообщении подписи (как на сервере: снимок,
+       * а не пересчёт по текущей карточке). Старые демо-сообщения подписи не
+       * имеют — для них берём кличку собеседника.
+       */
+      const as = demo.myAlias();
+      const mineCard = demo.memberCard('me') || {};
       const messages = slice
-        .map(x => ({ id: x.id, from_me: x.from_pet === my.id, text: x.text, sticker: !!x.sticker, created_at: x.created_at }));
+        .map(x => {
+          const mineMsg = x.from_pet === my.id;
+          const author = mineMsg
+            ? demo.authorName(mineCard.pet && mineCard.pet.name, as)
+            : (x.sender_name || (t.peer && t.peer.name) || 'Собеседник');
+          return { id: x.id, from_me: mineMsg, text: x.text, sticker: !!x.sticker, created_at: x.created_at, author, author_as: mineMsg ? as : (x.sender_as || 'pet') };
+        });
       return { thread: { id, my_pet: { id: my.id, name: my.name, avatar: my.avatar }, peer: t.peer }, messages, has_more: hasMore, demo: true };
     }
 
@@ -1045,7 +1190,11 @@
         demo.save();
         window.dispatchEvent(new CustomEvent('tail:chat', { detail: { threadId: id } }));
       }, 1400 + Math.random() * 1200);
-      return { message: { id: msg.id, from_me: true, text, sticker: !!msg.sticker, created_at: msg.created_at }, peer: t.peer, demo: true };
+      const as = demo.myAlias();
+      msg.sender_as = as;
+      msg.sender_name = demo.authorName(my.name, as);
+      const mineCard2 = demo.memberCard('me') || {};
+      return { message: { id: msg.id, from_me: true, text, sticker: !!msg.sticker, created_at: msg.created_at, author: msg.sender_name, author_as: as, avatar: mineCard2.avatar || '🐕' }, peer: t.peer, demo: true };
     }
 
     if (route === '/report' && method === 'POST') {
@@ -1260,6 +1409,11 @@
     register: (nick, password, pet, consent) => call('POST', '/auth/register', { nick, password, pet, consent: !!consent }),
     login: (nick, password) => call('POST', '/auth/login', { nick, password }),
     recover: (nick, recovery_code, password) => call('POST', '/auth/recover', { nick, recovery_code, password }),
+    /* сброс пароля по почте: письмо со ссылкой, потом новый пароль по токену */
+    forgot: email => call('POST', '/auth/forgot', { email }),
+    resetInfo: token => call('GET', '/auth/reset/' + encodeURIComponent(token)),
+    resetPassword: (token, password) => call('POST', '/auth/reset', { token, password }),
+    saveProfile: (patch) => call('PATCH', '/profile', patch),
     logout: () => call('POST', '/auth/logout'),
     addPet: pet => call('POST', '/pets', pet),
     savePet: (id, pet) => call('PATCH', '/pets/' + id, pet),
@@ -1283,7 +1437,8 @@
     groups: () => call('GET', '/groups'),
     createGroup: (title, members) => call('POST', '/groups', { title, members }),
     group: id => call('GET', '/groups/' + id),
-    renameGroup: (id, title) => call('PATCH', '/groups/' + id, { title }),
+    // personal: true — своё название, видно только мне (иначе меняет создатель)
+    renameGroup: (id, title, opts) => call('PATCH', '/groups/' + id, { title, personal: !!(opts && opts.personal) }),
     addGroupMembers: (id, members) => call('POST', `/groups/${id}/members`, { members }),
     removeGroupMember: (id, ownerId) => call('DELETE', `/groups/${id}/members/${ownerId}`),
     deleteGroup: id => call('DELETE', '/groups/' + id),

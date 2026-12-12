@@ -123,6 +123,21 @@
   }
 
   /** Нарисовать исходящее сообщение (сразу, до ответа сервера). */
+  /**
+   * Подпись автора в ленте (шаг 5).
+   *
+   * Человек сам выбирает, от чьего имени писать: кличка, ник или имя. Ник
+   * помечаем «@», чтобы на глаз было понятно, что это логин, а не имя
+   * (иначе два разных «Аня» в одном чате выглядят одинаково). Подпись
+   * приходит снимком с сообщением — переименование потом её не меняет.
+   */
+  function whoLabel(m) {
+    const name = String(m.author || '').trim();
+    if (!name) return '';
+    const shown = m.author_as === 'nick' && !name.startsWith('@') ? '@' + name : name;
+    return `<span class="msg-who">${esc(m.avatar || '🐕')} ${esc(shown)}</span>`;
+  }
+
   function paintOutgoing(text, sticker, el) {
     const node = el || document.createElement('div');
     node.className = 'msg me' + (sticker ? ' sticker' : '');
@@ -431,7 +446,7 @@
         el.dataset.server = '1';
         el.dataset.mid = String(m.id);
         const t = new Date(m.created_at);
-        const who = (!m.from_me && m.author) ? `<span class="msg-who">${esc(m.avatar || '🐕')} ${esc(m.author)}</span>` : '';
+        const who = (!m.from_me && m.author) ? whoLabel(m) : '';
         el.className = 'msg ' + (m.from_me ? 'me' : 'them') + (gid ? ' group-' + (m.from_me ? 'me' : 'them') : '') + (m.sticker ? ' sticker' : '');
         el.innerHTML = m.sticker ? `${who}${m.text}` : `${who}${esc(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
         frag.appendChild(el);
@@ -577,11 +592,17 @@
   function paintGroupHeader(g) {
     const title = (g && g.title) || (st.chatThread && st.chatThread.peer && st.chatThread.peer.name) || 'Группа';
     const members = (g && g.members) || (st.chatThread && st.chatThread.members) || [];
+    // своё название: честно говорим, что официальное другое — иначе человек
+    // не поймёт, почему остальные называют чат иначе
+    const shared = g && g.title_shared;
+    st.groupTitleShared = shared || title;
     $('#chat-avatar').textContent = '👥';
     $('#chat-avatar').style.background = 'var(--green-soft)';
     $('#chat-name').textContent = title;
     const others = members.filter(m => !m.owner || true).length;
-    $('#chat-sub').textContent = `групповой чат · ${others} ${plural(others)}`;
+    $('#chat-sub').textContent = (shared && shared !== title)
+      ? `групповой чат · ${others} ${plural(others)} · общее название «${shared}»`
+      : `групповой чат · ${others} ${plural(others)}`;
     if (st.chatThread) {
       st.chatThread.peer = { id: null, name: title, avatar: '👥' };
       st.chatThread.members = members;
@@ -631,7 +652,7 @@
         el.className = 'msg ' + (m.from_me ? 'me' : 'them') + ' group-' + (m.from_me ? 'me' : 'them') + (m.sticker ? ' sticker' : '');
         const t = new Date(m.created_at);
         // в группе видно, кто написал: иначе непонятно, кому отвечать
-        const who = m.from_me ? '' : `<span class="msg-who">${esc(m.avatar || '🐕')} ${esc(m.author || '')}</span>`;
+        const who = m.from_me ? '' : whoLabel(m);
         el.innerHTML = m.sticker ? `${who}${m.text}` : `${who}${esc(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
         log.appendChild(el);
       });
@@ -780,6 +801,17 @@
       const g = res.group;
       const isOwner = !!g.owner;
       $('#group-title-h').textContent = g.title;
+      // форма переименования: у создателя — название для всех, у участника — своё
+      const renameInput = $('#group-rename-input');
+      if (renameInput) renameInput.value = g.title;
+      const renameNote = $('#group-rename-note');
+      if (renameNote) {
+        renameNote.textContent = isOwner
+          ? 'Название увидят все участники — оно же попадёт в уведомления о новых сообщениях.'
+          : 'Название для всех меняет создатель. Здесь можно задать своё — его видите только вы.';
+      }
+      const resetBtn = $('#group-rename-reset');
+      if (resetBtn) resetBtn.classList.toggle('hidden', !(g.my_title && g.title_shared && g.title_shared !== g.my_title));
       $('#group-owner-note').textContent = isOwner
         ? 'Вы создали группу — только вы добавляете и удаляете участников. Добавлять можно только друзей.'
         : `Группу создал(а) ${g.owner_nick || 'другой участник'}. Состав меняет только он(а).`;
@@ -929,7 +961,15 @@
         el.dataset.mid = String(m.id);
         el.className = 'msg ' + (m.from_me ? 'me' : 'them') + (m.sticker ? ' sticker' : '');
         const t = new Date(m.created_at);
-        el.innerHTML = m.sticker ? m.text : `${esc(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
+        /*
+         * В личном диалоге подпись обычно лишняя — в шапке и так видно, с кем
+         * переписка. Но если собеседник пишет от ника или имени (а не от
+         * клички), подпись нужна: иначе непонятно, кто это по имени, а
+         * «Бублик» в шапке перестаёт совпадать с автором реплик.
+         */
+        const peerName = (st.chatThread && st.chatThread.peer && st.chatThread.peer.name) || '';
+        const who = (!m.from_me && m.author && m.author !== peerName) ? whoLabel(m) : '';
+        el.innerHTML = m.sticker ? `${who}${m.text}` : `${who}${esc(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
         log.appendChild(el);
       });
       if (msgs.length) log.scrollTop = log.scrollHeight;
