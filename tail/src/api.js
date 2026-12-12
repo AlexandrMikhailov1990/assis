@@ -90,6 +90,9 @@ const q = {
   addHazardReport: db.prepare('INSERT INTO hazard_reports (hazard_id, owner_id, reason) VALUES (?, ?, ?)'),
   purgeHazards: db.prepare('DELETE FROM hazards WHERE created_at < ?'),
   myHazards: db.prepare('SELECT * FROM hazards WHERE owner_id = ? ORDER BY id DESC'),
+  // модерация: снять метку вместе с её жалобами и подтверждениями
+  dropHazard: db.prepare('DELETE FROM hazards WHERE id = ?'),
+  dropHazardReportsOf: db.prepare('DELETE FROM hazard_reports WHERE hazard_id = ?'),
   adminHazardReports: db.prepare(`SELECT hr.id, hr.reason, hr.created_at, hr.hazard_id,
       o.nick AS reporter_nick,
       h.type, h.zone_lat, h.zone_lng, h.comment, h.created_at AS hazard_at, h.confirms,
@@ -98,6 +101,8 @@ const q = {
     JOIN owners o ON o.id = hr.owner_id
     JOIN hazards h ON h.id = hr.hazard_id
     ORDER BY hr.id DESC LIMIT :limit`),
+  hazardReportsOf: db.prepare('SELECT id, reason, owner_id FROM hazard_reports WHERE hazard_id = ?'),
+  hazardReportOf: db.prepare('SELECT 1 FROM hazard_reports WHERE hazard_id = ? AND owner_id = ?'),
   purgeHazardReports: db.prepare('DELETE FROM hazard_reports WHERE created_at < ?'),
   createOwner: db.prepare('INSERT INTO owners (nick, password_hash, recovery_hash, consent_at) VALUES (?, ?, ?, CASE WHEN ? = 1 THEN strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\') END)'),
   touchOwner: db.prepare("UPDATE owners SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
@@ -1438,6 +1443,14 @@ function tailRouter(opts) {
     const hz = q.hazardById.get(Number(req.params.id));
     if (!hz) throw bad('Метка не найдена или уже исчезла', 404);
     const reason = ['spam', 'rude', 'wrong', 'other'].includes(req.body.reason) ? req.body.reason : 'wrong';
+    /*
+     * В таблице жалоб UNIQUE(hazard_id, owner_id): один человек жалуется на
+     * метку один раз. Раньше повторная жалоба просто роняла вставку — сервер
+     * отвечал 500, и человек видел «ошибка сервера» вместо понятного ответа.
+     */
+    if (q.hazardReportOf.get(hz.id, owner.id)) {
+      throw bad('Вы уже жаловались на эту метку — её посмотрит модератор', 409);
+    }
     q.addHazardReport.run(hz.id, owner.id, reason);
     res.status(201).json({ ok: true, text: 'Жалоба отправлена модератору' });
   }));
@@ -2937,8 +2950,40 @@ function tailRouter(opts) {
     requireAdmin(req);
     res.json({
       reports: q.adminHazardReports.all({ limit: 50 }),
-      note: 'Метку можно снять удалением строки: DELETE FROM hazards WHERE id = <id>. '
-        + 'Через 72 часа она исчезает сама.',
+      note: 'Снять метку можно кнопкой в этом списке: она исчезнет у всех сразу, '
+        + 'вместе с жалобами и подтверждениями. Через 72 часа метка исчезает сама.',
+    });
+  }));
+
+  /*
+   * Снять метку с карты по жалобе.
+   *
+   * Раньше панель показывала жалобы и подсказывала SQL — то есть владелец видел
+   * проблему, но ничего не мог с ней сделать из интерфейса. Теперь это одна
+   * кнопка: нажали — метка исчезла у всех, жалобы на неё закрыты, а действие
+   * записано в журнал (кто, когда, что и почему).
+   *
+   * Почему удаляем, а не «скрываем»: у метки нет ничего, что стоит сохранять —
+   * она живёт 72 часа и состоит из типа, места и комментария. Скриншот в
+   * журнале не нужен: причина и id метки остаются в audit.
+   */
+  r.post('/admin/hazards/:id/remove', h((req, res) => {
+    const admin = requireAdmin(req);
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id)) throw bad('Неверный номер метки');
+    const hz = q.hazardById.get(id);
+    if (!hz) throw bad('Метка уже исчезла или её не было', 404);
+    const reason = A.cleanText(req.body && req.body.reason, 200) || null;
+    const reports = q.hazardReportsOf.all(id);
+    q.dropHazardReportsOf.run(id);
+    q.dropHazard.run(id);
+    audit(admin, 'hazard.remove', 'hazard#' + id,
+      [hz.type, reports.length ? `жалоб: ${reports.length}` : 'без жалоб', reason].filter(Boolean).join(' · '));
+    res.json({
+      ok: true,
+      removed: id,
+      reports: reports.length,
+      text: 'Метка снята с карты у всех. Жалобы на неё закрыты.',
     });
   }));
 

@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.23';
+  const BUILD = '2026-12-13.24';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -5079,6 +5079,32 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         clean.searchParams.delete('from');
         history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
       } catch (e) {}
+    }
+    /*
+     * ?hz=<id> — открыть метку опасности на карте.
+     *
+     * Нужно панели владельца: по жалобе видно «метка #12», но не видно, где
+     * она. Модератор должен посмотреть место перед тем, как снимать метку.
+     * Ссылка никого не выделяет: метка и так видна всем вошедшим в радиусе.
+     */
+    const hzParam = Number(new URLSearchParams(location.search).get('hz'));
+    if (hzParam) {
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('hz');
+        history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+      } catch (e) {}
+      waitForOwner().then(() => {
+        loadHazards(true).then(() => {
+          const hz = (relay.hazards || []).find((h) => Number(h.id) === hzParam);
+          if (!hz) { toast('Метка уже исчезла или вы далеко от неё', { icon: 'warn' }); return; }
+          goto('map');
+          map.selectedId = 's' + hz.id;
+          map.centerOn(hz.lat, hz.lng, map.tiles ? map.zoom : Math.max(0.6, map.zoom));
+          syncMap();
+          openHazardDetail(fromServerHazard(hz));
+        });
+      });
     }
     if (new URLSearchParams(location.search).get('open') === 'alerts') {
       try {

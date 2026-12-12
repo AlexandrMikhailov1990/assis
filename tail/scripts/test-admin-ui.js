@@ -95,7 +95,13 @@ async function login(nick, pass) {
     const raw = new Database(DB);
     const anyaId = raw.prepare("SELECT id FROM owners WHERE nick = 'anya'").get().id;
     raw.prepare("INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, NULL, NULL, 'spam')").run(anyaId);
+    // метка опасности и жалоба на неё: панель должна давать по жалобе действие
+    raw.prepare(`INSERT INTO hazards (type, zone_lat, zone_lng, exact_pos, comment, owner_id)
+      VALUES ('manhole', 55.7352, 37.5843, 1, 'люк открыт', ?, )`.replace(', )', ')')).run(anyaId);
+    const hzRow = raw.prepare('SELECT id FROM hazards ORDER BY id DESC LIMIT 1').get();
+    raw.prepare("INSERT INTO hazard_reports (hazard_id, owner_id, reason) VALUES (?, ?, 'wrong')").run(hzRow.id, anyaId);
     raw.close();
+    const hazardId = hzRow.id;
 
     const html = await (await fetch(BASE + '/admin.html')).text();
     const errors = [];
@@ -159,6 +165,27 @@ async function login(nick, pass) {
     ok(/Причина/.test($('#adm-sheet-body').textContent), 'в жалобе видны поля');
     $('#adm-sheet-back').click();
     await wait(200);
+
+    /*
+     * Жалоба на метку: раньше в панели была только подсказка с SQL, и владелец
+     * не мог ничего сделать из интерфейса. Теперь есть кнопка «Снять метку».
+     */
+    const hzBox = $('#adm-hazard-reports');
+    ok(!!hzBox && hzBox.querySelector('[data-hz-remove]') !== null, 'у жалобы на метку есть кнопка «Снять метку»');
+    ok(!!hzBox && /Открытый люк/.test(hzBox.textContent), 'тип метки подписан по-человечески, а не «manhole»', hzBox && hzBox.textContent.slice(0, 120));
+    ok(!!hzBox && hzBox.querySelector('[data-hz-goto]') !== null, 'есть кнопка «Где это» — посмотреть место перед снятием');
+    if (hzBox && hzBox.querySelector('[data-hz-remove]')) {
+      hzBox.querySelector('[data-hz-remove]').click();
+      await wait(900);
+      // метка ушла с карты и из списка жалоб, а действие попало в журнал
+      const left = await (await fetch(`${BASE}/api/tail/hazards?lat=55.7352&lng=37.5843`, {
+        headers: { Cookie: cookie },
+      })).json();
+      ok(!(left.hazards || []).some((h) => h.id === hazardId), 'метка снята с карты у всех');
+      ok(!$('#adm-hazard-reports').querySelector('[data-hz-remove]'), 'список жалоб обновился без снятой метки');
+      ok(/снята/i.test($('#adm-toast') ? $('#adm-toast').textContent : ''), 'панель подтверждает действие сообщением', $('#adm-toast') && $('#adm-toast').textContent);
+      ok(/метка снята с карты|hazard\.remove/.test($('#adm-audit').textContent), 'в журнале появилась запись о снятии', $('#adm-audit').textContent.slice(0, 160));
+    }
 
     // метрика-переход
     const jump = $('#adm-audience [data-jump-filter="noconsent"]');

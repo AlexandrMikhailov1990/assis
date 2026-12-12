@@ -1492,6 +1492,7 @@
     adminBroadcastSend: (payload) => call('POST', '/admin/broadcast', payload),
     adminAudit: (limit) => call('GET', '/admin/audit' + (limit ? '?limit=' + limit : '')),
     adminHazardReports: () => call('GET', '/admin/hazard-reports'),
+    adminRemoveHazard: (id, reason) => call('POST', '/admin/hazards/' + id + '/remove', { reason: reason || '' }),
     register: (nick, password, pet, consent) => call('POST', '/auth/register', { nick, password, pet, consent: !!consent }),
     login: (nick, password) => call('POST', '/auth/login', { nick, password }),
     recover: (nick, recovery_code, password) => call('POST', '/auth/recover', { nick, recovery_code, password }),

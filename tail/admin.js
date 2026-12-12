@@ -25,12 +25,15 @@
   };
 
   // Названия типов меток — те же, что в интерфейсе (data.js, HAZARD_TYPES).
+  // id совпадают с HAZARD_TYPES в data.js: bait, glass, dog, manhole,
+  // construction. Раньше здесь были hole/works — таких типов не существует, и
+  // модератор видел сырое «manhole» вместо «Открытый люк».
   const HAZARD_LABELS = {
     bait: 'Приманка или отрава',
     glass: 'Стекло и острые предметы',
     dog: 'Агрессивная собака',
-    hole: 'Люк или яма',
-    works: 'Стройка и техника',
+    manhole: 'Открытый люк',
+    construction: 'Стройка и техника',
   };
 
   let range = 14;
@@ -526,6 +529,7 @@
     'owner.grant': 'выдана роль владельца',
     'owner.revoke': 'снята роль владельца',
     'broadcast.send': 'рассылка',
+    'hazard.remove': 'метка снята с карты',
   };
 
   async function loadAudit() {
@@ -543,9 +547,13 @@
 
   /*
    * Жалобы на метки опасностей. Отдельный блок, потому что это другой объект:
-   * у метки нет диалога и питомца, зато есть тип, зона и комментарий. Метка
-   * исчезает сама через 72 часа, поэтому кнопки «разобрать» нет — есть только
-   * подсказка, как снять её раньше, и счётчик жалоб на ту же метку.
+   * у метки нет диалога и питомца, зато есть тип, место и комментарий.
+   *
+   * Раньше здесь была только подсказка с SQL: владелец видел жалобу, но ничего
+   * не мог с ней сделать из интерфейса. Теперь есть кнопка «Снять метку» —
+   * одна на жалобу, потому что действие применяется к метке: если на неё
+   * пожаловались четверо, снимается одна метка и закрываются все четыре
+   * жалобы (об этом кнопка и предупреждает).
    */
   async function loadHazardReports() {
     const box = $('#adm-hazard-reports');
@@ -554,7 +562,10 @@
       const { reports } = await API.adminHazardReports();
       $('#adm-hazard-reports-count').textContent = reports.length ? String(reports.length) : '';
       box.innerHTML = reports.length
-        ? reports.map((r) => `
+        ? reports.map((r) => {
+          const hid = Number(r.hazard_id) || 0;
+          const many = Number(r.same_hazard) > 1;
+          return `
           <div class="adm-row compact">
             <div class="adm-row-top">
               <b>${esc(HAZARD_LABELS[r.type] || r.type)}</b>
@@ -563,15 +574,66 @@
             <p class="adm-sub">
               ${esc(REASONS[r.reason] || r.reason)}
               · пожаловался <b>${esc(r.reporter_nick || '—')}</b>
-              · метка #${Number(r.hazard_id) || '—'}
+              · метка #${hid}
               · ${Number(r.confirms) || 0} ${plural(r.confirms || 0, 'подтверждение', 'подтверждения', 'подтверждений')}
-              ${r.same_hazard > 1 ? ` · <span class="adm-warn">${r.same_hazard} жалобы на эту метку</span>` : ''}
+              ${many ? ` · <span class="adm-warn">${r.same_hazard} жалобы на эту метку</span>` : ''}
             </p>
             ${r.comment ? `<p class="adm-sub">«${esc(r.comment)}»</p>` : ''}
-            <p class="adm-hint">Снять метку: <code>DELETE FROM hazards WHERE id = ${Number(r.hazard_id) || 0}</code></p>
-          </div>`).join('')
+            <div class="adm-actions">
+              <button class="btn-ghost" data-hz-goto="${hid}">Где это</button>
+              <button class="btn-primary" data-hz-remove="${hid}" data-hz-many="${many ? r.same_hazard : 0}">
+                ${many ? `Снять метку (закроет ${r.same_hazard} жалобы)` : 'Снять метку'}
+              </button>
+            </div>
+          </div>`;
+        }).join('')
         : '<p class="empty-note">Жалоб на метки нет.</p>';
+
+      // «Где это»: открываем место метки на карте приложения — модератор должен
+      // видеть, что снимает, а не только тип и номер
+      box.querySelectorAll('[data-hz-goto]').forEach((btn) => btn.addEventListener('click', () => {
+        const hid = Number(btn.dataset.hzGoto);
+        const url = `./?hz=${hid}`;
+        window.open(url, '_blank', 'noopener');
+      }));
+
+      // «Снять метку»: подтверждение → запрос → перерисовка списка и журнала
+      box.querySelectorAll('[data-hz-remove]').forEach((btn) => btn.addEventListener('click', async () => {
+        const hid = Number(btn.dataset.hzRemove);
+        const many = Number(btn.dataset.hzMany) || 0;
+        const ok = window.confirm(
+          many > 1
+            ? `Снять метку #${hid} с карты у всех? Жалобы на неё (${many}) будут закрыты. Цена ошибки: соседи перестанут видеть опасность.`
+            : `Снять метку #${hid} с карты у всех?`,
+        );
+        if (!ok) return;
+        btn.disabled = true;
+        try {
+          const res = await API.adminRemoveHazard(hid, 'снята по жалобе из панели');
+          toastMini(res.text || 'Метка снята');
+          await Promise.all([loadHazardReports(), loadAudit()]);
+        } catch (e) {
+          btn.disabled = false;
+          toastMini(e && e.message ? e.message : 'Не получилось снять метку', true);
+        }
+      }));
     } catch { /* блок не должен ронять остальную панель */ }
+  }
+
+  /* Короткое сообщение над списком: в панели нет общего тоста. */
+  function toastMini(text, bad) {
+    let el = $('#adm-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'adm-toast';
+      el.className = 'adm-toast';
+      document.body.appendChild(el);
+    }
+    el.textContent = text;
+    el.classList.toggle('bad', !!bad);
+    el.classList.add('on');
+    clearTimeout(toastMini._t);
+    toastMini._t = setTimeout(() => el.classList.remove('on'), 3200);
   }
 
   /* ---------- рассылка ---------- */

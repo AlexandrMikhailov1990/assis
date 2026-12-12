@@ -1360,6 +1360,38 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(!!hzRep && hzRep.reporter_nick === 'boris', 'видно, кто пожаловался', hzRep && hzRep.reporter_nick);
     ok(!!hzRep && hzRep.zone_lat > 0 && !('owner_id' in hzRep), 'место жалобы — зона, без автора метки', hzRep && Object.keys(hzRep));
 
+    /*
+     * Снять метку по жалобе. Жалоба без возможности действия — это «вижу, но
+     * ничего не могу»: именно на это и было замечание владельца. Действие
+     * применяется к метке (если жалоб четыре — снимается одна метка), поэтому
+     * проверяем сразу три вещи: метка исчезла у всех, жалобы закрыты, в журнале
+     * есть след.
+     */
+    r = await b('POST', `/admin/hazards/${hzId}/remove`, {});
+    ok(r.status === 403, 'снимать метку может только владелец', r.status);
+    // тот же человек второй раз не жалуется: 409, а не 500; жалоба от другого
+    // человека на ту же метку принимается и закрывается вместе с ней
+    r = await b('POST', `/hazards/${hzId}/report`, { reason: 'wrong' });
+    ok(r.status === 409, 'повторная жалоба того же человека отклоняется понятно', r.status);
+    // Аня — второй человек, который ещё не жаловался на эту метку
+    r = await a('POST', `/hazards/${hzId}/report`, { reason: 'wrong' });
+    ok(r.status === 201, 'жалоба другого человека на ту же метку принята', { status: r.status, data: r.data });
+    r = await a('POST', `/admin/hazards/${hzId}/remove`, { reason: 'подтверждено модератором' });
+    ok(r.status === 200 && r.data.ok === true && r.data.reports === 2,
+      'метка снимается по жалобе, жалобы закрываются', { status: r.status, data: r.data });
+    ok(/снята/i.test(r.data.text || ''), 'сервер объясняет, что метка снята у всех', r.data.text);
+    r = await a('GET', `/hazards?lat=${LAT}&lng=${LNG}`);
+    ok(!(r.data.hazards || []).some((h) => h.id === hzId), 'снятой метки больше нет на карте у всех', r.status);
+    r = await a('GET', '/admin/hazard-reports');
+    ok(!(r.data.reports || []).some((x) => x.hazard_id === hzId), 'жалобы снятой метки ушли из очереди', r.data);
+    r = await a('POST', `/admin/hazards/${hzId}/remove`, {});
+    ok(r.status === 404, 'повторное снятие той же метки даёт 404, а не 500', r.status);
+    r = await a('POST', '/admin/hazards/999999/remove', {});
+    ok(r.status === 404, 'несуществующую метку снять нельзя', r.status);
+    r = await a('GET', '/admin/audit');
+    ok((r.data.actions || []).some((x) => x.action === 'hazard.remove' && String(x.target) === 'hazard#' + hzId),
+      'снятие метки попадает в журнал действий', r.data.actions && r.data.actions.slice(0, 3));
+
     // без входа меток нет вовсе: иначе район выгула виден любому
     const anonHz = client(baseMain);
     await anonHz('GET', '/me');
