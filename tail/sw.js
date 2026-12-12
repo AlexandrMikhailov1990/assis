@@ -1,7 +1,7 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v47';
+const CACHE = 'tail-nearby-v48';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './data-ru.js', './data-regions.js', './osm-shared.js', './map.js', './api.js', './app.js',
@@ -28,15 +28,8 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  const isFont = /(^|\.)(googleapis|gstatic)\.com$/.test(url.hostname);
-  if (isFont) {
-    event.respondWith(caches.match(req).then(hit => hit || fetch(req).then(res => {
-      const copy = res.clone();
-      caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
-      return res;
-    }).catch(() => hit)));
-    return;
-  }
+  // Внешних ресурсов у приложения больше нет (шрифт свой, в assets/fonts):
+  // всё, что не с нашего origin, не перехватываем.
   if (url.origin !== location.origin) return;
   // API (аккаунт, присутствие, переписка) — никогда не кэшируем и не перехватываем:
   // ответы персональные, а Set-Cookie через синтетический ответ теряется.

@@ -48,13 +48,16 @@ jobs:
       # копия базы: снимается, целостна и восстанавливается (иначе это не
       # резервная копия, а файл), плюс расширенный /api/health
       - run: node scripts/test-backup.js
+      # групповые чаты: ссылка-приглашение, вход, «ссылка больше не работает» —
+      # этого нет в test-api, а ломается оно тихо и в самом нужном месте
+      - run: node scripts/test-groups-ui.js
       - name: Собрать отдельный образ
         run: docker build -t tail-nearby:test .
       # Dockerfile копирует интерфейс поимённым списком: забытый файл не ломает
       # сборку, а просто исчезает из образа. Ради этого и проверка.
       - name: Файлы интерфейса действительно в образе
         run: |
-          for f in index.html app.js api.js admin.html admin.js styles.css                    data.js data-regions.js osm-shared.js map.js sw.js                    manifest.webmanifest; do
+          for f in index.html app.js api.js admin.html admin.js styles.css                    data.js data-regions.js osm-shared.js map.js sw.js                    manifest.webmanifest assets/fonts/manrope-cyrillic-wght-normal.woff2; do
             docker run --rm --entrypoint sh tail-nearby:test -c "test -f /app/$f" \
               || { echo "::error::/app/$f нет в образе — допишите его в COPY tail/Dockerfile"; exit 1; }
           done

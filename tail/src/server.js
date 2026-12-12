@@ -33,7 +33,8 @@ app.set('x-powered-by', false);
  * а не 15 директив по умолчанию, которые ломают карту и шрифты.
  *
  * CSP собирается из того, что приложение реально использует:
- *   - шрифты Manrope с fonts.googleapis.com (стили) и fonts.gstatic.com (файлы);
+ *   - шрифты Manrope — свои, из assets/fonts (раньше грузились с Google: это
+ *     отправляло IP посетителя за границу, от чего мы отказались);
  *   - картинки: свои + data: (иконки/превью в base64) + тайлы карты;
  *   - connect-src 'self': API и sw на своём домене, внешних запросов из JS нет.
  * 'unsafe-inline' в style-src нужен из-за inline-стилей в разметке (позиции
@@ -42,8 +43,9 @@ app.set('x-powered-by', false);
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data:",
+  "style-src 'self' 'unsafe-inline'",
+  // data: нужен для иконок, вшитых в CSS; внешних хостов у шрифтов нет
+  "font-src 'self' data:",
   // тайлы карты грузятся через new Image() — это img-src, без этих хостов
   // карта осталась бы пустой, а причина была бы видна только в консоли
   "img-src 'self' data: blob: https://tile.openstreetmap.org https://a.tile.openstreetmap.fr https://tile.openstreetmap.de https://*.tile.openstreetmap.org",
