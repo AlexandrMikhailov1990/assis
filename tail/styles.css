@@ -1351,6 +1351,10 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .thread-row.is-hidden { opacity: .55; }
 .thread-row.is-hidden .t-main b { text-decoration: line-through; text-decoration-thickness: 1px; }
 .threads-hidden-foot { padding: 10px 0 2px; text-align: center; }
+/* «Показать более раннее»: висит над лентой, пока есть что подгружать */
+.chat-history { text-align: center; padding: 4px 0 10px; }
+.chat-history .btn-micro { background: var(--card); border: 1px solid var(--line); }
+
 /* «Не беспокоить»: тихая группа помечена колокольчиком с чертой */
 .t-mute { font-style: normal; font-size: 11px; opacity: .75; margin-left: 2px; }
 .group-self-actions { display: flex; flex-direction: column; }

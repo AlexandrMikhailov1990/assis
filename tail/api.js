@@ -464,19 +464,35 @@
       const g = s.groups.find(x => x.id === id && s.groupMembers.some(m => m.group_id === x.id && m.owner_id === meId));
       if (!g) throw bad('Группа не найдена', 404);
       const after = Number(qs.get('after')) || 0;
+      const before = Number(qs.get('before')) || 0;
+      const limit = Math.min(Math.max(Number(qs.get('limit')) || 50, 1), 100);
       const members = s.groupMembers.filter(m => m.group_id === id)
         .map(m => { const c = demo.memberCard(m.owner_id); return c ? Object.assign(c, { owner: m.owner_id === g.owner_id }) : null; })
         .filter(Boolean);
+      // те же три режима, что на сервере: что нового, первая порция, история вверх
+      const allMsgs = s.groupMessages.filter(x => x.group_id === id);
+      let slice;
+      let hasMore = false;
+      if (before) {
+        slice = allMsgs.filter(x => x.id < before).slice(-limit);
+        hasMore = allMsgs.some(x => x.id < (slice.length ? slice[0].id : 0));
+      } else if (after) {
+        slice = allMsgs.filter(x => x.id > after);
+      } else {
+        slice = allMsgs.slice(-limit);
+        hasMore = allMsgs.length > slice.length;
+      }
       return {
         group: { id, title: g.title, owner: g.owner_id === meId, members },
-        messages: s.groupMessages.filter(x => x.group_id === id && x.id > after).map(x => {
+        messages: slice.map(x => {
           const card = demo.memberCard(x.from_owner) || {};
           return {
-            id: x.id, from_me: x.from_owner === 'me', from_owner: x.from_owner,
+            id: x.id, from_me: x.from_owner === meId, from_owner: x.from_owner,
             author: (card.pet && card.pet.name) || card.nick || 'Участник', avatar: card.avatar || '🐕',
             text: x.text, sticker: !!x.sticker, created_at: x.created_at,
           };
         }),
+        has_more: hasMore,
         demo: true,
       };
     }
@@ -921,9 +937,23 @@
       if (!t) throw bad('Нет доступа к переписке', 403);
       const my = mine.find(p => p.id === t.pet_a || p.id === t.pet_b);
       const after = Number(qs.get('after')) || 0;
-      const messages = s.messages.filter(x => x.thread_id === id && x.id > after)
+      const before = Number(qs.get('before')) || 0;
+      const limit = Math.min(Math.max(Number(qs.get('limit')) || 50, 1), 100);
+      const allMsgs = s.messages.filter(x => x.thread_id === id);
+      let slice;
+      let hasMore = false;
+      if (before) {
+        slice = allMsgs.filter(x => x.id < before).slice(-limit);
+        hasMore = allMsgs.some(x => x.id < (slice.length ? slice[0].id : 0));
+      } else if (after) {
+        slice = allMsgs.filter(x => x.id > after);
+      } else {
+        slice = allMsgs.slice(-limit);
+        hasMore = allMsgs.length > slice.length;
+      }
+      const messages = slice
         .map(x => ({ id: x.id, from_me: x.from_pet === my.id, text: x.text, sticker: !!x.sticker, created_at: x.created_at }));
-      return { thread: { id, my_pet: { id: my.id, name: my.name, avatar: my.avatar }, peer: t.peer }, messages, demo: true };
+      return { thread: { id, my_pet: { id: my.id, name: my.name, avatar: my.avatar }, peer: t.peer }, messages, has_more: hasMore, demo: true };
     }
 
     m = route.match(/^\/threads\/(\d+)\/messages$/);
@@ -1172,7 +1202,14 @@
     nearby: (lat, lng) => call('GET', `/nearby?lat=${lat}&lng=${lng}`),
     threads: () => call('GET', '/threads'),
     startThread: (petId, peerPetId) => call('POST', '/threads', { pet_id: petId, peer_pet_id: peerPetId }),
-    thread: (id, after) => call('GET', `/threads/${id}${after ? '?after=' + after : ''}`),
+    thread: (id, after, opts) => {
+      // opts.before — история вверх (прокрутка к началу), opts.limit — размер куска
+      const o = opts || {};
+      const qs = [];
+      if (o.before) qs.push('before=' + o.before, 'limit=' + (o.limit || 50));
+      else if (after) qs.push('after=' + after);
+      return call('GET', `/threads/${id}${qs.length ? '?' + qs.join('&') : ''}`);
+    },
     send: (id, text, sticker) => call('POST', `/threads/${id}/messages`, { text, sticker: !!sticker }),
     markRead: (id, lastId) => call('POST', `/threads/${id}/read`, { last_id: lastId }),
     /* групповые чаты */
@@ -1183,7 +1220,13 @@
     addGroupMembers: (id, members) => call('POST', `/groups/${id}/members`, { members }),
     removeGroupMember: (id, ownerId) => call('DELETE', `/groups/${id}/members/${ownerId}`),
     deleteGroup: id => call('DELETE', '/groups/' + id),
-    groupMessages: (id, after) => call('GET', `/groups/${id}/messages${after ? '?after=' + after : ''}`),
+    groupMessages: (id, after, opts) => {
+      const o = opts || {};
+      const qs = [];
+      if (o.before) qs.push('before=' + o.before, 'limit=' + (o.limit || 50));
+      else if (after) qs.push('after=' + after);
+      return call('GET', `/groups/${id}/messages${qs.length ? '?' + qs.join('&') : ''}`);
+    },
     sendGroup: (id, text, sticker) => call('POST', `/groups/${id}/messages`, { text, sticker: !!sticker }),
     markGroupRead: (id, lastId) => call('POST', `/groups/${id}/read`, { last_id: lastId }),
     /* «не беспокоить»: minutes = 0 — до утра, -1 — пока не включу */

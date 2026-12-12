@@ -341,6 +341,45 @@ async function register(nick, pet) {
     ok(stillGroups.length === 1, 'у создателя группа осталась', stillGroups.length);
     ok(BW.document.querySelector('#modal-chat').classList.contains('on') === false, 'чат закрылся после выхода');
 
+    /*
+     * История вверх: в ленте больше 40 сообщений — над списком должна быть
+     * кнопка «Показать более раннее», она добавляет старые сообщения сверху
+     * и не сбрасывает чтение в начало.
+     */
+    /*
+     * Глубина истории. Через API столько не отправить (лимит 60 сообщений в
+     * минуту — это правило, а не помеха), поэтому кладём в базу напрямую:
+     * проверяем не отправку, а чтение. Порция сервера — 200 сообщений.
+     */
+    const { default: Database } = await import('better-sqlite3');
+    const deep = new Database(DB);
+    const anOwner = deep.prepare("SELECT id FROM owners WHERE nick = 'anya'").get();
+    const myPet = deep.prepare('SELECT id FROM pets WHERE owner_id = ?').get(anOwner.id);
+    const ins = deep.prepare('INSERT INTO chat_group_messages (group_id, from_owner, from_pet, text, sticker) VALUES (?, ?, ?, ?, 0)');
+    const fill = deep.transaction((n) => {
+      for (let i = 0; i < n; i += 1) ins.run(gid, anOwner.id, myPet ? myPet.id : null, 'история ' + i);
+    });
+    fill(240);
+    deep.close();
+    A.openGroupThread(gid);
+    await wait(1200);
+    ok(qq('#chat-log .msg').length > 0, 'лента открылась с сообщениями', qq('#chat-log .msg').length);
+    const dbg = await api('GET', `/groups/${gid}/messages?limit=40`, undefined, anya.cookie);
+    ok(!!q('#chat-history-more'), 'видна кнопка «Показать более раннее»', { hasMore: dbg.data.has_more, n: (dbg.data.messages || []).length, dom: qq('#chat-log .msg').length });
+    const beforeCount = qq('#chat-log .msg').length;
+    const beforeFirst = q('#chat-log .msg').dataset.mid;
+    q('#chat-history-more').click();
+    await wait(1200);
+    const afterCount = qq('#chat-log .msg').length;
+    ok(afterCount > beforeCount, 'кнопка добавляет более ранние сообщения', { beforeCount, afterCount });
+    ok(Number(q('#chat-log .msg').dataset.mid) < Number(beforeFirst), 'старые сообщения встали наверх, порядок сохранён', [beforeFirst, q('#chat-log .msg').dataset.mid]);
+    // дотягиваем до самого начала: кнопка должна исчезнуть
+    for (let i = 0; i < 12 && q('#chat-history-more'); i++) {
+      q('#chat-history-more').click();
+      await wait(900);
+    }
+    ok(!q('#chat-history-more'), 'у начала переписки кнопка пропадает (больше нечего грузить)');
+
     ok(errors.length === 0, 'ошибок JS при работе с группами нет', errors.join(' | ').slice(0, 300));
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);

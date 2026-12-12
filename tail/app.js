@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.3';
+  const BUILD = '2026-12-12.4';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -2488,8 +2488,16 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   const alerts = { items: [], unread: 0, total: 0, loaded: false, busy: false };
   let alertsTimer = null;
 
-  let chatThread = null;      // { id, peer, my_pet }
+  let chatThread = null;      // { id, peer, my_pet } | { groupId, kind:'group', ... }
   let chatLastId = 0;
+  /*
+   * История вверх. Лента грузится порциями: сначала «самое новое», и только
+   * когда человек листает к началу — предыдущий кусок. chatHasMore говорит,
+   * осталось ли что-то выше; chatOldestId — курсор для следующей порции.
+   */
+  let chatHasMore = false;
+  let chatOldestId = 0;
+  let historyBusy = false;
   /*
    * Исходящие сообщения. Раньше на время отправки стоял общий флаг chatBusy,
    * и пока первое сообщение летело до сервера (в метро это секунды), второе
@@ -2938,6 +2946,82 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     openThreads();
   }
 
+  /* ================= история чата ================= */
+
+  /*
+   * «Показать более раннее»: догружаем кусок истории над лентой.
+   * Сообщения вставляются в начало, а scrollTop сдвигается на высоту
+   * добавленного — иначе человека выбросит в начало ленты в момент, когда он
+   * читает середину (самая частая ошибка таких подгрузок).
+   */
+  function chatHistoryRequest(gid, before) {
+    if (gid) return API.groupMessages(gid, 0, { before, limit: 40 });
+    return API.thread(chatThread.id, 0, { before, limit: 40 });
+  }
+
+  function renderHistoryButton(log, hasMore) {
+    const old = log.querySelector('.chat-history');
+    if (old) old.remove();
+    if (!hasMore) return;
+    const btn = document.createElement('div');
+    btn.className = 'chat-history';
+    btn.innerHTML = '<button class="btn-micro" type="button" id="chat-history-more">Показать более раннее</button>';
+    log.insertBefore(btn, log.firstChild);
+    btn.querySelector('#chat-history-more').addEventListener('click', () => loadOlder());
+  }
+
+  function loadOlder() {
+    if (!chatThread || historyBusy || !chatHasMore || !chatOldestId) return Promise.resolve();
+    const gid = chatThread.groupId || null;
+    const tid = chatThread.id || null;
+    historyBusy = true;
+    const btn = $('#chat-history-more');
+    if (btn) { btn.disabled = true; btn.textContent = 'Загружаем…'; }
+    const log = $('#chat-log');
+    const prevHeight = log.scrollHeight;
+    const prevTop = log.scrollTop;
+    return chatHistoryRequest(gid, chatOldestId).then(res => {
+      if (!chatThread || (gid && chatThread.groupId !== gid) || (!gid && chatThread.id !== tid)) return;
+      const msgs = res.messages || [];
+      chatHasMore = !!res.has_more;
+      if (msgs.length) chatOldestId = msgs[0].id;
+      // старые сообщения вставляем сверху, сохраняя порядок
+      const frag = document.createDocumentFragment();
+      msgs.forEach(m => {
+        if (log.querySelector('.msg[data-mid="' + m.id + '"]')) return;
+        const el = document.createElement('div');
+        el.dataset.server = '1';
+        el.dataset.mid = String(m.id);
+        const t = new Date(m.created_at);
+        const who = (!m.from_me && m.author) ? `<span class="msg-who">${escapeHTML(m.avatar || '🐕')} ${escapeHTML(m.author)}</span>` : '';
+        el.className = 'msg ' + (m.from_me ? 'me' : 'them') + (gid ? ' group-' + (m.from_me ? 'me' : 'them') : '') + (m.sticker ? ' sticker' : '');
+        el.innerHTML = m.sticker ? `${who}${m.text}` : `${who}${escapeHTML(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
+        frag.appendChild(el);
+      });
+      const firstMsg = log.querySelector('.msg');
+      if (firstMsg) log.insertBefore(frag, firstMsg);
+      else log.appendChild(frag);
+      // держим место чтения: лента «не прыгает» вверх
+      log.scrollTop = log.scrollHeight - prevHeight + prevTop;
+      renderHistoryButton(log, chatHasMore);
+    }).catch(err => {
+      toast(err.message || 'Не удалось загрузить историю', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
+      const b = $('#chat-history-more');
+      if (b) { b.disabled = false; b.textContent = 'Показать более раннее'; }
+    }).finally(() => { historyBusy = false; });
+  }
+
+  /** Прокрутили к самому верху — догружаем сами, без нажатия. */
+  function bindHistoryScroll() {
+    const log = $('#chat-log');
+    if (!log || log.dataset.historyBound) return;
+    log.dataset.historyBound = '1';
+    log.addEventListener('scroll', () => {
+      if (log.scrollTop > 24 || !chatHasMore || historyBusy) return;
+      loadOlder();
+    });
+  }
+
   /* ================= групповые чаты =================
      Общий чат — тот же экран переписки, но собеседников несколько. Правила:
        - создатель отмечает друзей галочками, остальные попадают в группу
@@ -3083,7 +3167,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (!chatThread || chatThread.groupId !== gid) return;
       paintGroupHeader(res.group);
       const log = $('#chat-log');
-      if (initial) { log.innerHTML = ''; chatLastId = 0; }
+      if (initial) {
+        log.innerHTML = '';
+        chatLastId = 0;
+        chatOldestId = 0;
+        chatHasMore = !!res.has_more;
+        bindHistoryScroll();
+        renderHistoryButton(log, chatHasMore);
+      }
       const msgs = res.messages || [];
       if (!msgs.length && initial) log.innerHTML = '<p class="chat-empty">Общий чат пуст. Напишите первым: «Гуляем у площадки в 19:00 🐾»</p>';
       if (msgs.length) {
@@ -3092,6 +3183,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       }
       msgs.forEach(m => {
         chatLastId = Math.max(chatLastId, m.id);
+        if (!chatOldestId) chatOldestId = m.id;
         if (log.querySelector('.msg[data-mid="' + m.id + '"]')) return;
         if (m.from_me) {
           const pending = pickPending(log, m.text, !!m.sticker);
@@ -3285,7 +3377,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       chatThread.my_pet = res.thread.my_pet;
       paintChatHeader();
       const log = $('#chat-log');
-      if (initial) { log.innerHTML = ''; chatLastId = 0; }
+      if (initial) {
+        log.innerHTML = '';
+        chatLastId = 0;
+        chatOldestId = 0;
+        chatHasMore = !!res.has_more;
+        bindHistoryScroll();
+        renderHistoryButton(log, chatHasMore);
+      }
       const msgs = res.messages || [];
       if (!msgs.length && initial) log.innerHTML = '<p class="chat-empty">Начните переписку: «Привет! Мы у площадки 🐾»</p>';
       if (msgs.length) {
@@ -3294,6 +3393,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       }
       msgs.forEach(m => {
         chatLastId = Math.max(chatLastId, m.id);
+        if (!chatOldestId) chatOldestId = m.id;
         // уже нарисовано? (ответ на отправку пришёл раньше этого запроса)
         if (log.querySelector('.msg[data-mid="' + m.id + '"]')) return;
         // своё сообщение уже нарисовано плашкой при отправке («отправляется» или
