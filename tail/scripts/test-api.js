@@ -1248,6 +1248,48 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 409, 'создатель не может «выйти» — только удалить группу', r.status);
 
     /*
+     * Ссылка-приглашение: создатель выдаёт её, вступить может и не-друг
+     * (в этом и смысл — соседи по подъезду), но состав по-прежнему
+     * распоряжается только создатель, и ссылку можно отозвать.
+     */
+    r = await e('POST', `/groups/${groupId}/invite`);
+    ok(r.status === 403, 'приглашение выдаёт только создатель', r.status);
+    r = await a('POST', `/groups/${groupId}/invite`, { hours: 24 });
+    ok(r.status === 201 && /^[0-9a-f]{32}$/.test(r.data.invite.token), 'создатель получает ссылку-приглашение', r.data && r.data.invite && r.data.invite.token);
+    const invTok = r.data.invite.token;
+    ok(r.data.invite.link.indexOf('?join=' + invTok) > 0, 'ссылка содержит токен', r.data.invite.link);
+    // смотрим, что за группа, без входа — так ссылку открывает новый человек
+    const peek = await fetch(`http://127.0.0.1:${PORT}/api/tail/invites/${invTok}`).then((x) => x.json());
+    ok(peek.group && peek.group.title === 'Пруд и площадка' && peek.usable === true, 'по ссылке видно, куда зовут, ещё до входа', peek);
+    // Борис — не друг Ани на этом шаге: он и есть «сосед по ссылке»
+    const anyaIdForInvite = (await a('GET', '/me')).data.owner.id;
+    const bInvite = await b('GET', '/me');
+    ok(bInvite.status === 200, 'Борис в системе', bInvite.status);
+    r = await b('POST', `/invites/${invTok}/join`);
+    ok(r.status === 201 && r.data.group.id === groupId, 'не-друг вступает по ссылке сам', r.data);
+    r = await b('GET', `/groups/${groupId}/messages`);
+    ok(r.status === 200, 'вступивший по ссылке видит переписку', r.status);
+    r = await b('POST', `/groups/${groupId}/invite`);
+    ok(r.status === 403, 'вступивший по ссылке не получает прав создателя', r.status);
+    r = await b('POST', `/groups/${groupId}/members`, { members: [egorId2] });
+    ok(r.status === 403, 'вступивший по ссылке не добавляет участников', r.status);
+    r = await b('POST', `/invites/${invTok}/join`);
+    ok(r.status === 200 && r.data.already === true, 'повторный вход по ссылке не создаёт дубль', r.data);
+    r = await a('GET', `/groups/${groupId}`);
+    ok(Array.isArray(r.data.group.invites) && r.data.group.invites.length === 1, 'создатель видит выданное приглашение', r.data.group.invites);
+    ok(r.data.group.invites[0].uses === 1 && r.data.group.invites[0].alive === true, 'приглашение считает входы и живое', r.data.group.invites[0]);
+    // отзыв: старая ссылка перестаёт работать
+    r = await a('DELETE', `/groups/${groupId}/invite`);
+    ok(r.status === 200, 'создатель отзывает приглашения', r.status);
+    r = await b('GET', `/invites/${invTok}`);
+    ok(r.status === 404, 'отозванная ссылка не открывается', r.status);
+    r = await e('POST', `/invites/${invTok}/join`);
+    ok(r.status === 404, 'по отозванной ссылке войти нельзя', r.status);
+    r = await b('DELETE', `/groups/${groupId}/members/${(await b('GET', '/me')).data.owner.id}`);
+    ok(r.status === 200 && r.data.left === true, 'вступивший по ссылке может выйти', r.data);
+    ok(anyaIdForInvite > 0, 'id создателя получен', anyaIdForInvite);
+
+    /*
      * История вверх: в активной группе старые сообщения должны быть доступны,
      * иначе после 200 штук «переписка начинается с середины».
      */

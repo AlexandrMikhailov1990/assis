@@ -706,6 +706,10 @@
     </div>
     <div id="group-owner-actions" class="hidden" style="margin-top:12px">
       <button class="btn-ghost wide" id="group-rename">Переименовать</button>
+      <button class="btn-ghost wide" id="group-invite" style="margin-top:8px">Пригласить по ссылке</button>
+      <p class="micro micro-tight" id="group-invite-note" style="margin-top:6px">
+        Ссылка позволяет вступить в группу тому, кто не у вас в друзьях. Состав по-прежнему меняете только вы.
+      </p>
     </div>
     <!-- мои настройки: тишина, скрытие, выход — у любого участника -->
     <div class="group-self-actions" style="margin-top:12px">
@@ -717,6 +721,19 @@
     <p class="micro micro-tight" id="group-self-note" style="margin-top:10px">
       «Не беспокоить» выключит уведомления, но значок нового сообщения останется.
     </p>
+  </div>
+</div>
+
+<!-- Вступление по ссылке-приглашению (?join=<токен>) -->
+<div class="modal" id="modal-invite" role="dialog" aria-modal="true" aria-labelledby="invite-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Приглашение</span><h2 id="invite-title">Группа</h2></div>
+      <button class="icon-btn" data-close="modal-invite" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div id="invite-body"><p class="chat-empty">Проверяем ссылку…</p></div>
+    <button class="btn-primary wide" id="invite-join" style="margin-top:12px">Вступить в группу</button>
+    <p class="micro micro-tight" style="margin-top:8px">Вы сможете читать и писать в общем чате. Выйти можно в любой момент.</p>
   </div>
 </div>
 
