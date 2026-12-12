@@ -1902,8 +1902,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       $('#acc-consent-row').classList.toggle('hidden', accTab !== 'register');
       $('#acc-recover-row').classList.toggle('hidden', accTab !== 'login');
       // «прислать ссылку на почту» — только если сервер умеет отправлять письма
+      const mailReady = !!(relay.mail && relay.mail.enabled);
       const forgotBtn = $('#btn-open-forgot');
-      if (forgotBtn) forgotBtn.classList.toggle('hidden', !(relay.mail && relay.mail.enabled));
+      if (forgotBtn) forgotBtn.classList.toggle('hidden', !mailReady);
+      // Возврат из формы «прислать ссылку» не должен оставить пустую панель,
+      // если почту выключили, пока окно было открыто.
+      if (!mailReady && $('#acc-forgot-panel') && !$('#acc-forgot-panel').classList.contains('hidden')) {
+        $('#acc-forgot-panel').classList.add('hidden');
+        $('#acc-main-panel').classList.remove('hidden');
+      }
       $('#acc-submit-label').textContent = accTab === 'register' ? 'Создать аккаунт' : 'Войти';
       $('#acc-password').setAttribute('autocomplete', accTab === 'register' ? 'new-password' : 'current-password');
       $('#acc-mode-note').innerHTML = API.isDemo
@@ -1945,11 +1952,12 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const profileNote = $('#acc-profile-note');
     if (profileNote) {
       const hasMail = mailOn && !!relay.owner.email;
+      // коротко и по делу: без почты — куда идти за паролем; с почтой — что адрес не виден другим
       profileNote.textContent = hasMail
-        ? 'Почта нужна только для письма «сброс пароля», другие её не видят. Имя видят те, кому вы пишете.'
+        ? 'Почта нужна только для письма «сброс пароля», другие её не видят.'
         : (mailOn
-          ? 'Почта — для восстановления пароля, другие её не видят. Имя видят те, кому вы пишете.'
-          : 'Имя видят те, кому вы пишете. Пароль восстанавливается по коду из регистрации — на вкладке «Вход» есть «Забыли пароль?».');
+          ? 'Почта — для восстановления пароля, другие её не видят.'
+          : 'Пароль восстанавливается по коду из регистрации: «Выйти» → «Забыли пароль?».');
     }
     if (nameField && !nameField.dataset.dirty) nameField.value = relay.owner.name || '';
     if (mailField && !mailField.dataset.dirty) mailField.value = relay.owner.email || '';
