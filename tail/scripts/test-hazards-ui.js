@@ -402,6 +402,45 @@ async function openApp(cookie) {
     await wait(500);
     const reports = await api('GET', '/hazards?lat=55.7352&lng=37.5843', undefined, boris.cookie);
     ok(reports.status === 200, 'жалоба не ломает список меток', reports.status);
+    /*
+     * Жалоба дошла до сервера, а не осталась «в воздухе»: именно на это было
+     * замечание «отправляю жалобу повторно, а в панели её нет». Проверяем по
+     * данным модератора.
+     */
+    const modDb = require('better-sqlite3');
+    const rawDb = new modDb(DB);
+    rawDb.prepare("UPDATE owners SET role = 'admin' WHERE nick = 'boris'").run();
+    rawDb.close();
+    const adminReports = await api('GET', '/admin/hazard-reports', undefined, boris.cookie);
+    ok(adminReports.status === 200 && (adminReports.data.reports || []).some((r) => r.hazard_id === hzId),
+      'жалоба видна модератору в панели', adminReports.data && adminReports.data.reports);
+    // после жалобы метка скрыта у пожаловавшегося, но у других остаётся
+    await A.window.TailApp.loadHazards(true);
+    await wait(200);
+    const borisSees = (B.window.TailApp.liveHazards() || []).some((h) => Number(h.serverId) === hzId);
+    ok(!borisSees, 'после жалобы метка больше не показывается пожаловавшемуся', B.window.TailApp.liveHazards().length);
+    const anyaSees = (A.window.TailApp.liveHazards() || []).some((h) => Number(h.serverId) === hzId);
+    ok(anyaSees, 'у других людей метка на месте', A.window.TailApp.liveHazards().length);
+
+    /*
+     * 8. Снятие метки в панели убирает её с карты у всех.
+     *
+     * Раньше снятая метка оставалась на карте: в localStorage лежала её
+     * локальная копия, и liveHazards() рисовал копию, даже когда сервер уже
+     * ничего не отдавал («в панели снял, а на карте осталась»).
+     */
+    const removed = await api('POST', `/admin/hazards/${hzId}/remove`, { reason: 'тест' }, boris.cookie);
+    ok(removed.status === 200, 'метка снята из панели', removed.data);
+    await A.window.TailApp.loadHazards(true);
+    await B.window.TailApp.loadHazards(true);
+    await wait(300);
+    const stillA = (A.window.TailApp.liveHazards() || []).some((h) => Number(h.serverId) === hzId);
+    const stillB = (B.window.TailApp.liveHazards() || []).some((h) => Number(h.serverId) === hzId);
+    ok(!stillA && !stillB, 'снятая метка исчезает с карты у всех, даже если была копия в браузере', { a: stillA, b: stillB });
+    A.window.TailApp.syncMap();
+    await wait(200);
+    ok(!(A.window.TailApp.map.markers || []).some((m) => (m.kind === 'hazard' || m.kind === 'hazardGroup')
+      && m.hz && Number(m.hz.serverId) === hzId), 'на карте не осталось значка снятой метки');
 
     ok(A.errors.length === 0 && B.errors.length === 0, 'ошибок JS нет', A.errors.concat(B.errors).slice(0, 2));
   } catch (e) {

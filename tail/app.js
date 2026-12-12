@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.24';
+  const BUILD = '2026-12-13.25';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -582,11 +582,34 @@
       confirmedByMe: !!h.confirmed_by_me,
     };
   }
+  /*
+   * Скрыть метку у этого человека.
+   *
+   * Человек пожаловался — значит не хочет больше видеть эту точку. Храним id
+   * меток (серверных и локальных) в S.hiddenHazards: это не «удаление» и не
+   * «модерация», только личный фильтр на этом устройстве. Модератор решает
+   * судьбу метки для всех, а человек не спорит с картой каждый раз.
+   */
+  function hideHazardFromMe(hz) {
+    const ids = Array.isArray(S.hiddenHazards) ? S.hiddenHazards : [];
+    if (hz.serverId) ids.push('s' + hz.serverId);
+    if (hz.id) ids.push(String(hz.id));
+    S.hiddenHazards = [...new Set(ids)].slice(-200);
+    store.save();
+    syncMap();
+  }
+  function isHazardHidden(hz) {
+    if (!Array.isArray(S.hiddenHazards) || !S.hiddenHazards.length) return false;
+    return S.hiddenHazards.includes(String(hz.id))
+      || (hz.serverId && S.hiddenHazards.includes('s' + hz.serverId));
+  }
+
   function liveHazards() {
     const now = Date.now();
     const own = S.hazards.filter(h => {
       if (relay.owner && DEMO_HAZARD_IDS.includes(h.id)) return false;
       if (h.queued) return false;
+      if (isHazardHidden(h)) return false;
       const ttl = (D.HAZARD_TYPES[h.type] || D.HAZARD_TYPES.bait).ttl;
       return now - h.createdAt < ttl * HOUR;
     });
@@ -602,11 +625,28 @@
      * serverId: свежая локальная копия (в очереди или только что поставленная)
      * главнее.
      */
-    const localServerIds = new Set(S.hazards.filter(h => h.serverId).map(h => Number(h.serverId)));
+    /*
+     * Локальная копия серверной метки — только пока сервер её отдаёт.
+     *
+     * Раньше копия в localStorage жила своей жизнью: метку снимали в панели
+     * (или она истекала), сервер её больше не отдавал, а карта продолжала
+     * рисовать её из памяти устройства — «в панели снял, а на карте осталась».
+     * Поэтому копия серверной метки нужна лишь до первого ответа сервера:
+     *   - пока ответа не было (relay.hazardsAt = 0) — рисуем, чтобы своя свежая
+     *     метка не пропала, пока идёт запрос;
+     *   - после ответа рисуем только те, что сервер прислал (и только со
+     *     свежими данными: подтверждения и место берём у сервера).
+     */
+    const serverIds = new Set(serverHazards().map(h => Number(h.id)));
+    const synced = relay.hazardsAt > 0;
+    const alive = h => !synced || (h.serverId && serverIds.has(Number(h.serverId)));
+    const ownAlive = own.filter(alive);
+    const localServerIds = new Set(ownAlive.filter(h => h.serverId).map(h => Number(h.serverId)));
     const shared = serverHazards()
       .filter(h => !localServerIds.has(Number(h.id)))
-      .map(fromServerHazard);
-    return own.concat(shared);
+      .map(fromServerHazard)
+      .filter(h => !isHazardHidden(h));
+    return ownAlive.concat(shared);
   }
   /* Офлайн — это реальное отсутствие сети, а не ручной переключатель. */
   function isOffline() { return !navigator.onLine; }
@@ -1520,9 +1560,9 @@
         const srv = res && res.hazard;
         if (!srv) return false;
         hz.serverId = srv.id;
-        // карта с сервера точнее по смыслу: там центр зоны, а не «место
-        // автора + случайный сдвиг». Свою копию подменяем, чтобы точка
-        // не прыгала после перезагрузки
+        // место и время берём у сервера: он округлил координату до ~1 м и
+        // поставил своё created_at. Свою копию подменяем, чтобы точка не
+        // прыгала после перезагрузки
         hz.lat = Number(srv.lat);
         hz.lng = Number(srv.lng);
         hz.createdAt = new Date(srv.created_at).getTime();
@@ -1571,6 +1611,21 @@
     return API.hazards(USER.lat, USER.lng)
       .then(res => {
         relay.hazards = (res && res.hazards) || [];
+        // ответ получен: с этого момента сервер — единственный источник правды
+        // о чужих и снятых метках (локальные копии отбрасываются в liveHazards)
+        relay.hazardsAt = Date.now();
+        // копии серверных меток синхронизируем: подтверждения и место — с сервера
+        const byId = new Map(relay.hazards.map(h => [Number(h.id), h]));
+        S.hazards.forEach(h => {
+          if (!h.serverId) return;
+          const srv = byId.get(Number(h.serverId));
+          if (!srv) return;
+          h.lat = Number(srv.lat);
+          h.lng = Number(srv.lng);
+          h.confirms = Number(srv.confirms) || 0;
+          h.comment = srv.comment || '';
+        });
+        store.save();
         syncMap();
         return relay.hazards;
       })
@@ -1637,16 +1692,46 @@
     $('#hd-report-box').classList.add('hidden');
     $('#hd-reasons').innerHTML = ['Не актуально', 'Не по теме', 'Спам', 'Опасно для сообщества'].map(r => `<button class="reason-chip" data-r="${r}">${r}</button>`).join('');
     $('#hd-reasons').querySelectorAll('.reason-chip').forEach(b => b.addEventListener('click', () => {
-      S.reports++;
-      toast('Жалоба отправлена на модерацию', { icon: 'shield', kind: 'ok' });
-      closeModal('modal-hazard-detail');
-      hz.hiddenForModeration = true;
-      store.save(); syncMap();
-      // на сервер: модерация видит, на какую метку жалуются и почему
-      if (hz.serverId && API && API.reportHazard) {
-        const reason = { 'Не актуально': 'wrong', 'Не по теме': 'other', 'Спам': 'spam', 'Опасно для сообщества': 'rude' }[b.dataset.r] || 'other';
-        API.reportHazard(hz.serverId, reason).catch(() => { /* жалоба не должна ломать интерфейс */ });
+      const reason = { 'Не актуально': 'wrong', 'Не по теме': 'other', 'Спам': 'spam', 'Опасно для сообщества': 'rude' }[b.dataset.r] || 'other';
+      /*
+       * Жалоба отправляется на сервер, и ответ сервера — правда о том, что
+       * произошло. Раньше тост «отправлена» показывался сразу, до запроса, а
+       * повторная жалоба того же человека падала с 409 — и человек думал, что
+       * жалоба ушла в панель, хотя её там не было.
+       *
+       * После жалобы метка скрывается у пожаловавшегося (S.hiddenHazards):
+       * человек сказал, что опасности нет, — показывать её ему дальше значит
+       * спорить с ним. Модератор видит жалобу в панели и решает сам.
+       */
+      const done = (text, kind) => {
+        closeModal('modal-hazard-detail');
+        toast(text, { icon: kind === 'warn' ? 'warn' : 'shield', kind });
+      };
+      if (!hz.serverId || !API || !API.reportHazard) {
+        S.reports++;
+        hideHazardFromMe(hz);
+        done('Жалоба отправлена на модерацию', 'ok');
+        return;
       }
+      API.reportHazard(hz.serverId, reason)
+        .then(() => { S.reports++; hideHazardFromMe(hz); done('Жалоба отправлена на модерацию', 'ok'); })
+        .catch(err => {
+          const status = err && err.status;
+          if (status === 409) {
+            // уже жаловались: не обманываем «отправлено», а говорим как есть
+            hideHazardFromMe(hz);
+            done('Вы уже жаловались на эту метку — её посмотрит модератор', 'warn');
+            return;
+          }
+          if (status === 404) {
+            // метку уже сняли с карты
+            hideHazardFromMe(hz);
+            loadHazards(true);
+            done('Метку уже сняли с карты', 'warn');
+            return;
+          }
+          done('Жалоба не ушла — попробуйте ещё раз', 'warn');
+        });
     }));
     /*
      * «Всё ещё актуально» у чужой метки — это подтверждение на сервере, а не
@@ -2092,6 +2177,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     threads: [],          // список диалогов
     groups: [],           // групповые чаты, где я состою
     hazards: [],          // общие метки опасностей (с сервера)
+    hiddenHazards: [],    // id меток, скрытых после жалобы (личный фильтр)
+    hazardsAt: 0,         // когда сервер в последний раз отдал список (0 — ещё нет)
     lastHazardsAt: 0,
     unread: 0,
     lastNearbyAt: 0,
