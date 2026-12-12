@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.17';
+  const BUILD = '2026-12-13.18';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -2718,6 +2718,79 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }));
   })();
 
+  /* ---------- «Позвать друзей»: поделиться приложением ---------- */
+  /*
+   * Зачем отдельное окно, если можно было бы «просто скопировать ссылку».
+   * Зовут обычно из мессенджера, а не из буфера обмена: на телефоне работает
+   * нативное «Поделиться» (там сразу WhatsApp, Telegram, СМС), на компьютере
+   * его нет — там остаётся копирование. Отправляем ОДНУ И ТУ ЖЕ ссылку и
+   * никогда не подставляем в неё ник или питомца: приглашение не должно
+   * раскрывать, кто именно его отправил, — иначе ссылка, пересланная дальше,
+   * становится утечкой.
+   *
+   * Функция живёт на уровне модуля, а не внутри блока кабинета: её же зовёт
+   * пустой список переписок через window.TailApp.
+   */
+  function inviteAppLink() {
+    // ?from=share — только метка «пришли по ссылке»: никого не идентифицирует,
+    // но по ней можно понять в метриках, что приглашения работают
+    return location.origin + location.pathname + '?from=share';
+  }
+  /** Копирование с фолбэком: Clipboard API есть не везде и не всегда разрешён. */
+  async function copyPlain(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch { /* ниже — старый способ */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const done = document.execCommand('copy');
+      ta.remove();
+      return done;
+    } catch { return false; }
+  }
+  function openInviteApp() {
+    const link = inviteAppLink();
+    const field = $('#inv-app-link');
+    if (field) field.value = link;
+    const btn = $('#btn-invite-app-share');
+    // «Поделиться» есть не везде: на компьютере и в старых браузерах его нет —
+    // тогда кнопка просто не показывается, остаётся копирование
+    if (btn) btn.classList.toggle('hidden', typeof navigator.share !== 'function');
+    closeModal('modal-account');
+    openModal('modal-invite-app');
+  }
+  $('#acc-invite').addEventListener('click', openInviteApp);
+  $('#btn-invite-app-share').addEventListener('click', async () => {
+    const link = inviteAppLink();
+    try {
+      await navigator.share({
+        title: 'Хвост Рядом',
+        text: 'Приложение для собачников: видно, кто гуляет рядом, и можно договориться о прогулке.',
+        url: link,
+      });
+    } catch (err) {
+      // человек закрыл системное окно — это не ошибка, молчим
+      if (err && err.name === 'AbortError') return;
+      const ok = await copyPlain(link);
+      toast(ok ? 'Ссылка скопирована' : 'Скопируйте ссылку из поля выше', { icon: 'send', kind: ok ? 'ok' : 'warn', stack: '#toast-stack-nearby' });
+    }
+  });
+  $('#btn-invite-app-copy').addEventListener('click', async () => {
+    const link = $('#inv-app-link').value || inviteAppLink();
+    const ok = await copyPlain(link);
+    toast(ok ? 'Ссылка скопирована — отправьте её друзьям' : 'Выделите ссылку в поле и скопируйте', { icon: 'send', kind: ok ? 'ok' : 'warn', stack: '#toast-stack-nearby' });
+  });
+
+
   /* ================= переписки ================= */
   /*
    * Сами переписки и общий чат живут в js/chat.js: в app.js остались только
@@ -3166,7 +3239,12 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     });
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', () => {
-        if (document.querySelector('#modal-chat.on')) keepInView();
+        if (document.querySelector('#modal-chat.on')) {
+          // сначала пересчитываем высоту карточки (--vvh/--kb-extra), потом
+          // прокручиваем ленту: иначе прокрутка упирается в старый размер
+          if (typeof window.TailApp === 'object' && window.TailApp.__syncViewport) window.TailApp.__syncViewport();
+          keepInView();
+        }
       });
     }
     // лента должна оставаться у последнего сообщения и при смене размера карточки
@@ -3237,20 +3315,46 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (resetBtn) resetBtn.classList.toggle('hidden', !(shared && shared !== title));
   }
 
-  $('#group-rename-save').addEventListener('click', () => {
+  $('#group-rename-save').addEventListener('click', async () => {
     const ct = chatState().chatThread;
     if (!ct || !ct.groupId) return;
     const title = $('#group-rename-input').value.trim();
     if (!title) { toast('Введите название группы', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); $('#group-rename-input').focus(); return; }
-    const g = relay.groups.find(x => Number(x.id) === Number(ct.groupId));
-    const isOwner = !!(g && g.owner);
     const btn = $('#group-rename-save');
     btn.disabled = true;
+    /*
+     * Создатель ли я — спрашиваем у сервера, а не у локального списка.
+     *
+     * Здесь был настоящий баг: признак «создатель» брался из relay.groups, а
+     * этот список приходит асинхронно. Если нажать «Сохранить» сразу после
+     * входа (или в только что созданной группе, когда список ещё не обновился),
+     * группы там не было — isOwner становился false, и запрос уходил с
+     * personal: true. Сервер честно сохранял ЛИЧНОЕ название: у автора чат
+     * переименовывался, у остальных — нет. Ровно то, что видел владелец.
+     */
+    let isOwner = false;
+    try {
+      const res = await API.group(ct.groupId);
+      isOwner = !!(res && res.group && res.group.owner);
+      if (res && res.group) {
+        const mine = relay.groups.find(x => Number(x.id) === Number(ct.groupId));
+        if (mine) { mine.title = res.group.title; mine.owner = isOwner; }
+      }
+    } catch (err) {
+      toast(err.message || 'Не удалось проверить права на группу', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
+      btn.disabled = false;
+      return;
+    }
+    const g = relay.groups.find(x => Number(x.id) === Number(ct.groupId));
     API.renameGroup(ct.groupId, title, { personal: !isOwner })
       .then((res) => {
         // у создателя меняется общее название, у участника — личное
         const shared = isOwner ? title : (g && g.title_shared) || (res && res.title_shared) || '';
         applyGroupTitle(title, shared);
+        // в локальном списке обновляем сразу: иначе повторное сохранение
+        // (или шапка после закрытия окна) покажет старое название
+        if (g) { g.title = title; g.title_shared = shared || g.title_shared; g.my_title = isOwner ? (g.my_title || null) : title; }
+        // перечитываем и общее название, и свой список: сервер — источник правды
         fetchThreads();
         toast(isOwner ? 'Название группы обновлено у всех' : 'Своё название сохранено — его видите только вы', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' });
       })
@@ -4214,10 +4318,27 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const kb = Math.max(0, layoutH - h - top);
     return { h, top, kb };
   }
+  /*
+   * Запас под панель браузера над клавиатурой.
+   *
+   * В Safari/iOS над клавиатурой висит accessory-панель (‹ › «Готово»), в
+   * visualViewport она не входит, но лежит поверх страницы — и закрывала поле
+   * ввода чата. На телефоне забираем под неё место (лента станет чуть короче,
+   * это незаметно), на десктопе запас не нужен.
+   */
+  const TOUCH_UI = (() => {
+    try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return false; }
+  })();
+  function keyboardExtra(kbOpen) {
+    if (!kbOpen) return 0;
+    return TOUCH_UI ? 56 : 10;
+  }
   function applyViewport() {
     const m = viewportMetrics();
     if (!m) return false;
     const root = document.documentElement;
+    // клавиатура открыта — оставляем место под панель браузера (см. комментарий выше)
+    root.style.setProperty('--kb-extra', keyboardExtra(m.kb > 40) + 'px');
     // масштаб вернулся к 1 — снимаем страховочное сужение каркаса
     if (root.style.getPropertyValue('--vvw')) {
       root.style.setProperty('--vvw', '');
@@ -4449,6 +4570,18 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       } catch (e) {}
       if (gid) waitForOwner().then(() => openGroupThread(gid));
     }
+    /*
+     * Пришли по ссылке «Позвать друзей» (?from=share). Метку из адреса убираем
+     * сразу: она не должна оставаться в истории и в закладках. Ничего не
+     * показываем — человек просто попадает в приложение, куда его и звали.
+     */
+    if (new URLSearchParams(location.search).get('from') === 'share') {
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('from');
+        history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+      } catch (e) {}
+    }
     if (new URLSearchParams(location.search).get('open') === 'alerts') {
       try {
         const clean = new URL(location.href);
@@ -4573,6 +4706,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     openAccount, openChatPanel, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, openInvite, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
     // модалки и экраны
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
+    // пересчёт видимой высоты (--vvh/--kb-extra): нужен чату при клавиатуре
+    __syncViewport: () => syncViewportHeight(),
+    // «Позвать друзей»: одно окно для кабинета и пустого списка переписок
+    openInviteApp,
     // экран сброса пароля: нужен и тестам, и вызову по ?reset=
     openResetScreen,
     // утилиты

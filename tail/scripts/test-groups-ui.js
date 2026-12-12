@@ -237,7 +237,30 @@ async function register(nick, pet) {
     ok(/У площадки у пруда/.test(q('#group-title-h').textContent), 'название группы меняется формой', q('#group-title-h').textContent);
     const seenByBoris = (await api('GET', '/groups', undefined, boris.cookie)).data.groups[0];
     ok(seenByBoris.title === 'У площадки у пруда', 'новое название видно другому участнику', seenByBoris.title);
+    ok(seenByBoris.title_shared === 'У площадки у пруда', 'и это общее название, а не личное', seenByBoris.title_shared);
+    ok(!seenByBoris.my_title, 'у участника не появилось личное название — мы меняли не для себя', seenByBoris.my_title);
     ok(q('#group-rename-reset').classList.contains('hidden'), 'у создателя нет «вернуть общее название» (он его и задаёт)');
+
+    /*
+     * 5.1 Возврат к багу владельца: «название поменялось только у меня».
+     *
+     * Причина была в том, что «создатель ли я» интерфейс брал из локального
+     * списка групп, который приходит асинхронно. Если нажать «Сохранить» до
+     * его загрузки, isOwner становился false и запрос уходил с personal:true —
+     * сервер сохранял ЛИЧНОЕ название. Воспроизводим ровно это: чистим
+     * локальный список, жмём «Сохранить» и смотрим на сервер глазами Бориса.
+     */
+    q('#btn-chat-members').click();
+    await wait(600);
+    const savedGroups = A.relay.groups;
+    A.relay.groups = [];                       // как будто список ещё не пришёл
+    q('#group-rename-input').value = 'Пруд и площадка';
+    q('#group-rename-save').click();
+    for (let i = 0; i < 40 && !/Пруд и площадка/.test(q('#group-title-h').textContent); i += 1) await wait(100);
+    A.relay.groups = savedGroups;
+    const afterCold = (await api('GET', '/groups', undefined, boris.cookie)).data.groups[0];
+    ok(afterCold.title === 'Пруд и площадка', 'даже без загруженного списка название меняется для всех', afterCold.title);
+    ok(!afterCold.my_title, 'и не превращается в личное', afterCold.my_title);
 
     // 6. меню чата группы: без адресной жалобы и блокировки
     q('[data-close="modal-group"]').click();
@@ -340,7 +363,7 @@ async function register(nick, pet) {
     A.openThreads();
     await wait(800);
     ok(qq('#thread-list [data-group]').length === 1, 'группа есть в списке переписок', qq('#thread-list [data-group]').length);
-    ok(/У площадки|Новое имя/.test(q('#thread-list').textContent), 'в списке её название', q('#thread-list [data-group]') && q('#thread-list [data-group]').textContent.trim().slice(0, 40));
+    ok(/У площадки|Новое имя|Пруд и площадка/.test(q('#thread-list').textContent), 'в списке её название', q('#thread-list [data-group]') && q('#thread-list [data-group]').textContent.trim().slice(0, 40));
 
     // 8. участник-не-создатель: тех же кнопок нет
     const dom3 = new JSDOM(html, {
@@ -460,7 +483,7 @@ async function register(nick, pet) {
     A.openInvite(token);
     await wait(900);
     ok(q('#modal-invite').classList.contains('on'), 'экран вступления открылся');
-    ok(/У площадки|Новое имя/.test(q('#invite-title').textContent), 'в заголовке название группы', q('#invite-title').textContent);
+    ok(/У площадки|Новое имя|Пруд и площадка/.test(q('#invite-title').textContent), 'в заголовке название группы', q('#invite-title').textContent);
     ok(qq('#invite-body .inv-ava').length >= 1, 'видно, кто уже в группе', qq('#invite-body .inv-ava').length);
     ok(q('#invite-join').disabled === false, 'кнопка «Вступить» доступна');
 
@@ -482,6 +505,40 @@ async function register(nick, pet) {
     await wait(700);
     ok(/не работает|недействительна|отозвана/i.test(q('#invite-title').textContent + q('#invite-body').textContent), 'экран честно говорит, что ссылка больше не работает',
       q('#invite-title').textContent + ' / ' + q('#invite-body').textContent.slice(0, 80));
+
+    /*
+     * 9. «Позвать друзей»: приложение делятся не только группой, но и собой.
+     * Ссылка не должна нести никаких данных о том, кто её отправил, а окно
+     * должно работать и из кабинета, и из пустого списка переписок.
+     */
+    A.closeAllModals();
+    A.openInviteApp();
+    await wait(300);
+    ok(q('#modal-invite-app').classList.contains('on'), 'окно «Позвать друзей» открывается из кабинета');
+    const invLink = q('#inv-app-link').value;
+    ok(/\?from=share$/.test(invLink), 'в поле ссылка с меткой «пришли по ссылке»', invLink);
+    ok(invLink.indexOf('anya') < 0 && invLink.indexOf('Бублик') < 0, 'в ссылке нет ника и питомца пригласившего', invLink);
+    ok(q('#btn-invite-app-share').classList.contains('hidden'), 'без navigator.share кнопка «Поделиться» не показывается');
+    ok(/только адрес приложения/.test(q('#inv-app-note').textContent), 'окно честно говорит, что в ссылке нет личных данных');
+    q('[data-close="modal-invite-app"]').click();
+    await wait(200);
+    ok(!q('#modal-invite-app').classList.contains('on'), 'окно закрывается');
+
+    // пустой список переписок тоже зовёт друзей — но не на вкладке «Группы»
+    const savedThreads = A.relay.threads;
+    const savedGroups2 = A.relay.groups;
+    A.relay.threads = [];
+    A.relay.groups = [];
+    A.openThreads();
+    await wait(400);
+    ok(!!q('#threads-invite-app'), 'в пустом списке есть кнопка «Позвать друзей в приложение»');
+    q('#threads-invite-app').click();
+    await wait(300);
+    ok(q('#modal-invite-app').classList.contains('on'), 'кнопка из пустого списка открывает то же окно');
+    q('[data-close="modal-invite-app"]').click();
+    await wait(200);
+    A.relay.threads = savedThreads;
+    A.relay.groups = savedGroups2;
 
     ok(errors.length === 0, 'ошибок JS при работе с группами нет', errors.join(' | ').slice(0, 300));
   } catch (e) {
