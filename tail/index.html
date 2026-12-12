@@ -706,8 +706,17 @@
     </div>
     <div id="group-owner-actions" class="hidden" style="margin-top:12px">
       <button class="btn-ghost wide" id="group-rename">Переименовать</button>
-      <button class="btn-ghost wide danger" id="group-delete" style="margin-top:8px">Удалить группу</button>
     </div>
+    <!-- мои настройки: тишина, скрытие, выход — у любого участника -->
+    <div class="group-self-actions" style="margin-top:12px">
+      <button class="btn-ghost wide" id="group-mute">Не беспокоить</button>
+      <button class="btn-ghost wide" id="group-hide" style="margin-top:8px">Скрыть из переписок</button>
+      <button class="btn-ghost wide danger hidden" id="group-leave" style="margin-top:8px">Выйти из группы</button>
+      <button class="btn-ghost wide danger hidden" id="group-delete" style="margin-top:8px">Удалить группу</button>
+    </div>
+    <p class="micro micro-tight" id="group-self-note" style="margin-top:10px">
+      «Не беспокоить» выключит уведомления, но значок нового сообщения останется.
+    </p>
   </div>
 </div>
 

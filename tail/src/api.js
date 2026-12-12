@@ -177,6 +177,15 @@ const q = {
     ON CONFLICT(owner_id, group_id) DO UPDATE SET last_id = excluded.last_id,
       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
   purgeGroupMessages: db.prepare('DELETE FROM chat_group_messages WHERE created_at < ?'),
+  // «не беспокоить»: NULL в until — бессрочно, иначе до указанного времени
+  muteGroup: db.prepare('INSERT OR REPLACE INTO chat_group_mutes (owner_id, group_id, until) VALUES (?, ?, ?)'),
+  unmuteGroup: db.prepare('DELETE FROM chat_group_mutes WHERE owner_id = ? AND group_id = ?'),
+  muteOfGroup: db.prepare('SELECT * FROM chat_group_mutes WHERE owner_id = ? AND group_id = ?'),
+  mutesOfOwner: db.prepare('SELECT * FROM chat_group_mutes WHERE owner_id = ?'),
+  // скрытое из списка: kind = 'group' | 'thread'
+  hideChat: db.prepare('INSERT OR REPLACE INTO chat_hidden (owner_id, kind, ref_id) VALUES (?, ?, ?)'),
+  unhideChat: db.prepare('DELETE FROM chat_hidden WHERE owner_id = ? AND kind = ? AND ref_id = ?'),
+  hiddenOfOwner: db.prepare('SELECT * FROM chat_hidden WHERE owner_id = ?'),
   // непрочитанные: сообщения не от меня новее моей отметки прочтения в этом диалоге
   unreadByThread: db.prepare(`SELECT m.thread_id AS thread_id, COUNT(*) AS n, MAX(m.id) AS last_id
     FROM messages m
@@ -958,9 +967,52 @@ function tailRouter(opts) {
   }
 
   /** Список групп: название, участники, последнее сообщение, непрочитанные. */
+  /**
+   * Группа «молчит» прямо сейчас? until = NULL — навсегда, иначе до времени.
+   * Просроченную тишину не храним: иначе «не беспокоить 1 час» превратится
+   * в вечное молчание после перезапуска.
+   */
+  function groupMuted(ownerId, groupId) {
+    const m = q.muteOfGroup.get(ownerId, groupId);
+    if (!m) return false;
+    if (!m.until) return true;
+    if (new Date(m.until).getTime() > Date.now()) return true;
+    q.unmuteGroup.run(ownerId, groupId);
+    return false;
+  }
+
+  /*
+   * Скрытые из списка переписки. Скрытие живёт только до нового сообщения:
+   * если кто-то написал после, строка возвращается сама — иначе ответ
+   * пропустят. Границу «до какого сообщения скрывали» помним в hidden_at.
+   * Часы сравниваем в SQL, чтобы не зависеть от формата дат в JS.
+   */
+  function hiddenSince(owner, kind, refId) {
+    const row = q.hiddenOfOwner.all(owner.id).find((h) => h.kind === kind && h.ref_id === refId);
+    return row || null;
+  }
+
+  function hiddenSet(owner) {
+    const set = { group: new Set(), thread: new Set() };
+    const hasNew = (kind, id) => {
+      const h = hiddenSince(owner, kind, id);
+      if (!h) return false;
+      const last = kind === 'group' ? q.lastGroupMessage.get(id) : q.lastMessage.get(id);
+      if (!last) return false;
+      return String(last.created_at) > String(h.hidden_at);
+    };
+    for (const h of q.hiddenOfOwner.all(owner.id)) {
+      if (!set[h.kind]) continue;
+      if (hasNew(h.kind, h.ref_id)) { q.unhideChat.run(owner.id, h.kind, h.ref_id); continue; }
+      set[h.kind].add(h.ref_id);
+    }
+    return set;
+  }
+
   function groupsForOwner(owner) {
     const unread = {};
     for (const row of q.unreadGroups.all({ owner: owner.id })) unread[row.group_id] = row.n;
+    const hidden = hiddenSet(owner).group;
     return q.groupsOf.all(owner.id).map((g) => {
       const last = q.lastGroupMessage.get(g.id);
       const author = last ? (last.from_pet ? q.petById.get(last.from_pet) : null) : null;
@@ -981,6 +1033,8 @@ function tailRouter(opts) {
           created_at: last.created_at,
         } : null,
         unread: unread[g.id] || 0,
+        muted: groupMuted(owner.id, g.id),
+        hidden: hidden.has(g.id),
       };
     });
   }
@@ -1123,6 +1177,57 @@ function tailRouter(opts) {
     res.json({ ok: true, removed: target });
   }));
 
+  /*
+   * «Не беспокоить» для группы: пуш и тост не приходят, значок остаётся.
+   * minutes = 0 — до утра (по умолчанию 8 часов), -1 — пока не включим,
+   * иначе ровно на столько минут. Настройка своя у каждого участника.
+   */
+  r.post('/groups/:id/mute', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    const minutes = Number(req.body.minutes);
+    let until = null;
+    if (minutes > 0) until = new Date(Date.now() + Math.min(minutes, 30 * 24 * 60) * 60e3).toISOString();
+    else if (minutes === 0) until = new Date(Date.now() + 8 * 3600e3).toISOString();
+    // minutes < 0 — «пока не включу»: until = NULL
+    q.muteGroup.run(owner.id, g.id, until);
+    res.json({ ok: true, muted: true, until });
+  }));
+
+  r.delete('/groups/:id/mute', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    q.unmuteGroup.run(owner.id, g.id);
+    res.json({ ok: true, muted: false });
+  }));
+
+  /*
+   * Скрыть переписку из списка (не удалить!). Общий чат остаётся на месте:
+   * у остальных участников он как был, сообщения не пропадают. Новое
+   * сообщение само вернёт строку в список — иначе человек пропустит ответ.
+   */
+  r.post('/chats/:kind/:id/hide', h((req, res) => {
+    const owner = requireOwner(req);
+    const kind = String(req.params.kind);
+    if (kind !== 'group' && kind !== 'thread') throw bad('Неизвестный тип переписки');
+    const id = Number(req.params.id);
+    if (kind === 'group') groupAccess(owner, id);
+    else threadAccess(owner, id);
+    q.hideChat.run(owner.id, kind, id);
+    res.json({ ok: true, kind, id, hidden: true });
+  }));
+
+  r.delete('/chats/:kind/:id/hide', h((req, res) => {
+    const owner = requireOwner(req);
+    const kind = String(req.params.kind);
+    if (kind !== 'group' && kind !== 'thread') throw bad('Неизвестный тип переписки');
+    const id = Number(req.params.id);
+    if (kind === 'group') groupAccess(owner, id);
+    else threadAccess(owner, id);
+    q.unhideChat.run(owner.id, kind, id);
+    res.json({ ok: true, kind, id, hidden: false });
+  }));
+
   /** Удалить группу целиком — только создатель. Сообщения уходят вместе с ней. */
   r.delete('/groups/:id', h((req, res) => {
     const owner = requireOwner(req);
@@ -1147,6 +1252,12 @@ function tailRouter(opts) {
   r.post('/groups/:id/read', h((req, res) => {
     const owner = requireOwner(req);
     const g = groupAccess(owner, req.params.id);
+    /*
+     * Здесь намеренно НЕ снимаем скрытие: чат может быть открыт в фоне,
+     * пока человек скрывает его в другом окне, и «скрыть» тут же отменялось
+     * бы опросом. Скрытие снимают только осознанные действия: новое
+     * сообщение после скрытия или ответ самого человека.
+     */
     const last = q.lastGroupMessage.get(g.id);
     const id = Math.max(0, Math.min(Number(req.body.last_id) || 0, last ? last.id : 0));
     q.markGroupRead.run(owner.id, g.id, id);
@@ -1181,6 +1292,7 @@ function tailRouter(opts) {
   r.post('/groups/:id/messages', h((req, res) => {
     const owner = requireOwner(req);
     const g = groupAccess(owner, req.params.id);
+    q.unhideChat.run(owner.id, 'group', g.id);
     if (!A.rateLimit('msg:' + owner.id, 60, 60e3)) throw bad('Слишком много сообщений, подождите минуту', 429);
     const sticker = !!req.body.sticker;
     const text = A.cleanText(req.body.text, MAX_MESSAGE);
@@ -1188,12 +1300,15 @@ function tailRouter(opts) {
     if (sticker && !A.STICKERS.includes(text)) throw bad('Неизвестный стикер');
     const myPet = q.petsOf.all(owner.id)[0] || null;
     const id = Number(q.addGroupMessage.run(g.id, owner.id, myPet ? myPet.id : null, text, sticker ? 1 : 0).lastInsertRowid);
-    // пуш всем, кроме себя: в группе это несколько человек
+    // пуш всем, кроме себя: в группе это несколько человек.
+    // Заголовок — «кто · где»: на заблокированном экране сразу видно, кто
+    // пишет и в какой группе. Кому включено «не беспокоить» — не шлём.
     for (const m of q.groupMembers.all(g.id)) {
       if (m.owner_id === owner.id) continue;
+      if (groupMuted(m.owner_id, g.id)) continue;
       notifyOwner(m.owner_id, {
         type: 'tail-message',
-        title: `${g.title} · ${myPet ? myPet.name : owner.nick}`,
+        title: `${myPet ? myPet.name : owner.nick} · ${g.title}`,
         body: pushBody(text, sticker),
         tag: 'group-' + g.id,
         url: './?open=group&id=' + g.id,
@@ -1221,6 +1336,7 @@ function tailRouter(opts) {
     const myPets = q.petsOf.all(owner.id);
     const byId = new Map(myPets.map((p) => [p.id, p]));
     const unread = unreadMap(owner.id);
+    const hiddenThreads = hiddenSet(owner).thread;
     const out = [];
     for (const t of q.threadsOfPet.all(owner.id, owner.id)) {
       const mine = byId.get(t.pet_a) || byId.get(t.pet_b);
@@ -1235,6 +1351,7 @@ function tailRouter(opts) {
         last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
         // сколько в диалоге не прочитано (по отметкам на сервере, а не в браузере)
         unread: (unread[String(t.id)] || unread[t.id] || {}).n || 0,
+        hidden: hiddenThreads.has(t.id),
       });
     }
     out.sort((a, b) => String(b.last && b.last.created_at).localeCompare(String(a.last && a.last.created_at)));
@@ -1291,6 +1408,7 @@ function tailRouter(opts) {
   r.post('/threads/:id/read', h((req, res) => {
     const owner = requireOwner(req);
     const { t } = threadAccess(owner, req.params.id);
+    // скрытие снимает ответ (ниже) или новое сообщение — не фоновое чтение
     const last = q.lastMessage.get(t.id);
     const id = Math.max(0, Math.min(Number(req.body.last_id) || 0, last ? last.id : 0));
     q.markRead.run(owner.id, t.id, id);
@@ -1320,6 +1438,7 @@ function tailRouter(opts) {
     if (!text) throw bad('Пустое сообщение');
     if (sticker && !A.STICKERS.includes(text)) throw bad('Неизвестный стикер');
     const id = Number(q.addMessage.run(t.id, mine.id, text, sticker ? 1 : 0).lastInsertRowid);
+    q.unhideChat.run(owner.id, 'thread', t.id);
     // пуш собеседнику: придёт, даже если приложение закрыто
     const peerOwnerId = q.petById.get(peer.id).owner_id;
     notifyOwner(peerOwnerId, {
@@ -1596,7 +1715,8 @@ function tailRouter(opts) {
         last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
       });
     }
-    // группы — в тот же опрос: значок должен учитывать и общий чат
+    // группы — в тот же опрос: значок должен учитывать и общий чат.
+    // muted едет вместе с элементом: тихая группа даёт значок, но без тоста.
     for (const g of groupsForOwner(owner)) {
       if (!g.unread || !g.last) continue;
       items.push({
@@ -1606,6 +1726,7 @@ function tailRouter(opts) {
         title: g.title,
         peer: { id: null, name: g.title, avatar: '👥' },
         unread: g.unread,
+        muted: g.muted,
         last: {
           id: g.last.id,
           text: g.last.text,

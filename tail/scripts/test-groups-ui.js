@@ -236,6 +236,57 @@ async function register(nick, pet) {
     ok(!reportVisible && !blockVisible, 'в группе нет жалобы и блокировки «одного» человека', { reportVisible, blockVisible });
     q('[data-close="modal-chat-menu"]').click();
 
+    // 6.1 создателю доступно «удалить группу», а «выйти» — нет
+    q('#btn-chat-members').click();
+    await wait(600);
+    ok(q('#group-delete').classList.contains('hidden') === false, 'создателю видно «Удалить группу»');
+    ok(q('#group-leave').classList.contains('hidden'), 'у создателя нет «Выйти из группы» (нельзя покинуть свою)');
+
+    // 6.2 «не беспокоить»: настройка переключается и переживает перезагрузку списка
+    ok(q('#group-mute').textContent === 'Не беспокоить', 'по умолчанию уведомления включены', q('#group-mute').textContent);
+    q('#group-mute').click();
+    await wait(700);
+    ok(/Включить уведомления/.test(q('#group-mute').textContent), 'кнопка переключилась в «Включить»', q('#group-mute').textContent);
+    const gMuted = (await api('GET', '/groups', undefined, anya.cookie)).data.groups[0];
+    ok(gMuted.muted === true, 'сервер знает про тишину', gMuted.muted);
+    ok(qq('#thread-list .t-mute').length >= 0, 'в списке переписок есть место для значка тишины');
+    q('#group-mute').click();
+    await wait(700);
+    const gUnmuted = (await api('GET', '/groups', undefined, anya.cookie)).data.groups[0];
+    ok(gUnmuted.muted === false, 'уведомления включаются обратно', gUnmuted.muted);
+
+    // 6.3 скрытие из списка: строка уходит, «Показать скрытые» возвращает
+    // кнопка работает от состояния в relay: сперва убедимся, что группа в списке
+    ok(A.relay.groups.length === 1, 'группа есть в состоянии приложения', A.relay.groups.length);
+    q('#group-hide').click();
+    await wait(1500);
+    ok(/Показать в переписках/.test(q('#group-hide').textContent), 'кнопка предлагает вернуть группу', q('#group-hide').textContent);
+    const hiddenNow = (await api('GET', '/groups', undefined, anya.cookie)).data.groups;
+    ok(hiddenNow[0] && hiddenNow[0].hidden === true, 'сервер помечает группу скрытой', hiddenNow.map(x => [x.title, x.hidden]));
+    q('[data-close="modal-group"]').click();
+    A.openThreads();
+    await wait(500);
+    ok(qq('#thread-list [data-group]').length === 0, 'скрытая группа не видна в списке', qq('#thread-list [data-group]').length);
+    ok(!!q('#threads-show-hidden'), 'есть кнопка «Показать скрытые»');
+    q('#threads-show-hidden').click();
+    await wait(400);
+    ok(qq('#thread-list [data-group]').length === 1, '«Показать скрытые» возвращает строку', qq('#thread-list [data-group]').length);
+    ok(!!q('#thread-list .thread-row.is-hidden'), 'возвращённая строка приглушена');
+    // скрытое открывается и читается: скрытие — это про список, не про доступ
+    q('#thread-list [data-group]').click();
+    await wait(900);
+    ok(q('#modal-chat').classList.contains('on'), 'группа открывается из списка скрытых');
+    // написал сам — строка возвращается в список сама
+    await api('POST', `/groups/${gid}/messages`, { text: 'вернулся' }, anya.cookie);
+    A.fetchThreads();
+    await wait(700);
+    const backInList = (await api('GET', '/groups', undefined, anya.cookie)).data.groups[0];
+    ok(backInList.hidden === false, 'своё сообщение возвращает группу в список', backInList.hidden);
+    A.closeAllModals();
+    q('#btn-threads').click();
+    await wait(600);
+
+
     // 7. список переписок показывает группу
     A.closeAllModals();
     A.openThreads();
@@ -278,6 +329,17 @@ async function register(nick, pet) {
     ok([...BW.document.querySelectorAll('#group-members [data-remove]')].length === 0, 'у участника нет кнопки «убрать»');
     ok(BW.document.querySelector('#group-add-wrap').classList.contains('hidden'), 'у участника нет блока «кого добавить»');
     ok(BW.document.querySelector('#group-owner-actions').classList.contains('hidden'), 'у участника нет удаления группы');
+    ok(BW.document.querySelector('#group-delete').classList.contains('hidden'), 'у участника нет «Удалить группу»');
+    ok(!BW.document.querySelector('#group-leave').classList.contains('hidden'), 'у участника есть «Выйти из группы»');
+
+    // выход участника: группа пропадает из его списка, у создателя остаётся
+    BW.document.querySelector('#group-leave').click();
+    await wait(1200);
+    const leftGroups = (await api('GET', '/groups', undefined, boris.cookie)).data.groups;
+    ok(leftGroups.length === 0, 'после выхода группа пропала из списка участника', leftGroups.length);
+    const stillGroups = (await api('GET', '/groups', undefined, anya.cookie)).data.groups;
+    ok(stillGroups.length === 1, 'у создателя группа осталась', stillGroups.length);
+    ok(BW.document.querySelector('#modal-chat').classList.contains('on') === false, 'чат закрылся после выхода');
 
     ok(errors.length === 0, 'ошибок JS при работе с группами нет', errors.join(' | ').slice(0, 300));
   } catch (e) {

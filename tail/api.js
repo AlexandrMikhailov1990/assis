@@ -43,7 +43,7 @@
       if (this.state) return this.state;
       try { this.state = JSON.parse(localStorage.getItem(DEMO_KEY)); } catch { this.state = null; }
       if (!this.state) {
-        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10 }, owner: null, accounts: [], pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [], friends: [], blockedOwners: [], pushSubs: [] };
+        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10, group: 10 }, owner: null, accounts: [], pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [], friends: [], blockedOwners: [], pushSubs: [], groups: [], groupMembers: [], groupMessages: [], groupReads: {}, groupMutes: {}, hidden: [] };
         this.save();
       }
       // старый формат (один аккаунт прямо в состоянии) — переносим в accounts
@@ -111,14 +111,35 @@
     /** Участник группы в демо-режиме: я — из своего аккаунта, остальные — соседи. */
     memberCard(id) {
       const st = this.load();
-      if (id === 'me') {
+      // владелец может приходить и как 'me', и как id своего аккаунта
+      if (id === 'me' || (st.ownerId && id === st.ownerId)) {
         const pet = this.myPets()[0] || null;
         const acc = this.accountById(st.ownerId) || {};
-        return { id: 'me', nick: acc.nick || st.owner.nick, avatar: (pet && pet.avatar) || '🐕', pet: pet ? { id: pet.id, name: pet.name, avatar: pet.avatar || '🐕' } : null, owner: true };
+        // id как у /me: интерфейс шлёт его в DELETE /groups/:id/members/:ownerId
+        return { id: st.ownerId || 'me', nick: acc.nick || st.owner.nick, avatar: (pet && pet.avatar) || '🐕', pet: pet ? { id: pet.id, name: pet.name, avatar: pet.avatar || '🐕' } : null, owner: true };
       }
       const p = this.neighbourById(id);
       if (!p) return null;
       return { id: p.id, nick: p.nick, avatar: p.pet.avatar || '🐕', pet: { id: p.pet.id, name: p.pet.name, avatar: p.pet.avatar || '🐕' } };
+    },
+    /** Группа «молчит»: minutes = 0 — до утра, -1 — пока не включу. */
+    muted(groupId) {
+      const st = this.load();
+      const until = (st.groupMutes || {})[groupId];
+      if (until === undefined) return false;
+      if (until === null) return true;
+      if (new Date(until).getTime() > Date.now()) return true;
+      delete st.groupMutes[groupId];
+      this.save();
+      return false;
+    },
+    /** Скрыта ли переписка из списка (скрытие снимается новым сообщением). */
+    hidden(kind, id, last) {
+      const st = this.load();
+      const row = (st.hidden || []).find(h => h.kind === kind && h.ref_id === id);
+      if (!row) return false;
+      if (last && String(last.created_at) > String(row.at)) return false;
+      return true;
     },
     /** Статус отношений с демо-соседом. */
     friendState(id) {
@@ -210,6 +231,7 @@
   /** Непрочитанные в демо: читаем отметки из состояния демо-«сервера». */
   function demoUnread(s, mine) {
     const reads = s.reads || {};
+    const stMe = s.ownerId || 'me';
     const out = [];
     s.threads.forEach(t => {
       if (!mine.some(p => p.id === t.pet_a || p.id === t.pet_b)) return;
@@ -223,7 +245,7 @@
     });
     // группы: общий чат тоже должен зажигать значок «новое сообщение»
     (s.groups || []).forEach((g) => {
-      if (!(s.groupMembers || []).some(m => m.group_id === g.id && m.owner_id === 'me')) return;
+      if (!(s.groupMembers || []).some(m => m.group_id === g.id && m.owner_id === stMe)) return;
       const read = (s.groupReads || {})[g.id] || 0;
       const msgs = s.groupMessages.filter(x => x.group_id === g.id && x.from_owner !== 'me' && x.id > read);
       if (!msgs.length) return;
@@ -236,6 +258,7 @@
         title: g.title,
         peer: { id: null, name: g.title, avatar: '👥' },
         unread: msgs.length,
+        muted: demo.muted(g.id),
         last: last ? {
           id: last.id,
           text: last.text,
@@ -316,7 +339,8 @@
     /* ---- групповые чаты (демо): те же правила, что на сервере ---- */
     if (route === '/groups' && method === 'GET') {
       need();
-      const groups = s.groups.filter(g => (s.groupMembers || []).some(m => m.group_id === g.id && m.owner_id === 'me'));
+      const meId = s.ownerId || 'me';
+      const groups = s.groups.filter(g => (s.groupMembers || []).some(m => m.group_id === g.id && m.owner_id === meId));
       return {
         groups: groups.map(g => {
           const members = (s.groupMembers || []).filter(m => m.group_id === g.id).map(m => demo.memberCard(m.owner_id)).filter(Boolean);
@@ -324,13 +348,15 @@
           const last = msgs.slice(-1)[0] || null;
           const read = (s.groupReads || {})[g.id] || 0;
           return {
-            id: g.id, kind: 'group', title: g.title, owner: g.owner_id === 'me', members,
+            id: g.id, kind: 'group', title: g.title, owner: g.owner_id === meId, members,
             created_at: g.created_at,
             last: last ? {
               id: last.id, text: last.text, sticker: !!last.sticker, from_owner: last.from_owner,
               from_me: last.from_owner === 'me', from_name: (demo.memberCard(last.from_owner) || {}).pet ? demo.memberCard(last.from_owner).pet.name : '', created_at: last.created_at,
             } : null,
             unread: msgs.filter(x => x.id > read && x.from_owner !== 'me').length,
+            muted: demo.muted(g.id),
+            hidden: demo.hidden('group', g.id, last),
           };
         }),
         demo: true,
@@ -344,27 +370,31 @@
       ids.forEach((id) => {
         if (demo.friendState(id) !== 'friends') throw bad('Добавить в группу можно только друзей', 403);
       });
-      const g = { id: demo.next('group'), title, owner_id: 'me', created_at: new Date().toISOString() };
+      const g = { id: demo.next('group'), title, owner_id: s.ownerId || 'me', created_at: new Date().toISOString() };
       s.groups.push(g);
-      ['me', ...new Set(ids)].forEach(id => s.groupMembers.push({ group_id: g.id, owner_id: id, joined_at: new Date().toISOString() }));
+      const myId = s.ownerId || 'me';
+      [myId, ...new Set(ids)].forEach(id => s.groupMembers.push({ group_id: g.id, owner_id: id, joined_at: new Date().toISOString() }));
       demo.save();
       return { group: { id: g.id, kind: 'group', title, owner: true, members: s.groupMembers.filter(m => m.group_id === g.id).map(m => demo.memberCard(m.owner_id)).filter(Boolean) }, demo: true };
     }
     let gm = route.match(/^\/groups\/(\d+)$/);
     if (gm && method === 'GET') {
       need();
-      const g = s.groups.find(x => x.id === Number(gm[1]) && s.groupMembers.some(m => m.group_id === x.id && m.owner_id === 'me'));
+      const meId = s.ownerId || 'me';
+      const g = s.groups.find(x => x.id === Number(gm[1]) && s.groupMembers.some(m => m.group_id === x.id && m.owner_id === meId));
       if (!g) throw bad('Группа не найдена', 404);
-      const members = s.groupMembers.filter(m => m.group_id === g.id).map(m => Object.assign(demo.memberCard(m.owner_id), { owner: m.owner_id === g.owner_id })).filter(Boolean);
-      const friends = g.owner_id !== 'me' ? [] : s.friends.filter(f => f.status === 'accepted' && !s.groupMembers.some(m => m.group_id === g.id && m.owner_id === f.with))
+      const members = s.groupMembers.filter(m => m.group_id === g.id)
+        .map(m => { const c = demo.memberCard(m.owner_id); return c ? Object.assign(c, { owner: m.owner_id === g.owner_id }) : null; })
+        .filter(Boolean);
+      const friends = g.owner_id !== meId ? [] : s.friends.filter(f => f.status === 'accepted' && !s.groupMembers.some(m => m.group_id === g.id && m.owner_id === f.with))
         .map(f => demo.memberCard(f.with)).filter(Boolean);
-      return { group: { id: g.id, kind: 'group', title: g.title, owner: g.owner_id === 'me', owner_nick: g.owner_id === 'me' ? s.owner.nick : '', members, friends, created_at: g.created_at }, demo: true };
+      return { group: { id: g.id, kind: 'group', title: g.title, owner: g.owner_id === meId, owner_nick: g.owner_id === meId ? s.owner.nick : '', members, friends, created_at: g.created_at }, demo: true };
     }
     if (gm && method === 'PATCH') {
       need();
       const g = s.groups.find(x => x.id === Number(gm[1]));
       if (!g) throw bad('Группа не найдена', 404);
-      if (g.owner_id !== 'me') throw bad('Название меняет только создатель группы', 403);
+      if (g.owner_id !== (s.ownerId || 'me')) throw bad('Название меняет только создатель группы', 403);
       g.title = clean(body.title, 40) || g.title;
       demo.save();
       return { ok: true, title: g.title, demo: true };
@@ -374,7 +404,7 @@
       need();
       const g = s.groups.find(x => x.id === Number(gm[1]));
       if (!g) throw bad('Группа не найдена', 404);
-      if (g.owner_id !== 'me') throw bad('Добавлять участников может только создатель группы', 403);
+      if (g.owner_id !== (s.ownerId || 'me')) throw bad('Добавлять участников может только создатель группы', 403);
       const ids = (Array.isArray(body.members) ? body.members : []);
       if (!ids.length) throw bad('Отметьте хотя бы одного друга');
       ids.forEach((id) => {
@@ -395,8 +425,9 @@
       const g = s.groups.find(x => x.id === Number(gm[1]));
       if (!g) throw bad('Группа не найдена', 404);
       const target = decodeURIComponent(gm[2]);
-      if (target === 'me' && g.owner_id === 'me') throw bad('Создатель не может выйти из своей группы — удалите группу целиком', 409);
-      if (target !== 'me' && g.owner_id !== 'me') throw bad('Удалять участников может только создатель группы', 403);
+      const myId = s.ownerId || 'me';
+      if (target === myId && g.owner_id === myId) throw bad('Создатель не может выйти из своей группы — удалите группу целиком', 409);
+      if (target !== myId && g.owner_id !== myId) throw bad('Удалять участников может только создатель группы', 403);
       s.groupMembers = s.groupMembers.filter(m => !(m.group_id === g.id && m.owner_id === target));
       demo.save();
       return { ok: true, removed: target, demo: true };
@@ -406,7 +437,7 @@
       need();
       const g = s.groups.find(x => x.id === Number(gm[1]));
       if (!g) throw bad('Группа не найдена', 404);
-      if (g.owner_id !== 'me') throw bad('Удалить группу может только создатель', 403);
+      if (g.owner_id !== (s.ownerId || 'me')) throw bad('Удалить группу может только создатель', 403);
       s.groups = s.groups.filter(x => x.id !== g.id);
       s.groupMembers = s.groupMembers.filter(m => m.group_id !== g.id);
       s.groupMessages = s.groupMessages.filter(x => x.group_id !== g.id);
@@ -421,6 +452,7 @@
       const lastId = msgs.length ? msgs[msgs.length - 1].id : 0;
       s.groupReads = s.groupReads || {};
       s.groupReads[id] = Math.max(s.groupReads[id] || 0, Math.min(Number(body.last_id) || 0, lastId));
+      s.hidden = (s.hidden || []).filter(h => !(h.kind === 'group' && h.ref_id === id));
       demo.save();
       return { ok: true, last_id: s.groupReads[id], demo: true };
     }
@@ -428,12 +460,15 @@
     if (gm && method === 'GET') {
       need();
       const id = Number(gm[1]);
-      const g = s.groups.find(x => x.id === id && s.groupMembers.some(m => m.group_id === x.id && m.owner_id === 'me'));
+      const meId = s.ownerId || 'me';
+      const g = s.groups.find(x => x.id === id && s.groupMembers.some(m => m.group_id === x.id && m.owner_id === meId));
       if (!g) throw bad('Группа не найдена', 404);
       const after = Number(qs.get('after')) || 0;
-      const members = s.groupMembers.filter(m => m.group_id === id).map(m => Object.assign(demo.memberCard(m.owner_id), { owner: m.owner_id === g.owner_id })).filter(Boolean);
+      const members = s.groupMembers.filter(m => m.group_id === id)
+        .map(m => { const c = demo.memberCard(m.owner_id); return c ? Object.assign(c, { owner: m.owner_id === g.owner_id }) : null; })
+        .filter(Boolean);
       return {
-        group: { id, title: g.title, owner: g.owner_id === 'me', members },
+        group: { id, title: g.title, owner: g.owner_id === meId, members },
         messages: s.groupMessages.filter(x => x.group_id === id && x.id > after).map(x => {
           const card = demo.memberCard(x.from_owner) || {};
           return {
@@ -449,15 +484,17 @@
       need();
       const id = Number(gm[1]);
       const g = s.groups.find(x => x.id === id);
-      if (!g || !s.groupMembers.some(m => m.group_id === id && m.owner_id === 'me')) throw bad('Группа не найдена', 404);
+      if (!g || !s.groupMembers.some(m => m.group_id === id && m.owner_id === (s.ownerId || 'me'))) throw bad('Группа не найдена', 404);
       const text = clean(body.text, MAX_MESSAGE);
       if (!text) throw bad('Пустое сообщение');
       if (body.sticker && !STICKERS.includes(text)) throw bad('Неизвестный стикер');
       const msg = { id: demo.next('msg'), group_id: id, from_owner: 'me', text, sticker: body.sticker ? 1 : 0, created_at: new Date().toISOString() };
       s.groupMessages.push(msg);
+      // написал сам — переписка снова нужна в списке
+      s.hidden = (s.hidden || []).filter(h => !(h.kind === 'group' && h.ref_id === id));
       demo.save();
       // в демо «друзья» отвечают в группе — чтобы чат был живым
-      const others = s.groupMembers.filter(m => m.group_id === id && m.owner_id !== 'me').map(m => m.owner_id);
+      const others = s.groupMembers.filter(m => m.group_id === id && m.owner_id !== (s.ownerId || 'me')).map(m => m.owner_id);
       if (others.length) {
         const who = others[Math.floor(Math.random() * others.length)];
         setTimeout(() => {
@@ -469,6 +506,44 @@
       }
       const me = demo.memberCard('me') || {};
       return { message: { id: msg.id, from_me: true, from_owner: 'me', author: (me.pet && me.pet.name) || 'Вы', avatar: me.avatar || '🐕', text, sticker: !!msg.sticker, created_at: msg.created_at }, demo: true };
+    }
+
+    /* ---- «не беспокоить» и скрытие из списка (демо) ---- */
+    let mm = route.match(/^\/groups\/(\d+)\/mute$/);
+    if (mm) {
+      need();
+      const id = Number(mm[1]);
+      const g = s.groups.find(x => x.id === id && s.groupMembers.some(m => m.group_id === x.id && m.owner_id === (s.ownerId || 'me')));
+      if (!g) throw bad('Группа не найдена', 404);
+      s.groupMutes = s.groupMutes || {};
+      if (method === 'POST') {
+        const minutes = Number(body.minutes);
+        let until = null;
+        if (minutes > 0) until = new Date(Date.now() + Math.min(minutes, 30 * 24 * 60) * 60e3).toISOString();
+        else if (minutes === 0) until = new Date(Date.now() + 8 * 3600e3).toISOString();
+        s.groupMutes[id] = until;
+        demo.save();
+        return { ok: true, muted: true, until, demo: true };
+      }
+      if (method === 'DELETE') {
+        delete s.groupMutes[id];
+        demo.save();
+        return { ok: true, muted: false, demo: true };
+      }
+    }
+    mm = route.match(/^\/chats\/(group|thread)\/(\d+)\/hide$/);
+    if (mm) {
+      need();
+      const kind = mm[1];
+      const id = Number(mm[2]);
+      if (kind === 'group' && !s.groups.some(x => x.id === id && s.groupMembers.some(m => m.group_id === x.id && m.owner_id === (s.ownerId || 'me')))) {
+        throw bad('Группа не найдена', 404);
+      }
+      if (kind === 'thread' && !s.threads.some(x => x.id === id)) throw bad('Диалог не найден', 404);
+      s.hidden = (s.hidden || []).filter(h => !(h.kind === kind && h.ref_id === id));
+      if (method === 'POST') s.hidden.push({ kind, ref_id: id, at: new Date().toISOString() });
+      demo.save();
+      return { ok: true, kind, id, hidden: method === 'POST', demo: true };
     }
 
     if (route === '/search' && method === 'GET') {
@@ -1111,6 +1186,12 @@
     groupMessages: (id, after) => call('GET', `/groups/${id}/messages${after ? '?after=' + after : ''}`),
     sendGroup: (id, text, sticker) => call('POST', `/groups/${id}/messages`, { text, sticker: !!sticker }),
     markGroupRead: (id, lastId) => call('POST', `/groups/${id}/read`, { last_id: lastId }),
+    /* «не беспокоить»: minutes = 0 — до утра, -1 — пока не включу */
+    muteGroup: (id, minutes) => call('POST', `/groups/${id}/mute`, { minutes }),
+    unmuteGroup: id => call('DELETE', `/groups/${id}/mute`),
+    /* скрыть переписку из списка (не удалить): group | thread */
+    hideChat: (kind, id) => call('POST', `/chats/${kind}/${id}/hide`),
+    unhideChat: (kind, id) => call('DELETE', `/chats/${kind}/${id}/hide`),
     inbox: () => call('GET', '/inbox'),
     /* уведомления кабинета: рассылки, которые человек ещё не прочитал/удалил */
     notifications: (limit) => call('GET', '/notifications' + (limit ? '?limit=' + limit : '')),
