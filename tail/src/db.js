@@ -247,6 +247,24 @@ CREATE TABLE IF NOT EXISTS chat_group_mutes (
   PRIMARY KEY (owner_id, group_id)
 );
 
+/*
+ * Ссылка-приглашение в группу. Правило «состав меняет только создатель»
+ * остаётся: приглашение выдаёт и отзывает он же. Даёт оно ровно одно —
+ * право вступить самому, и только пока не истекло (expires_at).
+ * Токен — 32 шестнадцатеричных символа, в базе лежит только хэш: утечка
+ * дампа не даёт войти в чужие группы.
+ */
+CREATE TABLE IF NOT EXISTS chat_invites (
+  token_hash TEXT PRIMARY KEY,
+  group_id   INTEGER NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+  created_by INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL,
+  max_uses   INTEGER NOT NULL DEFAULT 20,
+  uses       INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS chat_invites_group ON chat_invites(group_id);
+
 -- скрытые из списка группы и диалоги: переписка остаётся, пропадает из
 -- «Переписок». Вернуть можно в любой момент (кнопка «Показать скрытые»).
 CREATE TABLE IF NOT EXISTS chat_hidden (

@@ -30,6 +30,7 @@
  * «неверный пароль».
  */
 const express = require('express');
+const crypto = require('crypto');
 const { db } = require('./db');
 const A = require('./auth');
 const { createPush, pushText } = require('./push');
@@ -189,6 +190,14 @@ const q = {
   unmuteGroup: db.prepare('DELETE FROM chat_group_mutes WHERE owner_id = ? AND group_id = ?'),
   muteOfGroup: db.prepare('SELECT * FROM chat_group_mutes WHERE owner_id = ? AND group_id = ?'),
   mutesOfOwner: db.prepare('SELECT * FROM chat_group_mutes WHERE owner_id = ?'),
+  // приглашения: в базе только хэш токена и срок жизни
+  createInvite: db.prepare(`INSERT INTO chat_invites (token_hash, group_id, created_by, expires_at, max_uses)
+    VALUES (?, ?, ?, ?, ?)`),
+  inviteByHash: db.prepare('SELECT * FROM chat_invites WHERE token_hash = ?'),
+  invitesOfGroup: db.prepare('SELECT * FROM chat_invites WHERE group_id = ? ORDER BY created_at'),
+  bumpInviteUse: db.prepare('UPDATE chat_invites SET uses = uses + 1 WHERE token_hash = ?'),
+  dropInvitesOfGroup: db.prepare('DELETE FROM chat_invites WHERE group_id = ?'),
+  purgeInvites: db.prepare('DELETE FROM chat_invites WHERE expires_at < ?'),
   // скрытое из списка: kind = 'group' | 'thread'
   hideChat: db.prepare('INSERT OR REPLACE INTO chat_hidden (owner_id, kind, ref_id) VALUES (?, ?, ?)'),
   unhideChat: db.prepare('DELETE FROM chat_hidden WHERE owner_id = ? AND kind = ? AND ref_id = ?'),
@@ -623,6 +632,8 @@ function tailRouter(opts) {
       q.purgeMessages.run(cutoff);
       // в группах то же правило: сообщения живут 90 дней
       q.purgeGroupMessages.run(cutoff);
+      // приглашения с истёкшим сроком не нужны: ими всё равно не войти
+      q.purgeInvites.run(new Date().toISOString());
       // уведомления в кабинете живут как сообщения: 90 дней, даже если их не читали
       q.purgeAlerts.run(cutoff);
       q.purgeSessions.run();
@@ -963,6 +974,33 @@ function tailRouter(opts) {
     return g;
   }
 
+  /*
+   * Приглашения. Токен показываем один раз (при создании), в базе — sha256.
+   * Ссылка НЕ обходит правило «состав меняет создатель»: она лишь позволяет
+   * человеку вступить самому, пока создатель её не отозвал и не истёк срок.
+   * Поэтому вступать может любой, кто получил ссылку, — включая тех, кто
+   * создателю не друг: это и есть смысл ссылки (соседи, площадка).
+   */
+  function inviteHash(token) {
+    return crypto.createHash('sha256').update(String(token)).digest('hex');
+  }
+
+  function inviteLink(token) {
+    return './?join=' + token;
+  }
+
+  function invitesForGroup(g, owner) {
+    if (g.owner_id !== owner.id) return [];
+    return q.invitesOfGroup.all(g.id).map((i) => ({
+      created_at: i.created_at,
+      expires_at: i.expires_at,
+      uses: i.uses,
+      max_uses: i.max_uses,
+      alive: new Date(i.expires_at).getTime() > Date.now() && i.uses < i.max_uses,
+      // сам токен не хранится: показать ссылку можно только в момент создания
+    }));
+  }
+
   /** Участники с флагом «создатель» — по ним интерфейс рисует состав. */
   function groupMemberList(g) {
     return q.groupMembers.all(g.id)
@@ -1107,6 +1145,7 @@ function tailRouter(opts) {
       group: {
         id: g.id,
         kind: 'group',
+        invites: invitesForGroup(g, owner),
         title: g.title,
         owner: isOwner,
         owner_nick: (q.ownerById.get(g.owner_id) || {}).nick || '',
@@ -1235,6 +1274,82 @@ function tailRouter(opts) {
     res.json({ ok: true, kind, id, hidden: false });
   }));
 
+  /*
+   * Ссылка-приглашение. Создатель получает её один раз (токен в базе не
+   * хранится), срок — сутки по умолчанию, входов — до 20.
+   */
+  r.post('/groups/:id/invite', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    if (g.owner_id !== owner.id) throw bad('Приглашение создаёт только создатель группы', 403);
+    if (!A.rateLimit('invite:' + owner.id, 20, 3600e3)) throw bad('Слишком много приглашений за час', 429);
+    const hours = Math.min(Math.max(Number(req.body.hours) || 24, 1), 24 * 14);
+    const expires = new Date(Date.now() + hours * 3600e3).toISOString();
+    const token = crypto.randomBytes(16).toString('hex');
+    q.createInvite.run(inviteHash(token), g.id, owner.id, expires, 20);
+    res.status(201).json({
+      invite: { token, link: inviteLink(token), expires_at: expires, max_uses: 20 },
+    });
+  }));
+
+  /** Отозвать все приглашения группы — старые ссылки перестают работать. */
+  r.delete('/groups/:id/invite', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    if (g.owner_id !== owner.id) throw bad('Отозвать приглашения может только создатель', 403);
+    q.dropInvitesOfGroup.run(g.id);
+    res.json({ ok: true });
+  }));
+
+  /**
+   * Что даёт ссылка — до вступления. Отвечаем без сессии: человек мог открыть
+   * ссылку до входа, и ему нужно увидеть, куда его зовут.
+   */
+  r.get('/invites/:token', h((req, res) => {
+    const inv = q.inviteByHash.get(inviteHash(req.params.token));
+    if (!inv) throw bad('Ссылка недействительна или отозвана', 404);
+    const g = q.groupById.get(inv.group_id);
+    if (!g) throw bad('Группы больше нет', 404);
+    const expired = new Date(inv.expires_at).getTime() < Date.now();
+    const used = inv.uses >= inv.max_uses;
+    const members = groupMemberList(g);
+    res.json({
+      group: { id: g.id, title: g.title, members: members.length, member_list: members.slice(0, 6).map((m) => ({ nick: m.nick, avatar: m.avatar })) },
+      owner_nick: (q.ownerById.get(g.owner_id) || {}).nick || '',
+      expired,
+      used_up: used,
+      usable: !expired && !used,
+      expires_at: inv.expires_at,
+    });
+  }));
+
+  /** Вступить по ссылке: сам, без добавления в друзья. */
+  r.post('/invites/:token/join', h((req, res) => {
+    const owner = requireOwner(req);
+    const hash = inviteHash(req.params.token);
+    const inv = q.inviteByHash.get(hash);
+    if (!inv) throw bad('Ссылка недействительна или отозвана', 404);
+    if (new Date(inv.expires_at).getTime() < Date.now()) throw bad('Срок действия ссылки истёк', 410);
+    const g = q.groupById.get(inv.group_id);
+    if (!g) throw bad('Группы больше нет', 404);
+    if (q.isGroupMember.get(g.id, owner.id)) return res.json({ ok: true, group: { id: g.id, title: g.title }, already: true });
+    if (inv.uses >= inv.max_uses) throw bad('По этой ссылке уже вступили — попросите новую', 410);
+    if (q.groupMembers.all(g.id).length >= 21) throw bad('В группе уже 21 участник — больше нельзя', 409);
+    q.addGroupMember.run(g.id, owner.id);
+    q.bumpInviteUse.run(hash);
+    // создателю приятно знать, кто пришёл по его ссылке
+    notifyOwner(g.owner_id, {
+      type: 'tail-message',
+      title: `Группа «${g.title}»`,
+      body: `${owner.nick} присоединился по вашей ссылке`,
+      tag: 'group-' + g.id,
+      url: './?open=group&id=' + g.id,
+      thread_id: null,
+      group_id: g.id,
+    });
+    res.status(201).json({ ok: true, group: { id: g.id, title: g.title } });
+  }));
+
   /** Удалить группу целиком — только создатель. Сообщения уходят вместе с ней. */
   r.delete('/groups/:id', h((req, res) => {
     const owner = requireOwner(req);
@@ -1242,6 +1357,7 @@ function tailRouter(opts) {
     if (g.owner_id !== owner.id) throw bad('Удалить группу может только создатель', 403);
     const members = q.groupMembers.all(g.id).map((m) => m.owner_id).filter((id) => id !== owner.id);
     q.dropGroupMessages.run(g.id);
+    q.dropInvitesOfGroup.run(g.id);
     q.deleteGroup.run(g.id);
     for (const id of members) {
       notifyOwner(id, {

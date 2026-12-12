@@ -97,7 +97,7 @@ async function register(nick, pet) {
 
     const anya = await register('anya', 'Бублик');
     const boris = await register('boris', 'Тофу');
-    await register('vera', 'Рекс');
+    const vera = await register('vera', 'Рекс');
     // друзья: Аня ↔ Борис (взаимная заявка сразу делает друзьями)
     await api('POST', '/friends', { nick: 'boris' }, anya.cookie);
     const befriend = await api('POST', '/friends', { nick: 'anya' }, boris.cookie);
@@ -325,7 +325,8 @@ async function register(nick, pet) {
     BW.document.querySelector('#btn-chat-members').click();
     await wait(700);
     const body = BW.document.querySelector('#group-members').textContent;
-    ok(/Группу создал/.test(BW.document.querySelector('#group-owner-note').textContent), 'участник видит, кто создатель', BW.document.querySelector('#group-owner-note').textContent);
+    ok(/Группу создал/.test(BW.document.querySelector('#group-owner-note').textContent), 'участник видит, кто создатель',
+      { note: BW.document.querySelector('#group-owner-note').textContent, gid, groups: (await api('GET', '/groups', undefined, boris.cookie)).data.groups.map(g => g.id) });
     ok([...BW.document.querySelectorAll('#group-members [data-remove]')].length === 0, 'у участника нет кнопки «убрать»');
     ok(BW.document.querySelector('#group-add-wrap').classList.contains('hidden'), 'у участника нет блока «кого добавить»');
     ok(BW.document.querySelector('#group-owner-actions').classList.contains('hidden'), 'у участника нет удаления группы');
@@ -379,6 +380,42 @@ async function register(nick, pet) {
       await wait(900);
     }
     ok(!q('#chat-history-more'), 'у начала переписки кнопка пропадает (больше нечего грузить)');
+
+    /*
+     * Приглашение по ссылке: создатель выдаёт её, третий человек (не друг)
+     * вступает и видит чат. Проверяем и серверную часть, и экран вступления.
+     */
+    const inv = await api('POST', `/groups/${gid}/invite`, { hours: 2 }, anya.cookie);
+    ok(inv.status === 201 && !!inv.data.invite.token, 'создатель получает ссылку-приглашение', inv.status);
+    const token = inv.data.invite.token;
+    ok(inv.data.invite.link.indexOf('?join=' + token) > 0, 'ссылка ведёт на ?join=<токен>', inv.data.invite.link);
+
+    // экран вступления открывается и показывает, куда зовут
+    A.openInvite(token);
+    await wait(900);
+    ok(q('#modal-invite').classList.contains('on'), 'экран вступления открылся');
+    ok(/У площадки|Новое имя/.test(q('#invite-title').textContent), 'в заголовке название группы', q('#invite-title').textContent);
+    ok(qq('#invite-body .inv-ava').length >= 1, 'видно, кто уже в группе', qq('#invite-body .inv-ava').length);
+    ok(q('#invite-join').disabled === false, 'кнопка «Вступить» доступна');
+
+    // третий человек: вошёл, но не друг создателя
+    const veraRes = await api('POST', '/auth/login', { nick: 'vera', password: 'пароль12345' });
+    ok(veraRes.status === 200, 'Вера вошла', veraRes.status);
+    const vInfo = await api('GET', `/invites/${token}`, undefined, vera.cookie);
+    ok(vInfo.status === 200 && vInfo.data.usable === true, 'ссылка рабочая для постороннего', vInfo.status);
+    const vJoin = await api('POST', `/invites/${token}/join`, {}, vera.cookie);
+    ok(vJoin.status === 201, 'не-друг вступает по ссылке', vJoin.status + ' ' + JSON.stringify(vJoin.data));
+    const vGroups = await api('GET', '/groups', undefined, vera.cookie);
+    ok(vGroups.data.groups.length === 1 && vGroups.data.groups[0].id === gid, 'вступивший видит группу у себя', vGroups.data.groups.length);
+
+    // создатель отзывает ссылку — старая перестаёт работать
+    await api('DELETE', `/groups/${gid}/invite`, undefined, anya.cookie);
+    const dead = await api('GET', `/invites/${token}`, undefined, vera.cookie);
+    ok(dead.status === 404, 'отозванная ссылка не открывается', dead.status);
+    A.openInvite(token);
+    await wait(700);
+    ok(/не работает|недействительна|отозвана/i.test(q('#invite-title').textContent + q('#invite-body').textContent), 'экран честно говорит, что ссылка больше не работает',
+      q('#invite-title').textContent + ' / ' + q('#invite-body').textContent.slice(0, 80));
 
     ok(errors.length === 0, 'ошибок JS при работе с группами нет', errors.join(' | ').slice(0, 300));
   } catch (e) {

@@ -43,7 +43,7 @@
       if (this.state) return this.state;
       try { this.state = JSON.parse(localStorage.getItem(DEMO_KEY)); } catch { this.state = null; }
       if (!this.state) {
-        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10, group: 10 }, owner: null, accounts: [], pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [], friends: [], blockedOwners: [], pushSubs: [], groups: [], groupMembers: [], groupMessages: [], groupReads: {}, groupMutes: {}, hidden: [] };
+        this.state = { seq: { pet: 100, thread: 100, msg: 1000, owner: 10, group: 10 }, owner: null, accounts: [], pets: [], presence: [], threads: [], messages: [], reports: [], blocks: [], friends: [], blockedOwners: [], pushSubs: [], groups: [], groupMembers: [], groupMessages: [], groupReads: {}, groupMutes: {}, hidden: [], invites: {} };
         this.save();
       }
       // старый формат (один аккаунт прямо в состоянии) — переносим в accounts
@@ -388,7 +388,10 @@
         .filter(Boolean);
       const friends = g.owner_id !== meId ? [] : s.friends.filter(f => f.status === 'accepted' && !s.groupMembers.some(m => m.group_id === g.id && m.owner_id === f.with))
         .map(f => demo.memberCard(f.with)).filter(Boolean);
-      return { group: { id: g.id, kind: 'group', title: g.title, owner: g.owner_id === meId, owner_nick: g.owner_id === meId ? s.owner.nick : '', members, friends, created_at: g.created_at }, demo: true };
+      const invites = g.owner_id !== meId ? [] : Object.values(s.invites || {})
+        .filter(i => i.group_id === g.id)
+        .map(i => ({ created_at: i.created_at || i.expires_at, expires_at: i.expires_at, uses: i.uses, max_uses: i.max_uses, alive: new Date(i.expires_at).getTime() > Date.now() && i.uses < i.max_uses }));
+      return { group: { id: g.id, kind: 'group', title: g.title, owner: g.owner_id === meId, owner_nick: g.owner_id === meId ? s.owner.nick : '', members, friends, invites, created_at: g.created_at }, demo: true };
     }
     if (gm && method === 'PATCH') {
       need();
@@ -522,6 +525,70 @@
       }
       const me = demo.memberCard('me') || {};
       return { message: { id: msg.id, from_me: true, from_owner: 'me', author: (me.pet && me.pet.name) || 'Вы', avatar: me.avatar || '🐕', text, sticker: !!msg.sticker, created_at: msg.created_at }, demo: true };
+    }
+
+    /* ---- приглашения в группу (демо): те же правила, что на сервере ---- */
+    let inv = route.match(/^\/groups\/(\d+)\/invite$/);
+    if (inv) {
+      need();
+      const gid = Number(inv[1]);
+      const g = s.groups.find(x => x.id === gid);
+      if (!g) throw bad('Группа не найдена', 404);
+      if (g.owner_id !== (s.ownerId || 'me')) throw bad('Приглашение создаёт только создатель группы', 403);
+      s.invites = s.invites || {};
+      if (method === 'POST') {
+        const hours = Math.min(Math.max(Number(body.hours) || 24, 1), 24 * 14);
+        const token = Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10)
+          + Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10);
+        s.invites[token] = {
+          group_id: gid, created_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + hours * 3600e3).toISOString(), uses: 0, max_uses: 20,
+        };
+        demo.save();
+        return { invite: { token, link: './?join=' + token, expires_at: s.invites[token].expires_at, max_uses: 20 }, demo: true };
+      }
+      if (method === 'DELETE') {
+        Object.keys(s.invites).forEach((t) => { if (s.invites[t].group_id === gid) delete s.invites[t]; });
+        demo.save();
+        return { ok: true, demo: true };
+      }
+    }
+    inv = route.match(/^\/invites\/([0-9a-f]+)$/);
+    if (inv && method === 'GET') {
+      const info = (s.invites || {})[inv[1]];
+      if (!info) throw bad('Ссылка недействительна или отозвана', 404);
+      const g = s.groups.find(x => x.id === info.group_id);
+      if (!g) throw bad('Группы больше нет', 404);
+      const members = s.groupMembers.filter(m => m.group_id === g.id).map(m => demo.memberCard(m.owner_id)).filter(Boolean);
+      const expired = new Date(info.expires_at).getTime() < Date.now();
+      return {
+        group: { id: g.id, title: g.title, members: members.length, member_list: members.slice(0, 6).map(m => ({ nick: m.nick, avatar: m.avatar })) },
+        owner_nick: (demo.memberCard(g.owner_id) || {}).nick || '',
+        expired,
+        used_up: info.uses >= info.max_uses,
+        usable: !expired && info.uses < info.max_uses,
+        expires_at: info.expires_at,
+        demo: true,
+      };
+    }
+    inv = route.match(/^\/invites\/([0-9a-f]+)\/join$/);
+    if (inv && method === 'POST') {
+      need();
+      const info = (s.invites || {})[inv[1]];
+      if (!info) throw bad('Ссылка недействительна или отозвана', 404);
+      if (new Date(info.expires_at).getTime() < Date.now()) throw bad('Срок действия ссылки истёк', 410);
+      const g = s.groups.find(x => x.id === info.group_id);
+      if (!g) throw bad('Группы больше нет', 404);
+      const meId = s.ownerId || 'me';
+      if (s.groupMembers.some(m => m.group_id === g.id && m.owner_id === meId)) {
+        return { ok: true, group: { id: g.id, title: g.title }, already: true, demo: true };
+      }
+      if (info.uses >= info.max_uses) throw bad('По этой ссылке уже вступили — попросите новую', 410);
+      if (s.groupMembers.filter(m => m.group_id === g.id).length >= 21) throw bad('В группе уже 21 участник — больше нельзя', 409);
+      s.groupMembers.push({ group_id: g.id, owner_id: meId, joined_at: new Date().toISOString() });
+      info.uses += 1;
+      demo.save();
+      return { ok: true, group: { id: g.id, title: g.title }, demo: true };
     }
 
     /* ---- «не беспокоить» и скрытие из списка (демо) ---- */
@@ -1232,6 +1299,11 @@
     /* «не беспокоить»: minutes = 0 — до утра, -1 — пока не включу */
     muteGroup: (id, minutes) => call('POST', `/groups/${id}/mute`, { minutes }),
     unmuteGroup: id => call('DELETE', `/groups/${id}/mute`),
+    /* ссылка-приглашение: выдаёт создатель, вступить может любой получивший */
+    createInvite: (id, hours) => call('POST', `/groups/${id}/invite`, { hours }),
+    revokeInvites: id => call('DELETE', `/groups/${id}/invite`),
+    inviteInfo: token => call('GET', `/invites/${encodeURIComponent(token)}`),
+    joinInvite: token => call('POST', `/invites/${encodeURIComponent(token)}/join`),
     /* скрыть переписку из списка (не удалить): group | thread */
     hideChat: (kind, id) => call('POST', `/chats/${kind}/${id}/hide`),
     unhideChat: (kind, id) => call('DELETE', `/chats/${kind}/${id}/hide`),

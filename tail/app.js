@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.4';
+  const BUILD = '2026-12-12.5';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -3247,6 +3247,90 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       .finally(() => { chatSending = Math.max(0, chatSending - 1); });
   }
 
+  /* ================= приглашения в группу ================= */
+
+  /*
+   * Ссылка-приглашение: создатель получает её и передаёт как удобно
+   * (мессенджер, бумажка на площадке). Вступить может и не-друг — в этом
+   * смысл; состав по-прежнему меняет только создатель.
+   * Токен в базе не хранится, поэтому ссылку показываем ровно один раз.
+   */
+  function createGroupInvite() {
+    if (!chatThread || !chatThread.groupId) return;
+    const gid = chatThread.groupId;
+    API.createInvite(gid, 24).then(res => {
+      const link = location.origin + location.pathname + '?join=' + res.invite.token;
+      const box = $('#group-invite-note');
+      if (box) {
+        box.classList.add('invite-shown');
+        box.innerHTML = `Ссылка на сутки, до 20 вступлений:<br><b class="invite-link">${escapeHTML(link)}</b>`;
+      }
+      copyText(link)
+        .then(() => toast('Ссылка скопирована — отправьте её тем, кого зовёте', { icon: 'send', kind: 'ok', stack: '#toast-stack-nearby' }))
+        .catch(() => toast('Ссылка готова: скопируйте её из окна', { icon: 'send', kind: 'ok', stack: '#toast-stack-nearby' }));
+    }).catch(err => toast(err.message || 'Не удалось создать ссылку', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }
+
+  /** Копирование без падений: Clipboard API есть не везде и не всегда. */
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+    return Promise.reject(new Error('clipboard'));
+  }
+
+  /**
+   * Экран вступления по ссылке. Показываем, куда зовут, даже до входа:
+   * человек должен понимать, по какой ссылке он перешёл.
+   */
+  function openInvite(token) {
+    if (!token) return;
+    $('#invite-title').textContent = 'Приглашение в группу';
+    $('#invite-body').innerHTML = '<p class="chat-empty">Проверяем ссылку…</p>';
+    openModal('modal-invite');
+    const btn = $('#invite-join');
+    btn.disabled = true;
+    btn.textContent = 'Вступить в группу';
+    API.inviteInfo(token).then(info => {
+      const g = info.group || {};
+      const who = (info.group && info.group.member_list) || [];
+      $('#invite-title').textContent = g.title || 'Группа';
+      const avatars = who.map(m => `<span class="inv-ava" title="@${escapeHTML(m.nick)}">${escapeHTML(m.avatar || '🐕')}</span>`).join('');
+      let note = '';
+      if (info.expired) note = '<p class="micro micro-tight invite-bad">Срок действия ссылки истёк — попросите новую.</p>';
+      else if (info.used_up) note = '<p class="micro micro-tight invite-bad">По этой ссылке уже вступили все, кому можно — попросите новую.</p>';
+      else if (!relay.owner) note = '<p class="micro micro-tight">Чтобы вступить, войдите в аккаунт — ссылка останется рабочей.</p>';
+      $('#invite-body').innerHTML = `
+        <p class="invite-lead">${escapeHTML(info.owner_nick || 'Создатель')} зовёт в общий чат</p>
+        <p class="invite-members">${avatars}<span class="invite-count">${g.members || 0} ${walksWord(g.members || 0)}</span></p>
+        ${note}`;
+      const usable = info.usable && !!relay.owner;
+      btn.disabled = !usable;
+      if (info.usable && !relay.owner) btn.textContent = 'Войти и вступить';
+    }).catch(err => {
+      $('#invite-title').textContent = 'Ссылка не работает';
+      $('#invite-body').innerHTML = `<p class="chat-empty">${escapeHTML(err.message || 'Ссылка недействительна или отозвана')}</p>`;
+      btn.disabled = true;
+    });
+    btn.onclick = () => {
+      if (!relay.owner) { openAccount(); return; }
+      btn.disabled = true;
+      API.joinInvite(token).then(res => {
+        closeModal('modal-invite');
+        fetchThreads();
+        toast(res.already ? 'Вы уже в этой группе' : 'Вы вступили в группу', { icon: 'group', kind: 'ok', stack: '#toast-stack-nearby' });
+        openGroupThread(res.group.id);
+      }).catch(err => {
+        toast(err.message || 'Не удалось вступить', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
+        btn.disabled = false;
+      });
+      // адрес чистим: ссылка одноразовая по смыслу, пусть не висит в истории
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('join');
+        history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+      } catch (e) {}
+    };
+  }
+
   /** Окно состава группы: список участников и (для создателя) добавление. */
   function openGroupMembers() {
     if (!chatThread || !chatThread.groupId) return;
@@ -3756,6 +3840,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   });
   $('#btn-chat-members').addEventListener('click', openGroupMembers);
   $('#group-add-btn').addEventListener('click', addGroupMembersFromModal);
+  $('#group-invite').addEventListener('click', createGroupInvite);
   $('#group-rename').addEventListener('click', () => {
     if (!chatThread || !chatThread.groupId) return;
     const cur = $('#group-title-h').textContent;
@@ -4912,6 +4997,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
      * Как и у уведомлений, сначала ждём ответа «кто мы», иначе человек увидит
      * форму входа вместо переписки. Параметры из адреса убираем.
      */
+    // ссылка-приглашение: экран вступления показываем в любом случае —
+    // человек должен видеть, куда его зовут, даже до входа
+    const joinToken = new URLSearchParams(location.search).get('join');
+    if (joinToken) waitForOwner().then(() => openInvite(joinToken));
     const openParam = new URLSearchParams(location.search).get('open');
     if (openParam === 'group') {
       const gid = Number(new URLSearchParams(location.search).get('id'));
@@ -4978,7 +5067,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   window.TailApp = {
     openSettings, openMe,
     S, map, walkMap, nearbyMap, syncMap, goto, toast, relay, API,
-    openAccount, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
+    openAccount, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, openInvite, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
     // модалки и экраны
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
     // утилиты
