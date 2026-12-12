@@ -51,6 +51,7 @@
     outSeq: 0,
     sending: 0,
     showHidden: false,    // «Показать скрытые» в списке переписок
+    filter: 'all',        // экран «Чаты»: все / личные / группы
     groupFriends: [],     // друзья для галочек в окне группы
   };
 
@@ -208,18 +209,21 @@
 
   function renderThreadBadge() {
     const n = relay().unread || 0;
-    const badge = $('#thread-badge');
-    if (badge) {
-      badge.classList.toggle('hidden', !n);
-      badge.textContent = n > 9 ? '9+' : String(n);
-    }
-    // значок на вкладке «Рядом»: новые сообщения видно с любого экрана
-    const tabBadge = $('#tab-nearby-badge');
+    // значок на вкладке «Чаты»: новые сообщения видно с любого экрана
+    const tabBadge = $('#tab-chats-badge');
     if (tabBadge) {
       tabBadge.classList.toggle('hidden', !n);
       tabBadge.textContent = n > 9 ? '9+' : String(n);
     }
-    const tab = document.querySelector('.tab[data-tab="nearby"]');
+    // На «Рядом» — просто точка без числа: цифру показывает только «Чаты»,
+    // иначе один и тот же счётчик висел бы на двух вкладках.
+    const nearbyBadge = $('#tab-nearby-badge');
+    if (nearbyBadge) {
+      nearbyBadge.classList.toggle('hidden', !n);
+      nearbyBadge.classList.add('dot');
+      nearbyBadge.textContent = '';
+    }
+    const tab = document.querySelector('.tab[data-tab="chats"]');
     if (tab) tab.classList.toggle('has-unread', n > 0);
     // и в заголовке самой страницы, чтобы было видно даже в списке вкладок
     try {
@@ -239,7 +243,8 @@
       relay().groups = groups || [];
       computeUnread();
       renderAccThreadsSub();
-      if ($('#modal-threads').classList.contains('on')) renderThreadList();
+      // список виден, если открыт экран «Чаты»: обновляем его на месте
+      if (document.querySelector('#screen-chats.active')) renderThreadList();
       return res;
     }).catch(() => {});
   }
@@ -253,27 +258,63 @@
       ? `${n} ${plural(n)}${g ? ` · групп ${g}` : ''}`
       : 'диалогов пока нет';
   }
+  /*
+   * Список переписок теперь живёт на отдельном экране «Чаты» (вкладка в
+   * нижнем меню), а не в модалке из шапки «Рядом». Поэтому openThreads()
+   * просто переводит на этот экран — рендер делает приложение в goto().
+   */
   function openThreads() {
     if (!relay().owner) { openAccount(); return; }
+    // goto('chats') сам вызовет renderThreadList; без приложения — рисуем здесь
+    if (T().goto) return T().goto('chats');
     renderThreadList();
-    openModal('modal-threads');
+  }
+
+  /** Фильтр экрана «Чаты»: все / только личные / только группы. */
+  function chatFilter() {
+    return ['all', 'private', 'groups'].includes(st.filter) ? st.filter : 'all';
+  }
+  function setChatFilter(name) {
+    if (!['all', 'private', 'groups'].includes(name)) return;
+    st.filter = name;
+    syncChatTabs();
+    renderThreadList();
+  }
+  function syncChatTabs() {
+    $$('#chats-tabs [data-ctab]').forEach(b => b.classList.toggle('active', b.dataset.ctab === chatFilter()));
+  }
+  /** Показать экран «Чаты» с нужным фильтром (из списка/переписки). */
+  function openChats(filter) {
+    if (filter) st.filter = filter;
+    syncChatTabs();
+    if (T().goto) T().goto('chats');
+    else renderThreadList();
   }
 
   function renderThreadList() {
     const box = $('#thread-list');
-    const hasAny = relay().threads.length || relay().groups.length;
+    if (!box) return;
+    const filter = chatFilter();
+    const mine = filter !== 'groups' ? relay().threads : [];
+    const ours = filter !== 'private' ? relay().groups : [];
+    const hasAny = mine.length || ours.length;
     if (!hasAny) {
-      box.innerHTML = '<p class="chat-empty">Пока нет переписок.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.<br>Или создайте групповой чат кнопкой 👥.</p>';
+      const empty = filter === 'private'
+        ? 'Личных переписок пока нет.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.'
+        : filter === 'groups'
+          ? 'Групп пока нет.<br>Создайте общий чат — кнопка 👥 вверху.'
+          : 'Пока нет переписок.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.<br>Или создайте групповой чат кнопкой 👥.';
+      box.innerHTML = `<p class="chat-empty">${empty}</p>`;
       return;
     }
     // скрытые строки убираем, пока в них не пришло новое;
     // «Показать скрытые» выводит их обратно приглушёнными
     const showHidden = !!st.showHidden;
     const keep = (row) => showHidden || !row.hidden;
-    const threadRows = relay().threads.map(t => ({
+    const threadRows = mine.map(t => ({
       kind: 'thread', t, hidden: !!t.hidden, at: t.last ? new Date(t.last.created_at).getTime() : 0,
     })).filter(keep);
-    const groupRows = relay().groups.map(g => ({
+    const groupRows = ours.map(g => ({
       kind: 'group', g, hidden: !!g.hidden, at: g.last ? new Date(g.last.created_at).getTime() : 0,
     })).filter(keep);
     const rows = threadRows.concat(groupRows);
@@ -1000,7 +1041,7 @@
   window.TailChat = {
     state: () => st,
     // список и переходы
-    fetchThreads, renderThreadList, openThreads, openThread, startChatWith, openChat,
+    fetchThreads, renderThreadList, openThreads, openChats, setChatFilter, syncChatTabs, openThread, startChatWith, openChat,
     renderThreadBadge, computeUnread, threadUnread, markThreadRead, renderAccThreadsSub,
     createGroup, createGroupInvite, addGroupMembersFromModal,
     // окно чата

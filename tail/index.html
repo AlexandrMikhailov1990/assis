@@ -229,7 +229,6 @@
           <span class="account-chip-ava" id="nearby-account-ava">🐕</span>
           <span class="account-chip-nick" id="nearby-account-nick">Войти</span>
         </button>
-        <button class="icon-btn" id="btn-threads" aria-label="Переписки"><svg><use href="#i-send"/></svg><i class="thread-badge hidden" id="thread-badge"></i></button>
         <button class="icon-btn" id="btn-group-new" aria-label="Создать групповой чат"><svg><use href="#i-group"/></svg></button>
         <span class="privacy-chip" title="Точное местоположение не показывается другим"><svg><use href="#i-eyeoff"/></svg> только зона ~200 м</span>
       </div>
@@ -390,6 +389,32 @@
     <div class="toast-stack" id="toast-stack-guide"></div>
   </section>
 
+  <!-- ================== ЧАТЫ ================== -->
+  <!-- Личные и групповые переписки одним экраном: это отдельный пункт меню,
+       а не модалка из шапки «Рядом». Список тот же, что был в окне, —
+       рендерит его js/chat.js (renderThreadList). -->
+  <section class="screen screen-chats" id="screen-chats" data-screen="chats">
+    <header class="page-head">
+      <div><span class="eyebrow">Личные и групповые</span><h1>Чаты</h1></div>
+      <div class="chats-head-right">
+        <button class="icon-btn" id="btn-chats-new" aria-label="Новая группа"><svg><use href="#i-group"/></svg></button>
+      </div>
+    </header>
+
+    <div class="seg-row tabs" id="chats-tabs">
+      <button class="seg active" data-ctab="all">Все</button>
+      <button class="seg" data-ctab="private">Личные</button>
+      <button class="seg" data-ctab="groups">Группы</button>
+    </div>
+
+    <div class="block chats-block">
+      <div class="thread-list" id="thread-list"></div>
+      <p class="chats-note" id="chats-note">В переписках видны только те, с кем вы сами начали диалог или гуляете рядом. Точный адрес не передаётся.</p>
+    </div>
+
+    <div class="toast-stack" id="toast-stack-chats"></div>
+  </section>
+
   <!-- ================== НИЖНЯЯ НАВИГАЦИЯ ================== -->
   <nav class="tabbar" id="tabbar" aria-label="Основная навигация">
     <button class="tab active" data-tab="map"><svg><use href="#i-map"/></svg><span class="tab-label">Карта</span></button>
@@ -397,6 +422,7 @@
     <button class="tab" data-tab="nearby"><svg><use href="#i-nearby"/></svg><span class="tab-label">Рядом</span><i class="tab-badge count hidden" id="tab-nearby-badge"></i></button>
     <button class="tab" data-tab="health"><svg><use href="#i-health"/></svg><span class="tab-label">Здоровье</span><i class="tab-badge hidden" id="tab-health-badge"></i></button>
     <button class="tab" data-tab="guide"><svg><use href="#i-book"/></svg><span class="tab-label">Справочник</span></button>
+    <button class="tab" data-tab="chats"><svg><use href="#i-send"/></svg><span class="tab-label">Чаты</span><i class="tab-badge count hidden" id="tab-chats-badge"></i></button>
   </nav>
 
   <!-- Плашки-уведомления лежат внутри .app: на широком экране они не
@@ -666,16 +692,6 @@
     </div>
     <div class="alerts-list" id="alerts-list"></div>
     <p class="micro" id="alerts-note">Уведомления от приложения хранятся здесь 90 дней. Удалённые не возвращаются.</p>
-  </div>
-</div>
-
-<div class="modal" id="modal-threads" role="dialog" aria-modal="true">
-  <div class="modal-card">
-    <div class="modal-head">
-      <div><span class="eyebrow">Рядом</span><h2>Переписки</h2></div>
-      <button class="icon-btn" data-close="modal-threads" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
-    </div>
-    <div class="thread-list" id="thread-list"></div>
   </div>
 </div>
 

@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.8';
+  const BUILD = '2026-12-12.9';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -638,7 +638,7 @@
   /* ---------------- навигация ---------------- */
   let currentScreen = 'map';
   function goto(name) {
-    if (!['map', 'walk', 'nearby', 'health', 'guide'].includes(name)) name = 'map';
+    if (!['map', 'walk', 'nearby', 'health', 'guide', 'chats'].includes(name)) name = 'map';
     currentScreen = name;
     $$('.screen').forEach(sc => sc.classList.toggle('active', sc.dataset.screen === name));
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
@@ -647,6 +647,8 @@
     if (name === 'walk') { renderWalk(); setTimeout(() => { walkMap.resize(); renderWalkMap(); }, 40); }
     if (name === 'health') { renderHealth(); }
     if (name === 'guide') { renderGuide(); loadOsmPlaces(); }
+    // «Чаты» — тот же список переписок, что раньше открывался модалкой
+    if (name === 'chats') { renderChatsScreen(); }
     window.scrollTo(0, 0);
   }
   $$('.tab').forEach(t => t.addEventListener('click', () => goto(t.dataset.tab)));
@@ -2262,8 +2264,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       $('#acc-main-panel').classList.remove('hidden');
       renderPetSwitch(); renderHealth(); renderWalk(); renderNearby();
       renderAccount(); updateAccountHint();
-      const open = ['modal-account', 'modal-threads', 'modal-chat', 'modal-data'];
+      const open = ['modal-account', 'modal-chat', 'modal-data'];
       open.forEach(id => closeModal(id));
+      // на экране чатов после выхода показываем «войдите», а не чужой список
+      if (currentScreen === 'chats') renderChatsScreen();
       if (window.TailUi) window.TailUi.onLogout();
       toast('Вы вышли из аккаунта. Прогулки остались на устройстве', { icon: 'lock', stack: '#toast-stack-nearby', time: 4200 });
     });
@@ -2495,7 +2499,13 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
    */
   function chatModule() { return window.TailChat || null; }
   function chatState() { const m = chatModule(); return m ? m.state() : { chatThread: null }; }
-  function openThreads() { const m = chatModule(); if (m) m.openThreads(); }
+  function openThreads() { goto('chats'); }
+  /** Экран «Чаты»: обновляем список и показываем его (модалки больше нет). */
+  function renderChatsScreen() {
+    const m = chatModule();
+    if (m && m.syncChatTabs) m.syncChatTabs();
+    if (m && m.renderThreadList) m.renderThreadList();
+  }
   function openThread(id) { const m = chatModule(); if (m) m.openThread(id); }
   function openGroupThread(id) { const m = chatModule(); if (m) m.openGroupThread(id); }
   function openGroupNew() { const m = chatModule(); if (m) m.openGroupNew(); }
@@ -2932,7 +2942,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     sendChat(val, false);
     input.focus();   // клавиатура не должна закрываться после отправки
   });
-  $('#btn-threads').addEventListener('click', openThreads);
+  /* Переписки переехали в отдельную вкладку «Чаты»: из шапки «Рядом» кнопка
+     убрана, там остались аккаунт и создание группы. */
+  $('#btn-chats-new').addEventListener('click', () => openGroupNew());
+  // сегменты «Все / Личные / Группы» на экране чатов
+  $$('#chats-tabs [data-ctab]').forEach(b => b.addEventListener('click', () => {
+    const m = chatModule();
+    if (m && m.setChatFilter) m.setChatFilter(b.dataset.ctab);
+  }));
   $('#btn-group-new').addEventListener('click', openGroupNew);
   $('#group-create').addEventListener('click', createGroup);
   $('#group-friends-all').addEventListener('click', () => {
@@ -4009,10 +4026,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }, { passive: false });
   window.addEventListener('blur', resetZoom);
   /*
-   * Подписи вкладок. Пять колонок на узком экране — «Справочник» длиннее
-   * своей колонки на пару пикселей, и раньше он либо обрезался, либо вылезал
-   * за экран. Ужимаем подпись по ширине колонки (не больше 10%), чтобы
-   * ничего не обрезалось и не наезжало друг на друга.
+   * Подписи вкладок. На узком экране «Справочник» и «Прогулка» длиннее
+   * своей колонки на пару пикселей (а вкладок теперь шесть), и раньше они
+   * либо обрезались, либо вылезали за экран. Ужимаем подпись по ширине
+   * колонки (не больше 14%), чтобы ничего не обрезалось и не наезжало.
    */
   function fitTabLabels() {
     $$('.tab-label').forEach((el) => {
@@ -4021,7 +4038,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       const avail = el.parentElement.clientWidth - 2;
       const width = el.getBoundingClientRect().width;
       if (!avail || !width || width <= avail) return;
-      const scale = Math.max(0.9, Math.round((avail / width) * 1000) / 1000);
+      const scale = Math.max(0.86, Math.round((avail / width) * 1000) / 1000);
       el.style.setProperty('--fit', scale);
       el.classList.add('fit');
     });
@@ -4090,7 +4107,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }
     // QR / deep link: #map, #walk ...
     const hash = location.hash.replace('#', '');
-    if (hash && ['map', 'walk', 'nearby', 'health', 'guide'].includes(hash)) goto(hash);
+    if (hash && ['map', 'walk', 'nearby', 'health', 'guide', 'chats'].includes(hash)) goto(hash);
     /*
      * Клик по пушу рассылки ведёт в уведомления кабинета: ?open=alerts.
      * Открываем после того, как выяснили, вошли ли мы, — иначе вместо списка
