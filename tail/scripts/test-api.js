@@ -1177,6 +1177,76 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 200 && r.data.added === 1, 'создатель возвращает участника в группу', r.data);
     r = await a('DELETE', `/groups/${groupId}/members/${(await a('GET', '/me')).data.owner.id}`);
     ok(r.status === 409, 'создатель не выходит из своей группы (её можно удалить)', r.status);
+    /*
+     * Жизненный цикл общего чата: «не беспокоить», скрытие из списка и
+     * выход участника. Проверяем именно API: интерфейс может показать
+     * кнопку, но правило должно держаться и при прямом запросе.
+     */
+    const anyaId2 = (await e('GET', '/me')).data.owner.id;
+    r = await e('POST', `/groups/${groupId}/mute`, { minutes: 120 });
+    ok(r.status === 200 && r.data.muted === true && !!r.data.until, 'участник включает «не беспокоить» на 2 часа', r.data);
+    r = await e('GET', '/groups');
+    ok(r.data.groups[0].muted === true, 'группа помечена как тихая', r.data.groups[0]);
+    r = await a('GET', '/groups');
+    ok(r.data.groups[0].muted === false, 'у других участников тишина не включается', r.data.groups[0].muted);
+    r = await e('DELETE', `/groups/${groupId}/mute`);
+    ok(r.status === 200 && r.data.muted === false, '«не беспокоить» выключается', r.data);
+    r = await e('POST', `/groups/${groupId}/mute`, { minutes: -1 });
+    ok(r.status === 200 && r.data.until === null, 'можно выключить уведомления до ручного включения', r.data);
+
+    // скрытие из списка: переписка остаётся, у остальных ничего не меняется
+    r = await e('POST', `/chats/group/${groupId}/hide`);
+    ok(r.status === 200 && r.data.hidden === true, 'участник скрывает группу из списка', r.data);
+    r = await e('GET', '/groups');
+    ok(r.data.groups[0].hidden === true && r.data.groups.length === 1, 'скрытая группа помечена hidden', r.data.groups[0]);
+    r = await a('GET', '/groups');
+    ok(r.data.groups[0].hidden === false, 'у создателя список не изменился', r.data.groups[0].hidden);
+    r = await e('GET', `/groups/${groupId}/messages`);
+    ok(r.status === 200, 'скрытая группа по-прежнему читается (это не удаление)', r.status);
+    // новое сообщение возвращает строку в список: иначе ответ пропустят
+    r = await a('POST', `/groups/${groupId}/messages`, { text: 'Кто идёт гулять?' });
+    ok(r.status === 201, 'создатель пишет в группу', r.status);
+    r = await e('GET', '/groups');
+    ok(r.data.groups[0].hidden === false, 'новое сообщение возвращает группу в список', r.data.groups[0].hidden);
+
+    // тот же механизм для личного диалога
+    const thr = (await e('GET', '/threads')).data.threads;
+    if (thr && thr.length) {
+      const tid = thr[0].id;
+      r = await e('POST', `/chats/thread/${tid}/hide`);
+      ok(r.status === 200, 'диалог скрывается из списка', r.status);
+      r = await e('GET', '/threads');
+      ok(r.data.threads[0].hidden === true, 'у диалога появляется hidden', r.data.threads[0]);
+      r = await e('POST', `/threads/${tid}/read`, { last_id: 0 });
+      ok(r.status === 200, 'отметка прочтения', r.status);
+      r = await e('GET', '/threads');
+      ok(r.data.threads[0].hidden === false, 'открытие диалога возвращает его в список', r.data.threads[0].hidden);
+      r = await e('POST', `/chats/thread/${tid}/hide`);
+      r = await e('DELETE', `/chats/thread/${tid}/hide`);
+      ok(r.status === 200, 'скрытие отменяется вручную', r.status);
+    }
+    r = await e('POST', '/chats/unknown/1/hide');
+    ok(r.status === 400, 'неизвестный тип переписки отклоняется', r.status);
+
+    // выход участника: кнопка в интерфейсе опирается на это правило
+    r = await e('DELETE', `/groups/${groupId}/members/${egorId2}`);
+    ok(r.status === 200 && r.data.left === true, 'участник выходит из группы сам', r.data);
+    r = await e('GET', `/groups/${groupId}/messages`);
+    ok(r.status === 403, 'вышедший участник теряет доступ', r.status);
+    r = await e('GET', '/groups');
+    ok(r.data.groups.length === 0, 'вышедшая группа пропала из списка', r.data.groups.length);
+    r = await a('POST', `/groups/${groupId}/members`, { members: [egorId2] });
+    ok(r.status === 200, 'создатель может вернуть вышедшего — если тот в друзьях', r.data);
+    // Глазами Ани (её зовём создателем): чужого участника убрать можно,
+    // себя — нет, а участнику это не разрешено вовсе.
+    const egorOwnerId = (await e('GET', '/me')).data.owner.id;
+    r = await a('POST', `/groups/${groupId}/members`, { members: [egorOwnerId] });
+    ok(r.status === 200, 'создатель возвращает Егора в группу', r.data);
+    r = await a('DELETE', `/groups/${groupId}/members/${egorOwnerId}`);
+    ok(r.status === 200 && r.data.removed === egorOwnerId, 'создатель убирает участника', r.data);
+    r = await a('DELETE', `/groups/${groupId}/members/${(await a('GET', '/me')).data.owner.id}`);
+    ok(r.status === 409, 'создатель не может «выйти» — только удалить группу', r.status);
+
     r = await e('DELETE', `/groups/${groupId}`);
     ok(r.status === 403, 'удалить группу может только создатель', r.status);
     r = await a('DELETE', `/groups/${groupId}`);

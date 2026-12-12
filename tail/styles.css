@@ -1346,6 +1346,15 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .gm-remove svg { width: 15px; height: 15px; }
 .btn-ghost.danger { color: var(--red); border-color: rgba(179,38,30,.25); }
 
+/* Скрытая переписка: строка на месте, но приглушена — чтобы было видно,
+   что её вернули, а не что она «пропала и появилась» */
+.thread-row.is-hidden { opacity: .55; }
+.thread-row.is-hidden .t-main b { text-decoration: line-through; text-decoration-thickness: 1px; }
+.threads-hidden-foot { padding: 10px 0 2px; text-align: center; }
+/* «Не беспокоить»: тихая группа помечена колокольчиком с чертой */
+.t-mute { font-style: normal; font-size: 11px; opacity: .75; margin-left: 2px; }
+.group-self-actions { display: flex; flex-direction: column; }
+
 /* В ленте группы видно автора: в личном чате это лишнее */
 .msg .msg-who { display: block; font-size: 10px; font-weight: 800; color: var(--muted); margin-bottom: 2px; }
 .msg.group-them .msg-who { color: var(--green-deep); }

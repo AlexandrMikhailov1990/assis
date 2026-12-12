@@ -237,6 +237,25 @@ CREATE TABLE IF NOT EXISTS chat_group_reads (
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   PRIMARY KEY (owner_id, group_id)
 );
+
+-- «не беспокоить»: группа не присылает пуш и тост, значок непрочитанного
+-- остаётся. Тишина — личная настройка участника, создатель её не меняет.
+CREATE TABLE IF NOT EXISTS chat_group_mutes (
+  owner_id  INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  group_id  INTEGER NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+  until     TEXT,
+  PRIMARY KEY (owner_id, group_id)
+);
+
+-- скрытые из списка группы и диалоги: переписка остаётся, пропадает из
+-- «Переписок». Вернуть можно в любой момент (кнопка «Показать скрытые»).
+CREATE TABLE IF NOT EXISTS chat_hidden (
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  ref_id     INTEGER NOT NULL,
+  hidden_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (owner_id, kind, ref_id)
+);
 `);
 
 /* Мягкая миграция: колонки, добавленные после первого запуска. */

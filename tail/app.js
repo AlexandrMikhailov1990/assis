@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.2';
+  const BUILD = '2026-12-12.3';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -2856,9 +2856,24 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       box.innerHTML = '<p class="chat-empty">Пока нет переписок.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.<br>Или создайте групповой чат кнопкой 👥.</p>';
       return;
     }
-    // группы идут первыми, если в них есть что-то новое, иначе — по времени
-    const rows = relay.threads.map(t => ({ kind: 'thread', t, at: t.last ? new Date(t.last.created_at).getTime() : 0 }))
-      .concat(relay.groups.map(g => ({ kind: 'group', g, at: g.last ? new Date(g.last.created_at).getTime() : 0 })));
+    // скрытые строки убираем, пока в них не пришло новое;
+    // «Показать скрытые» выводит их обратно приглушёнными
+    const showHidden = !!relayShowHidden;
+    const keep = (row) => showHidden || !row.hidden;
+    const threadRows = relay.threads.map(t => ({
+      kind: 'thread', t, hidden: !!t.hidden, at: t.last ? new Date(t.last.created_at).getTime() : 0,
+    })).filter(keep);
+    const groupRows = relay.groups.map(g => ({
+      kind: 'group', g, hidden: !!g.hidden, at: g.last ? new Date(g.last.created_at).getTime() : 0,
+    })).filter(keep);
+    const rows = threadRows.concat(groupRows);
+    const hiddenCount = relay.threads.filter(t => t.hidden).length + relay.groups.filter(g => g.hidden).length;
+    if (!rows.length && hiddenCount && !showHidden) {
+      box.innerHTML = `<p class="chat-empty">Все переписки скрыты (${hiddenCount}).<br><button class="btn-micro muted-act" id="threads-show-hidden" type="button">Показать скрытые</button></p>`;
+      const b = box.querySelector('#threads-show-hidden');
+      if (b) b.addEventListener('click', () => { relayShowHidden = true; renderThreadList(); });
+      return;
+    }
     rows.sort((a, b) => Number(b.kind === 'group' && b.g.unreadCount > 0) - Number(a.kind === 'group' && a.g.unreadCount > 0) || b.at - a.at);
     box.innerHTML = rows.map(row => {
       if (row.kind === 'group') {
@@ -2869,9 +2884,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         const text = last
           ? `${last.from_me ? 'Вы: ' : (last.from_name ? last.from_name + ': ' : '')}${last.sticker ? last.text : last.text}`
           : `общий чат · ${others} ${walksWord(others)}`;
-        return `<button class="thread-row" data-group="${g.id}">
+        return `<button class="thread-row${row.hidden ? ' is-hidden' : ''}" data-group="${g.id}">
           <span class="t-ava group">👥</span>
-          <span class="t-main"><b>${escapeHTML(g.title)}${g.owner ? ' <i class="friend-tag">создатель</i>' : ''}</b><small>${escapeHTML(text)}</small></span>
+          <span class="t-main"><b>${escapeHTML(g.title)}${g.owner ? ' <i class="friend-tag">создатель</i>' : ''}${g.muted ? ' <i class="t-mute" title="Уведомления выключены" aria-label="Уведомления выключены">🔕</i>' : ''}</b><small>${escapeHTML(text)}</small></span>
           <span class="t-time">${when}</span>
           ${(Number(g.unreadCount) > 0) ? '<span class="t-unread" aria-label="новое сообщение"></span>' : ''}
         </button>`;
@@ -2879,7 +2894,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       const t = row.t;
       const last = t.last;
       const when = last ? (dayLabel(new Date(last.created_at).getTime()) + ', ' + timeLabel(new Date(last.created_at).getTime())) : '';
-      return `<button class="thread-row" data-thread="${t.id}">
+      return `<button class="thread-row${row.hidden ? ' is-hidden' : ''}" data-thread="${t.id}">
         <span class="t-ava">${t.peer.avatar || '🐕'}</span>
         <span class="t-main"><b>${t.peer.name}</b><small>${last ? (last.from_pet === t.my_pet.id ? 'Вы: ' : '') + last.text : 'новый диалог'}</small></span>
         <span class="t-time">${when}</span>
@@ -2896,6 +2911,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (g) { g.unread = 0; g.unreadCount = 0; computeUnread(); }
       openGroupThread(Number(b.dataset.group));
     }));
+    // скрытые есть, но показаны — возвращаем возможность спрятать их снова
+    if (showHidden && hiddenCount) {
+      const foot = document.createElement('p');
+      foot.className = 'chat-empty threads-hidden-foot';
+      foot.innerHTML = `<button class="btn-micro muted-act" id="threads-hide-again" type="button">Скрыть скрытые</button>`;
+      box.appendChild(foot);
+      box.querySelector('#threads-hide-again').addEventListener('click', () => { relayShowHidden = false; renderThreadList(); });
+    }
   }
 
   /** Начать диалог с соседом: создаёт (или переиспользует) переписку и открывает чат. */
@@ -2928,6 +2951,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
 
   /** Список друзей для галочек. Друзья приходят из API /friends. */
   let groupFriends = [];
+  // «Показать скрытые»: по умолчанию скрытых в списке нет
+  let relayShowHidden = false;
   function fetchGroupFriends() {
     return API.friends().then(res => {
       groupFriends = res.friends || [];
@@ -3165,6 +3190,13 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
           .then(() => { toast('Участник убран из группы', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' }); fetchThreads(); openGroupMembers(); })
           .catch(err => toast(err.message || 'Не удалось убрать', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
       }));
+      // свои настройки: у создателя — «удалить», у участника — «выйти»
+      $('#group-leave').classList.toggle('hidden', isOwner);
+      $('#group-delete').classList.toggle('hidden', !isOwner);
+      const gRow = relay.groups.find(x => Number(x.id) === Number(gid));
+      const muted = !!(gRow && gRow.muted);
+      $('#group-mute').textContent = muted ? 'Включить уведомления' : 'Не беспокоить';
+      $('#group-hide').textContent = (gRow && gRow.hidden) ? 'Показать в переписках' : 'Скрыть из переписок';
       if (isOwner) {
         $('#group-owner-actions').classList.remove('hidden');
         const candidates = g.friends || [];
@@ -3493,6 +3525,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
           || (!item.group_id && chatThread.id === item.thread_id)
         ) && $('#modal-chat').classList.contains('on');
         if (chatOpen && document.visibilityState === 'visible') return;
+        // «не беспокоить»: значок остаётся, тост и системное уведомление — нет
+        if (item.muted) return;
         if (o.notify !== false) { notifyMessage(item); toastMessage(item); shown += 1; }
       });
       // полный список диалогов подтянем, если появилось новое
@@ -3631,6 +3665,64 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       .then(() => { $('#group-title-h').textContent = title; chatThread.peer.name = title; $('#chat-name').textContent = title; fetchThreads(); toast('Название обновлено', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' }); })
       .catch(err => toast(err.message || 'Не удалось переименовать', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
   });
+  /** «Не беспокоить»: тишина на 8 часов — самый частый случай (вечер, работа). */
+  $('#group-mute').addEventListener('click', () => {
+    if (!chatThread || !chatThread.groupId) return;
+    const gid = chatThread.groupId;
+    const g = relay.groups.find(x => Number(x.id) === Number(gid));
+    const muted = !!(g && g.muted);
+    const act = muted ? API.unmuteGroup(gid) : API.muteGroup(gid, 0);
+    act.then((res) => {
+      if (g) g.muted = muted ? false : true;
+      $('#group-mute').textContent = muted ? 'Не беспокоить' : 'Включить уведомления';
+      toast(muted
+        ? 'Уведомления группы снова включены'
+        : `Не беспокоим до ${new Date(res.until).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })} — значок нового сообщения останется`,
+        { icon: 'bell', kind: 'ok', stack: '#toast-stack-nearby' });
+    }).catch(err => toast(err.message || 'Не удалось изменить настройку', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  });
+
+  /**
+   * Скрыть переписку из списка — не удалить. Общий чат остаётся у всех,
+   * сообщения никуда не деваются; новое сообщение вернёт строку само.
+   */
+  $('#group-hide').addEventListener('click', () => {
+    if (!chatThread || !chatThread.groupId) return;
+    const gid = chatThread.groupId;
+    const g = relay.groups.find(x => Number(x.id) === Number(gid));
+    const hidden = !!(g && g.hidden);
+    const act = hidden ? API.unhideChat('group', gid) : API.hideChat('group', gid);
+    act.then(() => {
+      if (g) g.hidden = !hidden;
+      $('#group-hide').textContent = hidden ? 'Скрыть из переписок' : 'Показать в переписках';
+      fetchThreads();
+      toast(hidden ? 'Группа снова в переписках' : 'Группа скрыта из списка — переписка осталась', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' });
+    }).catch(err => toast(err.message || 'Не удалось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  });
+
+  /** Выход участника: доступ к переписке закрывается, группа у остальных остаётся. */
+  $('#group-leave').addEventListener('click', () => {
+    if (!chatThread || !chatThread.groupId) return;
+    const gid = chatThread.groupId;
+    if (!window.confirm('Выйти из группы? Переписка закроется, вернуть вас может только создатель.')) return;
+    leaveGroup(gid);
+  });
+
+  function leaveGroup(gid) {
+    const myId = relay.owner && relay.owner.id;
+    if (!myId) { toast('Не удалось определить аккаунт', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); return; }
+    API.removeGroupMember(gid, myId)
+      .then(() => {
+        closeModal('modal-group');
+        closeModal('modal-chat');
+        chatThread = null;
+        stopChatPolling();
+        fetchThreads();
+        toast('Вы вышли из группы', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' });
+      })
+      .catch(err => toast(err.message || 'Не удалось выйти из группы', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }
+
   $('#group-delete').addEventListener('click', () => {
     if (!chatThread || !chatThread.groupId) return;
     if (!window.confirm('Удалить группу? Переписка исчезнет у всех участников.')) return;
