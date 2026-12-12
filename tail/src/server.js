@@ -18,6 +18,7 @@ const path = require('path');
 const express = require('express');
 const { tailRouter } = require('./api');
 const health = require('./health');
+const { mountLegal } = require('./legal');
 const { db: tailDb } = require('./db');
 
 const app = express();
@@ -180,6 +181,9 @@ function isPublicPath(reqPath) {
   if (p.includes('..') || p.includes('\\') || p.includes('\0')) return false;
   if (PRIVATE_DIRS.some((d) => p.startsWith(d))) return false;
   if (p.split('/').some((seg) => seg.startsWith('.'))) return false;
+  // Публичные тексты (/privacy, /terms) отдают свои маршруты, а не файлы;
+  // без этого фильтр считал их «неизвестными» и отдавал приложение
+  if (p === 'privacy' || p === 'terms' || p.startsWith('legal/')) return true;
   if (PUBLIC_FILES.has(p)) return true;
   if (PUBLIC_DIRS.some((d) => p.startsWith(d))) return true;
   // Служебные файлы без расширения (Dockerfile, docker-entrypoint.sh)
@@ -188,6 +192,9 @@ function isPublicPath(reqPath) {
   // расширение есть — значит запрошен файл; неизвестные файлы не отдаём
   return !/\.[a-z0-9]{1,8}$/i.test(p);
 }
+
+// Политика и условия: открываются без JS, без входа и без приложения.
+mountLegal(app);
 
 // Отсекаем служебное до статики: даже 404 не должен подтверждать,
 // что такой файл существует.

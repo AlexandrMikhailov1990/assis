@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.12';
+  const BUILD = '2026-12-13.13';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -2578,9 +2578,21 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     });
     $('#btn-delete-account').addEventListener('click', deleteAccount);
     $('#btn-cancel-delete').addEventListener('click', cancelDelete);
-    $('#btn-doc-privacy').addEventListener('click', () => openDoc('privacy'));
+    /*
+     * Политика и условия теперь живут отдельными страницами (/privacy, /terms):
+     * их можно открыть без входа и без скриптов, чего требует 152-ФЗ и что
+     * просят магазины приложений. Ссылки в кабинете — обычные <a>.
+     * Короткие тексты (согласие) остаются окном: это часть формы, а не
+     * публичный документ.
+     */
     $('#btn-doc-consent').addEventListener('click', () => openDoc('consent'));
-    $$('[data-doc]').forEach(b => b.addEventListener('click', () => openDoc(b.dataset.doc)));
+    // Ссылки «Мне 18 лет, даю согласие…» в форме регистрации: модалка удобнее
+    // перехода на другую страницу, но Ctrl/Cmd-клик должен открывать /privacy
+    $$('[data-doc]').forEach(b => b.addEventListener('click', (e) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // пусть откроется ссылка
+      e.preventDefault();
+      openDoc(b.dataset.doc);
+    }));
   })();
 
   /* ================= переписки ================= */

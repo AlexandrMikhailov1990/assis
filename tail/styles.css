@@ -739,6 +739,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 .settings-list { display: flex; flex-direction: column; gap: 3px; }
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--line); }
+/* switch-row теперь бывает ссылкой (политика и условия — отдельные страницы):
+   убираем подчёркивание и цвет ссылки, строка должна выглядеть как остальные */
+a.switch-row { text-decoration: none; color: inherit; }
 .switch-row b { font-size: 13px; font-weight: 800; display: block; }
 .switch-row small { font-size: 11px; color: var(--muted); font-weight: 600; }
 /*
