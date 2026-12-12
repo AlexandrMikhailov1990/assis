@@ -42,3 +42,18 @@ jobs:
           code=$(curl -sS -o /dev/null --max-time 15 -w '%{http_code}' https://hvost-ryadom.ru/)
           echo "HTTP $code"
           [ "$code" = "200" ] || { echo "::error::главная отдаёт $code"; exit 1; }
+      # Какая сборка живёт на домене. Логи job «Домен отдаёт свежую сборку»
+      # GitHub иногда не отдаёт (EOF от results-receiver), и тогда красный
+      # крестик ничего не объясняет. Здесь всегда видно версию и заголовки,
+      # а сама проверка свежести остаётся в live-build.yml.
+      - name: Версия и заголовки на домене
+        run: |
+          echo "--- sw.js:"
+          curl -sS --max-time 15 https://hvost-ryadom.ru/sw.js | grep -m1 "CACHE" || echo "(sw.js без CACHE)"
+          echo "--- app.js:"
+          curl -sS --max-time 15 https://hvost-ryadom.ru/app.js | grep -m1 "const BUILD" || echo "(app.js без BUILD)"
+          echo "--- в репозитории:"
+          grep -m1 "const CACHE" tail/sw.js
+          grep -m1 "const BUILD" tail/app.js
+          echo "--- заголовки главной:"
+          curl -sSI --max-time 15 https://hvost-ryadom.ru/ | grep -iE "^(HTTP|content-security-policy|x-frame-options|strict-transport-security|referrer-policy)" || true
