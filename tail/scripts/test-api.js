@@ -1247,6 +1247,47 @@ async function pushProbe(base, ownerId, cookieClient) {
     r = await a('DELETE', `/groups/${groupId}/members/${(await a('GET', '/me')).data.owner.id}`);
     ok(r.status === 409, 'создатель не может «выйти» — только удалить группу', r.status);
 
+    /*
+     * История вверх: в активной группе старые сообщения должны быть доступны,
+     * иначе после 200 штук «переписка начинается с середины».
+     */
+    for (let i = 0; i < 60; i++) {
+      r = await a('POST', `/groups/${groupId}/messages`, { text: 'сообщение ' + i });
+      if (r.status !== 201) break;
+    }
+    const allNow = await a('GET', `/groups/${groupId}/messages`);
+    ok(allNow.status === 200, 'лента группы читается', allNow.status);
+    const newestId = allNow.data.messages[allNow.data.messages.length - 1].id;
+    const chunk = await a('GET', `/groups/${groupId}/messages?before=${newestId}&limit=20`);
+    ok(chunk.status === 200 && chunk.data.messages.length === 20, 'история вверх отдаёт кусок по 20', chunk.data.messages.length);
+    ok(chunk.data.has_more === true, 'has_more говорит, что выше есть ещё', chunk.data.has_more);
+    const ids = chunk.data.messages.map((m) => m.id);
+    ok(ids[ids.length - 1] < newestId && ids.every((v, i) => i === 0 || ids[i - 1] < v), 'кусок истории идёт по возрастанию', [ids[0], ids[ids.length - 1]]);
+    // листаем до самого первого сообщения группы
+    let cursor = ids[0];
+    let guard = 0;
+    let older = 0;
+    let more = true;
+    while (more && guard < 20) {
+      const page = await a('GET', `/groups/${groupId}/messages?before=${cursor}&limit=20`);
+      if (page.status !== 200) break;
+      older += page.data.messages.length;
+      more = page.data.has_more;
+      if (page.data.messages.length) cursor = page.data.messages[0].id;
+      guard += 1;
+    }
+    ok(more === false, 'история доходит до начала группы и честно говорит «больше нет»', { more, guard, older });
+    ok(older >= 20, 'до первого сообщения действительно долистали (несколько страниц)', older);
+
+    // тот же механизм у личного диалога
+    const myThread = (await a('GET', '/threads')).data.threads[0];
+    if (myThread) {
+      const msgs = (await a('GET', `/threads/${myThread.id}`)).data.messages;
+      const lastThreadId = msgs.length ? msgs[msgs.length - 1].id : 0;
+      const page = await a('GET', `/threads/${myThread.id}?before=${lastThreadId}&limit=10`);
+      ok(page.status === 200 && typeof page.data.has_more === 'boolean', 'у личного диалога тоже есть has_more', page.data.has_more);
+    }
+
     r = await e('DELETE', `/groups/${groupId}`);
     ok(r.status === 403, 'удалить группу может только создатель', r.status);
     r = await a('DELETE', `/groups/${groupId}`);

@@ -100,6 +100,10 @@ const q = {
        OR t.pet_b IN (SELECT id FROM pets WHERE owner_id = ?)`),
 
   messages: db.prepare('SELECT * FROM messages WHERE thread_id = ? AND id > ? ORDER BY id LIMIT 200'),
+  // история вверх: сообщения старше курсора, отдаём по возрастанию id
+  messagesBefore: db.prepare(`SELECT * FROM messages WHERE thread_id = ? AND id < ?
+    ORDER BY id DESC LIMIT ?`),
+  firstMessage: db.prepare('SELECT id FROM messages WHERE thread_id = ? ORDER BY id LIMIT 1'),
   lastMessage: db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1'),
   addMessage: db.prepare('INSERT INTO messages (thread_id, from_pet, text, sticker) VALUES (?, ?, ?, ?)'),
 
@@ -116,6 +120,9 @@ const q = {
   groupMembers: db.prepare('SELECT owner_id, joined_at FROM chat_group_members WHERE group_id = ? ORDER BY joined_at, owner_id'),
   isGroupMember: db.prepare('SELECT 1 FROM chat_group_members WHERE group_id = ? AND owner_id = ?'),
   groupMessages: db.prepare('SELECT * FROM chat_group_messages WHERE group_id = ? AND id > ? ORDER BY id LIMIT 200'),
+  groupMessagesBefore: db.prepare(`SELECT * FROM chat_group_messages WHERE group_id = ? AND id < ?
+    ORDER BY id DESC LIMIT ?`),
+  firstGroupMessage: db.prepare('SELECT id FROM chat_group_messages WHERE group_id = ? ORDER BY id LIMIT 1'),
   lastGroupMessage: db.prepare('SELECT * FROM chat_group_messages WHERE group_id = ? ORDER BY id DESC LIMIT 1'),
   addGroupMessage: db.prepare('INSERT INTO chat_group_messages (group_id, from_owner, from_pet, text, sticker) VALUES (?, ?, ?, ?, ?)'),
   dropGroupMessages: db.prepare('DELETE FROM chat_group_messages WHERE group_id = ?'),
@@ -1268,7 +1275,28 @@ function tailRouter(opts) {
     const owner = requireOwner(req);
     const g = groupAccess(owner, req.params.id);
     const after = Number(req.query.after) || 0;
-    const rows = q.groupMessages.all(g.id, after).map((m) => {
+    // before= — история вверх куском; after= — что нового (опрос чата)
+    const before = Number(req.query.before) || 0;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    let rowsRaw;
+    let hasMore = false;
+    if (before) {
+      const chunk = q.groupMessagesBefore.all(g.id, before, limit);
+      hasMore = chunk.length === limit;
+      const first = q.firstGroupMessage.get(g.id);
+      if (first && chunk.length && chunk[chunk.length - 1].id <= first.id) hasMore = false;
+      rowsRaw = chunk.reverse();
+    } else if (!after) {
+      // первая загрузка — последние limit сообщений, история выше — по before=
+      const chunk = q.groupMessagesBefore.all(g.id, Number.MAX_SAFE_INTEGER, limit);
+      rowsRaw = chunk.reverse();
+      hasMore = chunk.length === limit;
+      const first = q.firstGroupMessage.get(g.id);
+      if (first && rowsRaw.length && rowsRaw[0].id <= first.id) hasMore = false;
+    } else {
+      rowsRaw = q.groupMessages.all(g.id, after);
+    }
+    const rows = rowsRaw.map((m) => {
       const pet = m.from_pet ? q.petById.get(m.from_pet) : null;
       const author = q.ownerById.get(m.from_owner);
       return {
@@ -1286,6 +1314,7 @@ function tailRouter(opts) {
     res.json({
       group: { id: g.id, title: g.title, owner: g.owner_id === owner.id, members: groupMemberList(g) },
       messages: rows,
+      has_more: hasMore,
     });
   }));
 
@@ -1419,14 +1448,48 @@ function tailRouter(opts) {
     const owner = requireOwner(req);
     const { t, mine, peer } = threadAccess(owner, req.params.id);
     const after = Number(req.query.after) || 0;
-    const rows = q.messages.all(t.id, after).map((m) => ({
+    const before = Number(req.query.before) || 0;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    /*
+     * Два способа читать переписку:
+     *   after=  — «что нового» (опрос открытого чата), вверх по возрастанию;
+     *   before= — «что было раньше» (прокрутка к началу), приходит куском
+     *             limit сообщений и поднимается по возрастанию id.
+     * has_more говорит, есть ли ещё история выше — по нему клиент решает,
+     * показывать ли «Показать более раннее».
+     */
+    let rows;
+    let hasMore = false;
+    if (before) {
+      const chunk = q.messagesBefore.all(t.id, before, limit);
+      hasMore = chunk.length === limit;
+      const first = q.firstMessage.get(t.id);
+      if (first && chunk.length && chunk[chunk.length - 1].id <= first.id) hasMore = false;
+      rows = chunk.reverse();
+    } else {
+      /*
+       * Первая загрузка — по умолчанию «последние limit сообщений», а не
+       * «первые 200»: в живом чате нужны свежие, а не самые старые. Курсор
+       * after= (опрос чата) листает вперёд порциями по 200 без изменений.
+       */
+      if (!after) {
+        const chunk = q.messagesBefore.all(t.id, Number.MAX_SAFE_INTEGER, limit);
+        rows = chunk.reverse();
+        hasMore = chunk.length === limit;
+        const first = q.firstMessage.get(t.id);
+        if (first && rows.length && rows[0].id <= first.id) hasMore = false;
+      } else {
+        rows = q.messages.all(t.id, after);
+      }
+    }
+    const mapped = rows.map((m) => ({
       id: m.id,
       from_me: m.from_pet === mine.id,
       text: m.text,
       sticker: !!m.sticker,
       created_at: m.created_at,
     }));
-    res.json({ thread: { id: t.id, my_pet: publicPet(mine), peer }, messages: rows });
+    res.json({ thread: { id: t.id, my_pet: publicPet(mine), peer }, messages: mapped, has_more: hasMore });
   }));
 
   r.post('/threads/:id/messages', h((req, res) => {
