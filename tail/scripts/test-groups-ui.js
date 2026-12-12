@@ -184,7 +184,7 @@ async function register(nick, pet) {
     ok(!!(A.relay && A.relay.owner), 'Аня вошла в аккаунт в интерфейсе', A.relay && A.relay.owner && A.relay.owner.nick);
 
     // 1. кнопка группового чата на экране «Рядом»
-    ok(!!q('#btn-group-new'), 'кнопка группового чата есть на экране «Рядом»');
+    ok(!!q('#btn-group-new') && !!q('#btn-chats-new'), 'кнопка новой группы есть на «Рядом» и на экране чатов');
     q('#btn-group-new').click();
     await wait(700);
     ok(q('#modal-group-new').classList.contains('on'), 'окно создания группы открылось');
@@ -283,8 +283,24 @@ async function register(nick, pet) {
     const backInList = (await api('GET', '/groups', undefined, anya.cookie)).data.groups[0];
     ok(backInList.hidden === false, 'своё сообщение возвращает группу в список', backInList.hidden);
     A.closeAllModals();
-    q('#btn-threads').click();
+    // переписки живут на отдельной вкладке «Чаты»
+    q('.tab[data-tab="chats"]').click();
     await wait(600);
+    ok(q('#screen-chats').classList.contains('active'), 'вкладка «Чаты» открывает экран переписок');
+    ok(!!q('#thread-list [data-group]'), 'список переписок виден на экране чатов');
+    ok(qq('.tabbar .tab').length === 6, 'в нижнем меню шесть вкладок (с «Чатами»)', qq('.tabbar .tab').length);
+    ok(!q('#modal-threads'), 'отдельной модалки переписок больше нет');
+    // сегменты «Все / Личные / Группы»
+    q('#chats-tabs [data-ctab="private"]').click();
+    await wait(300);
+    ok(qq('#thread-list [data-group]').length === 0, 'фильтр «Личные» скрывает группы');
+    ok(/Личных переписок пока нет/.test(q('#thread-list').textContent), 'фильтр «Личные» объясняет пустоту');
+    q('#chats-tabs [data-ctab="groups"]').click();
+    await wait(300);
+    ok(qq('#thread-list [data-group]').length === 1, 'фильтр «Группы» показывает группу');
+    q('#chats-tabs [data-ctab="all"]').click();
+    await wait(200);
+    ok(q('#chats-tabs [data-ctab="all"]').classList.contains('active'), 'возврат в «Все»');
 
 
     // 7. список переписок показывает группу

@@ -592,24 +592,26 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; will-change: transform;
   height: calc(var(--tabbar-h) + var(--safe-bottom)); padding-bottom: var(--safe-bottom);
   /* minmax(0,1fr): колонки не раздуваются под самую длинную подпись, поэтому
-     пять вкладок всегда влезают в экран, а подпись при нехватке места
-     обрезается многоточием, а не вылезает за край */
-  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center;
+     все вкладки всегда влезают в экран, а подпись при нехватке места
+     ужимается, а не вылезает за край. Вкладок шесть — с «Чатами». */
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center;
   background: rgba(252,250,245,.94); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
   border-top: 1px solid var(--line);
 }
 .tab { position: relative; min-width: 0; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: #93A096; transition: color .18s; }
-.tab svg { width: 22px; height: 22px; stroke-width: 1.85; }
+.tab svg { width: 21px; height: 21px; stroke-width: 1.85; }
 /* Подпись вкладки не должна вылезать за колонку: у «Справочник» длина
    впритык к 5-колоночной сетке, поэтому текст ужимается по ширине
    (scale вниз на пару процентов), а не обрезается и не наезжает на соседа. */
-.tab-label { display: block; font-size: 10px; font-weight: 800; letter-spacing: -.01em; white-space: nowrap; transform-origin: center; }
+.tab-label { display: block; font-size: 9.5px; font-weight: 800; letter-spacing: -.02em; white-space: nowrap; transform-origin: center; }
 .tab-label.fit { transform: scale(var(--fit, 1)); }
 .tab.active { color: var(--green); }
 .tab.active svg { stroke-width: 2.2; }
 .tab:active svg { transform: scale(.92); }
 .tab-live { position: absolute; top: 8px; right: calc(50% - 16px); width: 7px; height: 7px; border-radius: 50%; background: #FF5A4A; }
 .tab-badge { position: absolute; top: 8px; right: calc(50% - 16px); width: 8px; height: 8px; border-radius: 50%; background: var(--red); }
+/* На «Рядом» теперь только точка (число показывает вкладка «Чаты») */
+.tab-badge.count.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; top: 9px; right: calc(50% - 15px); }
 
 /* ---------- МОДАЛЬНЫЕ ОКНА ---------- */
 /* Затемнение и модальные окна лежат вне .app (см. index.html) и считаются от
@@ -954,10 +956,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   #screen-nearby .page-head { padding-left: 16px; padding-right: 16px; gap: 8px; }
   #screen-nearby .page-head h1 { font-size: 25px; }
 }
-@media (max-width: 340px) {
+@media (max-width: 360px) {
   #screen-nearby .page-head h1 { font-size: 23px; }
-  /* на узких экранах подписи вкладок чуть мельче — «Справочник» влезает целиком */
-  .tab-label { font-size: 9.5px; letter-spacing: -.02em; }
+  /* шесть вкладок: «Справочник» ужимается по ширине, а не обрезается */
+  .tab-label { font-size: 9px; letter-spacing: -.03em; }
+  .tab svg { width: 20px; height: 20px; }
 }
 /* Чип и кнопки в шапке «Рядом» не сжимаются, поэтому заголовок должен
    переноситься по словам; разрыв внутри слова — только если оно не влезает
@@ -974,7 +977,6 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .tab.has-unread span { color: var(--green); font-weight: 700; }
 .toast .toast-action { margin-left: 4px; flex: 0 0 auto; border: 0; border-radius: 999px; padding: 6px 12px; background: var(--green); color: #fff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; touch-action: manipulation; }
 .toast .toast-action:active { transform: scale(.97); }
-.thread-badge { position: absolute; top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--red); color: #fff; font-size: 10px; font-weight: 800; font-style: normal; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg); }
 
 .acc-who { display: flex; align-items: center; gap: 11px; padding: 12px; border-radius: 16px; background: var(--green-soft); margin-bottom: 12px; }
 .acc-who > span { width: 42px; height: 42px; border-radius: 13px; background: #fff; display: grid; place-items: center; font-size: 22px; }
@@ -1185,6 +1187,20 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   border-radius: 50%; background: var(--red); box-shadow: 0 0 0 2px #fff;
 }
 .account-chip { position: relative; }
+
+/* ---------- ЭКРАН «ЧАТЫ» ---------- */
+/* Список переписок — отдельная вкладка нижнего меню. Раньше это была
+   модалка из шапки «Рядом»: список приходилось искать, а закрытие окна
+   сбрасывало контекст. */
+.screen-chats { background: var(--bg); }
+.chats-head-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+#chats-tabs { padding-bottom: 2px; }
+.chats-block { padding: 14px 14px 0; }
+.chats-block .thread-list { gap: 9px; }
+.chats-note { font-size: 11px; line-height: 1.5; font-weight: 600; color: var(--muted); padding: 14px 4px 0; }
+@media (max-width: 360px) {
+  #chats-tabs .seg { font-size: 11.5px; padding-left: 4px; padding-right: 4px; }
+}
 
 /* ============ устойчивая вёрстка: длинные ники, узкие экраны, чат ============ */
 
