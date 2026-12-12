@@ -643,6 +643,20 @@
       <button class="btn-micro" id="alerts-read-all">Прочитать все</button>
       <button class="btn-micro" id="alerts-clear-all">Удалить все</button>
     </div>
+    <!--
+      Та же настройка уведомлений, что в «Настройках», но по месту: человек
+      открыл колокольчик, а пуши не включены — здесь же и включаются. Как
+      только пуши включены, баннер убираем совсем: настройка не нужна тому,
+      у кого она уже работает.
+    -->
+    <div class="alerts-push hidden" id="alerts-push">
+      <span class="ap-ico"><svg><use href="#i-bell"/></svg></span>
+      <div class="ap-main">
+        <b id="alerts-push-title">Включить уведомления?</b>
+        <small id="alerts-push-note">Сейчас сообщения видны только здесь, внутри приложения</small>
+      </div>
+      <button class="btn-micro" id="alerts-push-turn">Включить</button>
+    </div>
     <div class="alerts-list" id="alerts-list"></div>
     <p class="micro" id="alerts-note">Уведомления от приложения хранятся здесь 90 дней. Удалённые не возвращаются.</p>
   </div>

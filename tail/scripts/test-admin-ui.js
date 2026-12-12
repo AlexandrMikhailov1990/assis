@@ -250,6 +250,8 @@ async function login(nick, pass) {
     ok(/id="btn-alerts"/.test(indexHtml) && /id="alert-badge"/.test(indexHtml), 'в шапке приложения есть значок уведомлений');
     ok(/id="modal-alerts"/.test(indexHtml) && /id="alerts-list"/.test(indexHtml), 'есть экран со списком уведомлений');
     ok(/id="me-alerts"/.test(indexHtml), 'в профиле есть пункт «Уведомления»');
+    ok(/id="alerts-push"/.test(indexHtml) && /id="alerts-push-turn"/.test(indexHtml),
+      'в окне уведомлений есть настройка, которую включают по месту');
     const appJs = await (await fetch(BASE + '/app.js')).text();
     ok(/API\.notifications\(/.test(appJs) && /function openAlerts\(/.test(appJs), 'приложение запрашивает и открывает уведомления');
     ok(/open === 'alerts'|get\('open'\) === 'alerts'/.test(appJs), 'клик по пушу открывает уведомления кабинета');

@@ -7,7 +7,8 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node scripts/test-api.js",
-    "test:ui": "node scripts/test-admin-ui.js"
+    "test:ui": "node scripts/test-admin-ui.js",
+    "test:push": "node scripts/test-push-banner.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

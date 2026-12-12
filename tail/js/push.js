@@ -166,6 +166,18 @@
     return enable();
   }
 
+  /**
+   * Пуши на этом устройстве действительно работают: есть подписка и разрешение.
+   * По этому признаку интерфейс решает, показывать ли настройку в окне
+   * уведомлений — включённую настройку второй раз не показываем.
+   */
+  async function enabled() {
+    const app = T();
+    if (!support().ok) return false;
+    if (app.pushPermission() !== 'granted') return false;
+    return !!(await current());
+  }
+
   /** Текст состояния под кнопкой: честно, без «включено» при отказе. */
   function stateText() {
     const app = T();
@@ -180,7 +192,10 @@
 
   async function render() {
     const app = T();
-    const has = !!(await current()) && app.pushPermission() === 'granted';
+    const has = await enabled();
+    // настройку уведомлений дублируем в окне уведомлений (колокольчик), но
+    // только пока пуши не включены: включённая настройка там не нужна
+    renderAlertsToggle(has);
     // две точки входа: настройки приложения и карточка аккаунта
     const pairs = [
       ['btn-enable-push', 'btn-enable-push-text', 'push-state'],
@@ -196,6 +211,49 @@
     });
   }
 
+  /**
+   * Баннер «включить уведомления» в окне уведомлений. Показываем ровно в тех
+   * случаях, когда человеку есть что включить:
+   *  - он вошёл (гостю пуши не нужны, ему сначала аккаунт);
+   *  - устройство умеет пуши, разрешение не запрещено навсегда;
+   *  - пуши ещё не включены (включённые — не показываем совсем).
+   * Причина, по которой включить нельзя (iPhone без установки, запрет в
+   * браузере), пишется текстом — иначе кнопка просто молчит.
+   */
+  function renderAlertsToggle(has) {
+    const box = document.getElementById('alerts-push');
+    if (!box) return;
+    const app = T();
+    const st = support();
+    const perm = app.pushPermission();
+    const allowed = !!app.relay.owner && st.ok && perm !== 'denied';
+    const show = allowed && !has;
+    box.classList.toggle('hidden', !show);
+    if (!show) return;
+    const note = document.getElementById('alerts-push-note');
+    const turn = document.getElementById('alerts-push-turn');
+    if (turn) turn.textContent = perm === 'granted' ? 'Подписать' : 'Включить';
+    if (note) {
+      note.textContent = perm === 'granted'
+        ? 'Разрешение уже выдано — осталось подписать это устройство'
+        : 'Сейчас сообщения видны только здесь, внутри приложения';
+    }
+  }
+
+  function toggleFromAlerts() {
+    const app = T();
+    if (!app.relay.owner) {
+      app.toast('Войдите в аккаунт — уведомления привязаны к нему', { icon: 'lock', kind: 'warn' });
+      return;
+    }
+    // поддержка/запрет уже объяснены текстом баннера — здесь просто пробуем
+    if (!support().ok || app.pushPermission() === 'denied') {
+      app.toast(stateText(), { icon: 'warn', kind: 'warn', time: 7000 });
+      return;
+    }
+    enable().then(() => render());
+  }
+
   // подписка могла быть создана раньше — сверяем её с сервером при входе
   async function syncOnLogin() {
     const app = T();
@@ -205,11 +263,13 @@
     return savePushSubscription(sub);
   }
 
-  window.TailPush = { support, enable, disable, toggle, render, current, savePushSubscription, syncOnLogin };
+  window.TailPush = { support, enable, disable, toggle, render, current, enabled, savePushSubscription, syncOnLogin };
 
   document.addEventListener('DOMContentLoaded', () => {
     const btn = document.getElementById('btn-enable-push');
     if (btn) btn.addEventListener('click', () => toggle());
+    const inAlerts = document.getElementById('alerts-push-turn');
+    if (inAlerts) inAlerts.addEventListener('click', toggleFromAlerts);
     render();
   });
 })();

@@ -2795,6 +2795,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     if (!alerts.loaded) $('#alerts-list').innerHTML = '<p class="alerts-empty">Загружаем…</p>';
     renderAlerts();
     openModal('modal-alerts');
+    // настройка уведомлений здесь же: покажем её, только если пуши не включены
+    if (window.TailPush) window.TailPush.render();
     fetchAlerts();
   }
 
