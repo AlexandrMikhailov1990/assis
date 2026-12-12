@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.20';
+  const BUILD = '2026-12-13.21';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -591,9 +591,20 @@
       return now - h.createdAt < ttl * HOUR;
     });
     if (!relay.owner) return own;
-    const mine = new Set(serverHazards().filter(h => h.mine).map(h => h.id));
+    /*
+     * Серверные метки берём ВСЕ, включая свои.
+     *
+     * Раньше «свои» отбрасывались: считалось, что локальная копия их уже
+     * нарисовала. Но локальная копия живёт только в этом браузере, и после
+     * перезагрузки, очистки данных или на втором устройстве свои же метки
+     * исчезали с карты — при том, что счётчик их честно считал. Теперь
+     * серверная метка рисуется всегда, а дубликат локальной отсекаем по
+     * serverId: свежая локальная копия (в очереди или только что поставленная)
+     * главнее.
+     */
+    const localServerIds = new Set(S.hazards.filter(h => h.serverId).map(h => Number(h.serverId)));
     const shared = serverHazards()
-      .filter(h => !mine.has(h.id))
+      .filter(h => !localServerIds.has(Number(h.id)))
       .map(fromServerHazard);
     return own.concat(shared);
   }
@@ -964,6 +975,9 @@
   window.TailPlaces = { allPlaces, fitPlaces, openPlaceById, centerOn };
   map.onMarker = mk => {
     if (mk.kind === 'hazard') openHazardDetail(mk.ref);
+    // несколько опасностей в одной зоне: сначала список, иначе человек видит
+    // «3 метки», жмёт и попадает в случайную из них
+    else if (mk.kind === 'hazardGroup') openHazardList(mk.ref);
     else if (mk.kind === 'place') openPlace(mk.ref);
     else if (mk.kind === 'dog') openChat(mk.ref);
   };
@@ -1046,7 +1060,9 @@
   function syncMap() {
     const live = liveHazards();
     map.setData({
-      hazards: live.filter(h => !h.queued).slice(0, 40),
+      // не режем список «сверху»: свои и свежие могли не попасть в первые 40,
+      // и на карте пропадала метка, которую человек только что поставил
+      hazards: live.filter(h => !h.queued).slice(-80),
       places: mapPlaces(), vets: mapVets(),
       dogs: isNearbyOn() ? nearbyDogs() : [],
       selected: map.selectedId, user: USER
@@ -1055,7 +1071,9 @@
     const dogsNear = nearbyDogs().length;
     // в точке отсчёта показываем все метки сообщества вокруг, а не только свои
     $('#stat-hazards').textContent = near.length;
-    $('#stat-hazards-label') && ($('#stat-hazards-label').textContent = 'опасностей в 500 м');
+    // радиус тот же, что у баннера ниже (600 м): подпись «в 500 м» при подсчёте
+    // по 600 м давала расхождение с числом, которое человек видит на карте
+    $('#stat-hazards-label') && ($('#stat-hazards-label').textContent = 'опасностей в 600 м');
     $('#stat-dogs').textContent = isNearbyOn() ? dogsNear : 0;
     const banner = $('#safety-banner');
     if (near.length) {
@@ -1405,6 +1423,45 @@
       .catch(() => { /* сети нет — остаются локальные метки */ });
   }
 
+  /*
+   * Список опасностей в одной точке.
+   *
+   * Сервер отдаёт не точное место, а центр зоны ~240 м: несколько разных
+   * опасностей в одной зоне приходят с одинаковыми координатами. На карте они
+   * разведены по кругу с числом в центре, а по нажатию на кучку открывается
+   * этот список — иначе человек видит «3 метки», жмёт и попадает в одну из них,
+   * не понимая, куда делись остальные.
+   */
+  function openHazardList(list) {
+    const items = (list || []).slice().sort((a, b) => (Number(!!b.mine) - Number(!!a.mine)) || (b.createdAt - a.createdAt));
+    if (!items.length) return;
+    if (items.length === 1) { openHazardDetail(items[0]); return; }
+    const box = $('#hl-items');
+    box.innerHTML = items.map((hz, i) => {
+      const t = D.HAZARD_TYPES[hz.type] || D.HAZARD_TYPES.bait;
+      const ageH = Math.max(0, Math.round((Date.now() - hz.createdAt) / HOUR));
+      const who = hz.mine ? '<span class="hz-mine">моя</span>' : '';
+      const conf = Number(hz.confirms) || 0;
+      return `<button class="hazard-item" data-hz-index="${i}">
+        <span class="h-ico" style="background:${t.bg}">${t.icon}</span>
+        <span>
+          <b>${escapeHTML(t.short)}</b>
+          <small>${ageH < 1 ? 'меньше часа назад' : ageH + ' ч назад'}${conf ? ` · ${conf} ${conf === 1 ? 'подтверждение' : 'подтверждения'}` : ''}</small>
+        </span>
+        ${who}
+        <svg class="hz-caret" width="18" height="18"><use href="#i-chevron"/></svg>
+      </button>`;
+    }).join('');
+    box.querySelectorAll('[data-hz-index]').forEach(btn => btn.addEventListener('click', () => {
+      const hz = items[Number(btn.dataset.hzIndex)];
+      closeModal('modal-hazard-list');
+      openHazardDetail(hz);
+    }));
+    $('#hl-title').textContent = `В этой точке ${items.length} ${items.length < 5 ? 'метки' : 'меток'}`;
+    $('#hl-meta').textContent = 'Место показано зоной ~240 м, поэтому точки рядом. Выберите, что посмотреть.';
+    openModal('modal-hazard-list');
+  }
+
   function openHazardDetail(hz) {
     const t = D.HAZARD_TYPES[hz.type];
     const ageH = (Date.now() - hz.createdAt) / HOUR;
@@ -1415,6 +1472,8 @@
     // чтобы не выдавать приблизительную точку за адрес
     $('#hd-meta').textContent = `Поставлена ${Math.floor(ageH)} ч назад · ${Number(hz.confirms) || 0} подтверждений`
       + (hz.zoned ? ' · место — зона ~240 м' : '');
+    // textContent — значит теги из комментария не исполнятся; ссылки сервер к
+    // этому моменту уже вырезал, но текст всё равно чужой
     $('#hd-hint').textContent = t.hint + (hz.comment ? ` · «${hz.comment}»` : '');
     $('#hd-ttl-label').textContent = left > 1 ? `Скрыть автоматически через ${Math.round(left)} ч` : 'Срок жизни истекает — продлите, если опасно';
     $('#hd-ttl-fill').style.width = Math.max(4, (left / t.ttl) * 100) + '%';
@@ -4742,7 +4801,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (el) el.textContent = greeting();
     }, 10 * 60e3);
     $('#map-dog-avatar').textContent = S.pet.avatar;
-    map.setData({ hazards: liveHazards().filter(h => !h.queued), places: mapPlaces(), vets: mapVets(), dogs: [], user: USER });
+    map.setData({ hazards: liveHazards().filter(h => !h.queued).slice(-80), places: mapPlaces(), vets: mapVets(), dogs: [], user: USER });
     if (!S.settings.geoAsked || !GEO.real) setTimeout(() => fitPlaces('all'), 260);
     map.centerOn(USER.lat - 0.0011, USER.lng, 0.95);
     map.start();
@@ -4976,7 +5035,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     __revealField: revealField,
     // опасности: окно карточки, набор точек и загрузка общих меток — для тестов
     // и для случаев, когда их нужно открыть из другого модуля
-    openHazardDetail, openHazardModal, liveHazards, loadHazards, syncMap, flushQueue, S,
+    openHazardDetail, openHazardList, openHazardModal, liveHazards, loadHazards, syncMap, flushQueue, S,
     // координаты, от которых считается «вокруг меня»: нужны тестам и фиксам
     get user() { return USER; },
     // «Позвать друзей»: одно окно для кабинета и пустого списка переписок

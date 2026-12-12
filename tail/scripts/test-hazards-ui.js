@@ -259,6 +259,52 @@ async function openApp(cookie) {
     ok((afterOnline.data.hazards || []).some((h) => h.type === 'manhole'), 'вернулась сеть — метка ушла сама', afterOnline.data.hazards);
     ok(!(A.window.TailApp.S.hazards || []).some((h) => h.queued), 'очередь пуста после отправки');
 
+    /*
+     * 6.3 Три опасности в одной зоне.
+     *
+     * Сервер отдаёт центр зоны ~240 м, поэтому разные метки из одной зоны
+     * приходят с ОДИНАКОВЫМИ координатами. Раньше они рисовались друг поверх
+     * друга: подпись «3 метки», а на карте одна — жалоба владельца «пишет 3, но
+     * вижу 1». Проверяем, что на карте три отдельных значка и что по кучке
+     * открывается список из трёх.
+     */
+    for (const [type, comment] of [['dog', 'за забором'], ['construction', 'техника']]) {
+      const res = await api('POST', '/hazards', { type, lat: 55.7352, lng: 37.5843, comment }, boris.cookie);
+      ok(res.status === 201, `в одной зоне появилась метка «${type}»`, res.data);
+    }
+    await B.window.TailApp.loadHazards(true);
+    await wait(300);
+    // в браузере карта стоит на человеке; в jsdom follow не срабатывает сам
+    B.window.TailApp.map.flyTo(55.7352, 37.5843, 17);
+    B.window.TailApp.syncMap();
+    await wait(300);
+    const hzMarkers = (B.window.TailApp.map.markers || []).filter((m) => m.kind === 'hazard');
+    ok(hzMarkers.length >= 4, 'на карте отдельные значки для каждой метки (не одна поверх другой)', hzMarkers.length);
+    const distinct = new Set(hzMarkers.map((m) => `${Math.round(m.x)}:${Math.round(m.y)}`)).size;
+    ok(distinct === hzMarkers.length, 'ни один значок не перекрыт другим вплотную', distinct);
+    const groupMarker = (B.window.TailApp.map.markers || []).find((m) => m.kind === 'hazardGroup');
+    ok(!!groupMarker && groupMarker.ref.length >= 2, 'кучка кликабельна и знает свои метки', groupMarker && groupMarker.ref.length);
+    /*
+     * Свои метки не пропадают с карты. Раньше клиент выбрасывал серверные
+     * метки с mine:true, полагаясь на локальную копию, — и после перезагрузки
+     * или на втором устройстве свои же метки исчезали, хотя счётчик их считал.
+     */
+    const ownMarked = (B.window.TailApp.liveHazards() || []).filter((h) => h.mine);
+    ok(ownMarked.length >= 2, 'свои метки остаются на карте, даже если локальной копии нет', ownMarked.length);
+
+    if (groupMarker) {
+      B.window.TailApp.map.onMarker(groupMarker);
+      await wait(250);
+      ok(B.$('#modal-hazard-list').classList.contains('on'), 'по кучке открывается список, а не одна случайная метка');
+      const rows = B.window.document.querySelectorAll('#hl-items .hazard-item');
+      ok(rows.length === groupMarker.ref.length, 'в списке столько же строк, сколько меток в кучке', rows.length);
+      rows[0].click();
+      await wait(250);
+      ok(B.$('#modal-hazard-detail').classList.contains('on'), 'из списка открывается карточка выбранной метки');
+      B.window.document.querySelector('#modal-hazard-detail [data-close]').click();
+      await wait(150);
+    }
+
     // 7. Жалоба уходит на сервер
     B.window.TailApp.openHazardDetail({ id: 's' + hzId, serverId: hzId, type: 'glass', confirms: 1, createdAt: Date.now(), comment: 'Осколки', mine: false });
     await wait(150);

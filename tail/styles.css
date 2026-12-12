@@ -738,6 +738,16 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .reason-chip:active { background: var(--red-soft); border-color: #EDCFCA; color: var(--red); }
 #hd-confirms { margin-top: 12px; }
 
+/* Список опасностей в одной точке: сервер отдаёт зону ~240 м, поэтому
+   несколько меток могут делить координаты — их показывает этот список. */
+.hazard-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; max-height: 46vh; overflow-y: auto; }
+.hazard-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+.hazard-item .h-ico { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; font-size: 19px; flex: 0 0 auto; }
+.hazard-item b { display: block; font-size: 14px; font-weight: 800; letter-spacing: -.01em; }
+.hazard-item small { color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.hazard-item .hz-mine { font-size: 10px; font-weight: 800; color: var(--green); background: var(--green-soft); padding: 3px 7px; border-radius: 7px; margin-left: auto; flex: 0 0 auto; }
+.hazard-item .hz-caret { color: var(--muted); flex: 0 0 auto; }
+
 .chat-card { display: flex; flex-direction: column; padding-bottom: calc(14px + var(--safe-bottom)); }
 .chat-head { margin-bottom: 8px; align-items: center; }
 .chat-who { display: flex; align-items: center; gap: 10px; }

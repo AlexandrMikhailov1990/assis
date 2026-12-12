@@ -150,7 +150,7 @@
         <button class="btn-ghost round" id="btn-walk-flag" aria-label="Безопасные маршруты"><svg><use href="#i-route"/></svg></button>
       </div>
       <div class="sheet-sub" id="sheet-stats">
-        <span><b id="stat-hazards">0</b> <span id="stat-hazards-label">опасностей в 500 м</span></span>
+        <span><b id="stat-hazards">0</b> <span id="stat-hazards-label">опасностей в 600 м</span></span>
         <span><b id="stat-dogs">0</b> собак рядом</span>
         <span><b>72 ч</b> срок жизни метки</span>
       </div>
@@ -486,6 +486,25 @@
       <p class="micro" id="hd-report-note"></p>
     </div>
     <p class="micro" id="hd-confirms"></p>
+  </div>
+</div>
+
+<!--
+  Несколько опасностей в одной точке.
+  Место метки на сервере — центр зоны ~240 м, поэтому разные опасности в одной
+  зоне приходят с одинаковыми координатами. На карте они теперь разведены по
+  кругу с числом в центре, а по нажатию на кучку открывается этот список:
+  иначе человек жмёт «3 метки» и попадает в одну случайную.
+-->
+<div class="modal sheet-modal" id="modal-hazard-list" role="dialog" aria-modal="true" aria-labelledby="hl-title">
+  <div class="modal-card">
+    <div class="modal-head detail-head">
+      <div><span class="eyebrow">В этой точке</span></div>
+      <button class="icon-btn" data-close="modal-hazard-list" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <h2 id="hl-title">Опасности рядом</h2>
+    <p class="muted" id="hl-meta"></p>
+    <div class="hazard-list" id="hl-items"></div>
   </div>
 </div>
 
