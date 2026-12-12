@@ -141,7 +141,7 @@ async function register(nick, pet) {
       ...opts,
       headers: { ...(opts.headers || {}), Cookie: anya.cookie },
     });
-    for (const src of ['data.js', 'data-ru.js', 'data-regions.js', 'osm-shared.js', 'map.js', 'api.js', 'js/people.js', 'js/push.js', 'app.js']) {
+    for (const src of ['data.js', 'data-ru.js', 'data-regions.js', 'osm-shared.js', 'map.js', 'api.js', 'js/people.js', 'js/push.js', 'js/chat.js', 'app.js']) {
       window.eval(await (await fetch(`${BASE}/${src}`)).text());
     }
     await wait(600);
@@ -174,7 +174,7 @@ async function register(nick, pet) {
       ...opts,
       headers: { ...(opts.headers || {}), Cookie: anya.cookie },
     });
-    for (const src of ['data.js', 'data-ru.js', 'data-regions.js', 'osm-shared.js', 'map.js', 'api.js', 'js/people.js', 'js/push.js', 'app.js']) {
+    for (const src of ['data.js', 'data-ru.js', 'data-regions.js', 'osm-shared.js', 'map.js', 'api.js', 'js/people.js', 'js/push.js', 'js/chat.js', 'app.js']) {
       W.eval(await (await fetch(`${BASE}/${src}`)).text());
     }
     await wait(900);
@@ -315,7 +315,7 @@ async function register(nick, pet) {
       ...opts,
       headers: { ...(opts.headers || {}), Cookie: boris.cookie },
     });
-    for (const src of ['data.js', 'data-ru.js', 'data-regions.js', 'osm-shared.js', 'map.js', 'api.js', 'js/people.js', 'js/push.js', 'app.js']) {
+    for (const src of ['data.js', 'data-ru.js', 'data-regions.js', 'osm-shared.js', 'map.js', 'api.js', 'js/people.js', 'js/push.js', 'js/chat.js', 'app.js']) {
       BW.eval(await (await fetch(`${BASE}/${src}`)).text());
     }
     await wait(900);
