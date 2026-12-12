@@ -74,6 +74,26 @@
   <!-- ================== КАРТА ================== -->
   <section class="screen screen-map active" id="screen-map" data-screen="map">
     <canvas id="map-canvas" class="map-canvas" aria-label="Карта безопасности района"></canvas>
+    <!--
+      Выбор точного места опасности.
+      Владелец попросил именно это: раньше место молча округлялось до зоны
+      ~240 м, и метки из одного двора валились в одну точку. Здесь карта
+      двигается под неподвижной булавкой в центре, а «Здесь» отдаёт её
+      координаты. Легенда сверху объясняет жест — иначе люди пробуют таскать
+      булавку пальцем.
+    -->
+    <div class="pin-pick hidden" id="pin-pick">
+      <div class="pin-pick-head">
+        <button class="icon-btn" id="pin-pick-cancel" aria-label="Отменить выбор места"><svg><use href="#i-close"/></svg></button>
+        <div class="pin-pick-hint">Двигайте карту — булавка останется в центре</div>
+      </div>
+      <div class="pin-pick-cross" aria-hidden="true"><span></span></div>
+      <div class="pin-pick-foot">
+        <div class="pin-pick-coords" id="pin-pick-coords">—</div>
+        <button class="btn-primary" id="pin-pick-ok"><svg><use href="#i-check"/></svg> Здесь</button>
+      </div>
+    </div>
+
     <div class="map-fallback" id="map-fallback">
       <em>🐾</em>
       <div>Карта не загрузилась.</div>
@@ -453,6 +473,8 @@
       <input id="hazard-comment" maxlength="90" placeholder="Например: у 2-го подъезда, куски колбасы">
     </div>
     <div class="pin-note"><svg><use href="#i-pin"/></svg><span id="hazard-coords">Точка: текущее местоположение</span></div>
+    <!-- Место опасности ставится на карте: кнопка открывает выбор точки -->
+    <button class="btn-ghost wide" id="hazard-pick-place"><svg><use href="#i-pin"/></svg> Указать место на карте</button>
     <button class="btn-primary wide" id="hazard-submit"><svg><use href="#i-flag"/></svg> Поставить метку</button>
     <p class="micro">Метка видна всем 72 часа. Другие могут продлить её, если опасность осталась.</p>
   </div>
@@ -480,6 +502,9 @@
       <button class="btn-primary" id="hd-confirm"><svg><use href="#i-check"/></svg> Всё ещё актуально</button>
       <button class="btn-ghost" id="hd-report"><svg><use href="#i-warn"/></svg> Жалоба</button>
     </div>
+    <div class="detail-actions">
+      <button class="btn-ghost wide" id="hd-show"><svg><use href="#i-pin"/></svg> Показать на карте</button>
+    </div>
     <div class="report-box hidden" id="hd-report-box">
       <p class="micro">Выберите причину. Жалоба анонимна.</p>
       <div class="reason-row" id="hd-reasons"></div>
@@ -491,10 +516,11 @@
 
 <!--
   Несколько опасностей в одной точке.
-  Место метки на сервере — центр зоны ~240 м, поэтому разные опасности в одной
-  зоне приходят с одинаковыми координатами. На карте они теперь разведены по
-  кругу с числом в центре, а по нажатию на кучку открывается этот список:
-  иначе человек жмёт «3 метки» и попадает в одну случайную.
+  Место метки человек ставит сам, но метки всё равно бывают рядом (второй
+  подъезд, соседний двор) или совпадают у старых «зонных» отметок. На карте
+  такие точки разведены по кругу с числом в центре, а по нажатию на кучку
+  открывается этот список: иначе человек жмёт «3 метки» и попадает в одну
+  случайную.
 -->
 <div class="modal sheet-modal" id="modal-hazard-list" role="dialog" aria-modal="true" aria-labelledby="hl-title">
   <div class="modal-card">

@@ -1295,14 +1295,25 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 201 && r.data.hazard && r.data.hazard.mine === true, 'метка создаётся и помечена как своя', { status: r.status, data: r.data });
     const hzId = r.data.hazard.id;
     ok(!/https?:|spam\.example/.test(r.data.hazard.comment || ''), 'ссылка из комментария вырезана (спам и фишинг)', r.data.hazard.comment);
-    // место округлено до зоны ~240 м: точный адрес автора не сохраняется
-    ok(Math.abs(r.data.hazard.lat - LAT) < 0.0022 && Math.abs(r.data.hazard.lng - LNG) < 0.0022
-      && r.data.hazard.lat !== LAT, 'место хранится центром зоны, а не точной точкой', { lat: r.data.hazard.lat, lng: r.data.hazard.lng });
+    /*
+     * Место опасности — то, что человек поставил на карте, до метра: именно
+     * этого просил владелец («отметить точное место опасности»). Точность не
+     * выдаёт автора: это координаты опасности, а не человека, и ника автора в
+     * ответе нет.
+     */
+    ok(r.data.hazard.lat === LAT && r.data.hazard.lng === LNG && r.data.hazard.approx === false,
+      'место метки сохраняется точным, как поставил человек', { lat: r.data.hazard.lat, lng: r.data.hazard.lng, approx: r.data.hazard.approx });
     ok(r.data.hazard.owner_id === undefined && r.data.hazard.owner === undefined, 'автор метки не отдаётся', Object.keys(r.data.hazard));
     r = await a('POST', '/hazards', { type: 'bait', lat: LAT, lng: LNG, comment: 'вторая' });
     ok(r.status === 201, 'другая опасность в той же зоне разрешена', r.status);
-    r = await a('POST', '/hazards', { type: 'glass', lat: LAT, lng: LNG });
-    ok(r.status === 409, 'такую же опасность в той же зоне второй раз не ставят', { status: r.status, error: r.data.error });
+    // «рядом» — это ~60 м: та же опасность в той же точке или через дорогу
+    // считается дублем (точное совпадение входит в этот радиус)
+    r = await a('POST', '/hazards', { type: 'glass', lat: LAT + 0.0003, lng: LNG });
+    ok(r.status === 409, 'такую же опасность в 30 м считают дублем', { status: r.status, error: r.data.error });
+    // а за пределами 60 м — это уже другое место, метка ставится
+    r = await a('POST', '/hazards', { type: 'glass', lat: LAT + 0.0012, lng: LNG });
+    ok(r.status === 201, 'в 130 м та же опасность — уже другое место', { status: r.status, error: r.data.error });
+    let glassFarId = r.status === 201 ? r.data.hazard.id : null;
     r = await a('POST', '/hazards', { type: 'unknown', lat: LAT, lng: LNG });
     ok(r.status === 400, 'неизвестный тип опасности отклоняется', r.status);
     r = await a('POST', '/hazards', { type: 'glass', lat: 999, lng: LNG });

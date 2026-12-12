@@ -78,10 +78,12 @@ const q = {
     WHERE zone_lat BETWEEN ? AND ? AND zone_lng BETWEEN ? AND ?
       AND created_at > ? ORDER BY confirms DESC, id DESC LIMIT 200`),
   hazardById: db.prepare('SELECT * FROM hazards WHERE id = ?'),
+  // «такая же опасность рядом»: раньше сравнивали точное совпадение центра
+  // зоны, теперь место ставит человек — поэтому сравниваем в пределах ~60 м
   hazardSame: db.prepare(`SELECT * FROM hazards
-    WHERE type = ? AND zone_lat = ? AND zone_lng = ? AND created_at > ?
-    ORDER BY id DESC LIMIT 1`),
-  addHazard: db.prepare('INSERT INTO hazards (type, zone_lat, zone_lng, comment, owner_id) VALUES (?, ?, ?, ?, ?)'),
+    WHERE type = ? AND zone_lat BETWEEN ? AND ? AND zone_lng BETWEEN ? AND ?
+      AND created_at > ? ORDER BY id DESC LIMIT 1`),
+  addHazard: db.prepare('INSERT INTO hazards (type, zone_lat, zone_lng, exact_pos, comment, owner_id) VALUES (?, ?, ?, ?, ?, ?)'),
   confirmHazard: db.prepare('UPDATE hazards SET confirms = confirms + 1 WHERE id = ?'),
   hazardConfirmOf: db.prepare('SELECT 1 FROM hazard_confirms WHERE hazard_id = ? AND owner_id = ?'),
   addHazardConfirm: db.prepare('INSERT OR IGNORE INTO hazard_confirms (hazard_id, owner_id) VALUES (?, ?)'),
@@ -1287,8 +1289,10 @@ function tailRouter(opts) {
    * собачникам») не работал. Теперь метка общая.
    *
    * Приватность и злоупотребления — по каждому пункту:
-   *   - точные координаты не сохраняются: в базу уходит центр зоны ~240 м
-   *     (A.toZone), как у «кто рядом». Восстановить адрес автора нельзя;
+   *   - место метки сохраняется точным: его ставит сам человек булавкой на
+   *     карте (владелец попросил именно «отметить точное место опасности»).
+   *     Это место опасности, а не координаты автора: собственные координаты
+   *     по-прежнему уходят только зоной ~200 м в статусе «рядом»;
    *   - автор никогда не отдаётся другим (в ответе нет owner_id и ника);
    *   - комментарий видят другие люди, поэтому: управляющие символы и переводы
    *     строк вычищаются (A.cleanText), длина до 90, ссылки (http/www) и
@@ -1320,15 +1324,21 @@ function tailRouter(opts) {
 
   const HAZARD_TYPES = ['bait', 'glass', 'dog', 'manhole', 'construction'];
 
-  /** Метка в том виде, в каком её видят другие: без автора и без точного места. */
+  /** Метка в том виде, в каком её видят другие: без автора. */
   function hazardCard(h, owner) {
     const ageH = Math.max(0, (Date.now() - new Date(h.created_at).getTime()) / 3600e3);
     return {
       id: h.id,
       type: h.type,
-      // центр зоны, а не место автора: того же порядка точности, что «кто рядом»
+      /*
+       * Место, которое человек поставил на карте. Точность до метров — это и
+       * есть смысл метки: «стекло вот здесь», а не «где-то в радиусе 240 м».
+       * approx = true только у старых меток, которые сохранились центром зоны:
+       * интерфейс подписывает такое место зоной, а не точкой.
+       */
       lat: h.zone_lat,
       lng: h.zone_lng,
+      approx: !h.exact_pos,
       comment: h.comment || '',
       created_at: h.created_at,
       confirms: h.confirms || 0,
@@ -1361,27 +1371,45 @@ function tailRouter(opts) {
     res.json({ hazards: rows.map((h) => hazardCard(h, owner)) });
   }));
 
-  /* Новая метка. Место округляется до зоны, автор не разглашается. */
+  /*
+   * Новая метка. Место человек ставит на карте булавкой — сохраняем его как
+   * есть (до 5 знаков после запятой, ~1 м), автор не разглашается.
+   *
+   * Кто угодно другой по-прежнему не может узнать, кто поставил метку: в
+   * ответе нет owner_id, а место — это то место, куда человек ткнул, а не его
+   * собственные координаты (те приходят отдельно и округляются до зоны).
+   */
   r.post('/hazards', h((req, res) => {
     const owner = requireOwner(req);
-    if (!A.rateLimit('hazard-add:' + owner.id, 5, 3600e3)) throw bad('Слишком много меток за час, подождите', 429);
+    /*
+     * Сначала проверяем сам запрос, и только потом тратим лимит частоты.
+     * Иначе кривой запрос (неизвестный тип, координаты вне диапазона) съедал
+     * одну из пяти меток в час и отвечал 429 вместо понятной ошибки.
+     */
     const type = String(req.body.type || '');
     if (!HAZARD_TYPES.includes(type)) throw bad('Неизвестный тип опасности');
     const lat = Number(req.body.lat);
     const lng = Number(req.body.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
     if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw bad('Координаты вне диапазона');
-    const zone = A.toZone(lat, lng);
-    // та же опасность в той же зоне уже отмечена: не плодим точки, а говорим
+    if (!A.rateLimit('hazard-add:' + owner.id, 5, 3600e3)) throw bad('Слишком много меток за час, подождите', 429);
+    // ~1 м: больше знаков в координате не имеет смысла и только шумит в базе
+    const place = { lat: Math.round(lat * 1e5) / 1e5, lng: Math.round(lng * 1e5) / 1e5 };
+    // та же опасность рядом (~60 м) уже отмечена: не плодим точки, а говорим
     // «уже есть» — человек сможет подтвердить её, а не ставить двадцатую
-    const dup = q.hazardSame.get(type, zone.lat, zone.lng, new Date(Date.now() - 24 * 3600e3).toISOString());
+    const dLat = 60 / 111320;
+    const dLng = 60 / (111320 * Math.cos(place.lat * Math.PI / 180));
+    const dup = q.hazardSame.get(type,
+      place.lat - dLat, place.lat + dLat, place.lng - dLng, place.lng + dLng,
+      new Date(Date.now() - 24 * 3600e3).toISOString());
     if (dup) {
       const err = bad('Такую опасность здесь уже отметили — подтвердите её на карте', 409);
       err.code = 'duplicate';
       err.hazard = hazardCard(dup, owner);
       throw err;
     }
-    const id = Number(q.addHazard.run(type, zone.lat, zone.lng, cleanHazardComment(req.body.comment) || null, owner.id).lastInsertRowid);
+    const id = Number(q.addHazard.run(type, place.lat, place.lng, 1,
+      cleanHazardComment(req.body.comment) || null, owner.id).lastInsertRowid);
     const hz = q.hazardById.get(id);
     res.status(201).json({ hazard: hazardCard(hz, owner) });
   }));
