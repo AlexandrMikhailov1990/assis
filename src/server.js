@@ -23,7 +23,22 @@ app.get('/api/health', (req, res) => res.json({ ok: true }));
 // подключается ДО базовой авторизации админки.
 app.use('/api/tail', tailRouter());
 
-// ---------- Базовая авторизация (опционально) ----------
+// ---------- Базовая авторизация ----------
+/*
+ * Пароль админки обязателен в production. Раньше без ADMIN_PASSWORD интерфейс
+ * рассыльщика открывался всем, и в логе была только строчка-предупреждение —
+ * на публичном сервере это «админка без пароля» (аудит релиза, W6).
+ * TAIL_ALLOW_OPEN_ADMIN=1 оставлен для локальной отладки, по умолчанию — нет.
+ */
+if (!process.env.ADMIN_PASSWORD) {
+  if (process.env.NODE_ENV === 'production' && process.env.TAIL_ALLOW_OPEN_ADMIN !== '1') {
+    console.error('✗ ADMIN_PASSWORD не задан. На публичном сервере интерфейс рассыльщика');
+    console.error('  без пароля — это открытая админка. Задайте ADMIN_PASSWORD в переменных');
+    console.error('  проекта и перезапустите. Для локального просмотра: TAIL_ALLOW_OPEN_ADMIN=1');
+    process.exit(1);
+  }
+  console.warn('⚠️  ADMIN_PASSWORD не задан — интерфейс разработки открыт без пароля.');
+}
 if (process.env.ADMIN_PASSWORD) {
   const user = process.env.ADMIN_USER || 'admin';
   const expected = 'Basic ' + Buffer.from(`${user}:${process.env.ADMIN_PASSWORD}`).toString('base64');
@@ -457,10 +472,6 @@ const host = process.env.HOST || '0.0.0.0';
 if (process.env.SEED_DEMO === '1' && require('./seed').seedIfEmpty()) {
   console.log('База пустая — добавлены демо-данные (SEED_DEMO=1)');
 }
-if (!process.env.ADMIN_PASSWORD) {
-  console.warn('⚠️  ADMIN_PASSWORD не задан — интерфейс открыт без пароля. Для публичного сервера обязательно задайте пароль!');
-}
-
 app.listen(port, host, () => {
   console.log(`Сервис рассылок запущен: http://localhost:${port}`);
   scheduler.start(Number(process.env.SCHEDULER_INTERVAL_SEC) || 15);

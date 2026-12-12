@@ -21,11 +21,80 @@ const { db: tailDb } = require('./db');
 
 const app = express();
 
-// За обратным прокси (Amvera, nginx) один хоп: доверяем только ему, иначе
-// клиент подделает X-Forwarded-For и обойдёт лимит попыток входа.
+// trust proxy оставлен для корректного req.secure (Secure-cookie за HTTPS),
+// но IP для лимитов считается по сокету — см. TAIL_TRUST_FORWARDED в api.js.
 app.set('trust proxy', Number(process.env.TRUST_PROXY_HOPS ?? 1));
 app.set('x-powered-by', false);
+
+/*
+ * Заголовки безопасности. Helmet не подключаем: нужен один осознанный набор,
+ * а не 15 директив по умолчанию, которые ломают карту и шрифты.
+ *
+ * CSP собирается из того, что приложение реально использует:
+ *   - шрифты Manrope с fonts.googleapis.com (стили) и fonts.gstatic.com (файлы);
+ *   - картинки: свои + data: (иконки/превью в base64) + тайлы карты;
+ *   - connect-src 'self': API и sw на своём домене, внешних запросов из JS нет.
+ * 'unsafe-inline' в style-src нужен из-за inline-стилей в разметке (позиции
+ * на карте); скриптов это не касается — тут только 'self'.
+ */
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  // тайлы карты грузятся через new Image() — это img-src, без этих хостов
+  // карта осталась бы пустой, а причина была бы видна только в консоли
+  "img-src 'self' data: blob: https://tile.openstreetmap.org https://a.tile.openstreetmap.fr https://tile.openstreetmap.de https://*.tile.openstreetmap.org",
+  "connect-src 'self'",
+  "manifest-src 'self'",
+  "worker-src 'self'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+].join('; ');
+
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP);
+  // Кликджекинг: кнопки «Открыт к компании» и удаления аккаунта нельзя прятать в iframe.
+  res.setHeader('X-Frame-Options', 'DENY');
+  // Браузер не должен угадывать тип файла: это второй барьер для загруженных данных.
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  // Ссылки наружу не должны выдавать, на какой странице и с какими параметрами мы были.
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  // Геолокация — только самому приложению; камера и микрофон не используются.
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), payment=()');
+  // HSTS: домен уже по HTTPS (Amvera выдаёт сертификат), иначе Secure-cookie не работает.
+  if (process.env.TAIL_NO_HSTS !== '1') {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+  }
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  next();
+});
+
 app.use(express.json({ limit: '1mb' }));
+
+/*
+ * Тело запроса к API — всегда объект. express.json() не заполняет req.body,
+ * если Content-Type не JSON (так приходит CSRF-форма с text/plain), и тогда
+ * обработчик падал на req.body.nick с 500 (аудит релиза, W2). Пустой объект
+ * даёт обычный 400 «Ник не подходит» — без внутренностей и без 500 в логах.
+ */
+app.use('/api', (req, res, next) => {
+  if (req.body == null || typeof req.body !== 'object' || Array.isArray(req.body)) req.body = {};
+  next();
+});
+
+// Битый JSON и превышение размера — тоже JSON-ответ, а не HTML-страница Express.
+app.use((err, req, res, next) => {
+  if (!err) return next();
+  const status = err.status || err.statusCode || 500;
+  if (status === 413) return res.status(413).json({ error: 'Слишком большой запрос' });
+  if (status === 400) return res.status(400).json({ error: 'Некорректный запрос' });
+  console.error('[tail] http', err.message);
+  return res.status(status >= 400 && status < 600 ? status : 500).json({ error: 'Ошибка сервера' });
+});
 
 app.get('/api/health', (req, res) => res.json({ ok: true, app: 'tail' }));
 
@@ -36,6 +105,62 @@ app.use('/api/tail', router);
 app.use('/api', router);
 
 const root = path.join(__dirname, '..');
+
+/*
+ * Наружу — только интерфейс. express.static(root) раздавал весь каталог
+ * приложения: /src/db.js (вся схема БД), /src/auth.js, /scripts/*.js,
+ * /package-lock.json и /Dockerfile отдавались по 200 любому желающему.
+ * Это карта для атакующего, поэтому список закрытый: всё, что не перечислено
+ * ниже, получает 404. Новый файл интерфейса — сразу добавьте сюда (и в
+ * tail/Dockerfile, там такой же поимённый список).
+ */
+const PUBLIC_FILES = new Set([
+  'index.html', 'admin.html', 'admin.js',
+  'styles.css', 'data.js', 'data-ru.js', 'data-regions.js', 'osm-shared.js',
+  'map.js', 'api.js', 'app.js', 'sw.js', 'manifest.webmanifest',
+  'favicon.ico',
+]);
+// Каталоги, которые браузеру действительно нужны.
+const PUBLIC_DIRS = ['assets/', 'js/'];
+// Служебные каталоги: не отдаём никогда, даже если файл «похож на публичный».
+const PRIVATE_DIRS = ['src/', 'scripts/', 'node_modules/', 'data/', 'docs/', '.git/'];
+const PRIVATE_NAMES = new Set([
+  'dockerfile', 'docker-entrypoint.sh', 'docker-compose.yml', 'amvera.yaml',
+  'package.json', 'package-lock.json', 'readme.md', 'procfile', '.env',
+]);
+
+/**
+ * Можно ли отдать путь статикой. Возвращает true для интерфейса, false —
+ * для служебного. Расширением считаем только «настоящий» файл: адреса без
+ * точки (/admin, /map) уходят в SPA-fallback, как раньше.
+ */
+function isPublicPath(reqPath) {
+  let p;
+  try { p = decodeURIComponent(reqPath); } catch { return false; }
+  p = p.replace(/^\/+/, '');
+  if (!p) return true;
+  if (p.includes('..') || p.includes('\\') || p.includes('\0')) return false;
+  if (PRIVATE_DIRS.some((d) => p.startsWith(d))) return false;
+  if (p.split('/').some((seg) => seg.startsWith('.'))) return false;
+  if (PUBLIC_FILES.has(p)) return true;
+  if (PUBLIC_DIRS.some((d) => p.startsWith(d))) return true;
+  // Служебные файлы без расширения (Dockerfile, docker-entrypoint.sh)
+  const name = p.split('/').pop().toLowerCase();
+  if (PRIVATE_NAMES.has(name)) return false;
+  // расширение есть — значит запрошен файл; неизвестные файлы не отдаём
+  return !/\.[a-z0-9]{1,8}$/i.test(p);
+}
+
+// Отсекаем служебное до статики: даже 404 не должен подтверждать,
+// что такой файл существует.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  if (/^\/api(\/|$)/.test(req.path)) return next();
+  if (isPublicPath(req.path)) return next();
+  // Каталог без завершающего слэша (/src, /scripts) — тоже не подтверждаем.
+  res.status(404).type('text/plain').send('Not found: ' + req.path);
+});
+
 app.use(express.static(root, {
   setHeaders: (res, filePath) => {
     res.setHeader('Service-Worker-Allowed', '/');

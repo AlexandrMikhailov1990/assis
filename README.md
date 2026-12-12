@@ -38,7 +38,7 @@ cp .env.example .env   # по желанию
 npm start              # http://localhost:3000
 ```
 
-Данные хранятся в SQLite (`data/mailer.db`). Чтобы закрыть админку паролем, задайте `ADMIN_PASSWORD` в `.env`.
+Данные хранятся в SQLite (`data/mailer.db`). `ADMIN_PASSWORD` в `.env` закрывает админку паролем — в `NODE_ENV=production` он **обязателен**: без него сервер не запустится (раньше открывался без пароля). Для локального просмотра без пароля добавьте `TAIL_ALLOW_OPEN_ADMIN=1`.
 
 Через Docker: `ADMIN_PASSWORD=пароль docker compose up -d --build`.
 

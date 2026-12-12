@@ -1347,6 +1347,37 @@ async function pushProbe(base, ownerId, cookieClient) {
       const g = await fetch(`http://127.0.0.1:${PORT}/api/tail${path}`);
       ok(g.status === 401, `гость не видит ${path}`, g.status);
     }
+
+    /*
+     * Безопасность релиза (аудит docs/RELEASE-AUDIT-2026-12.md, блокеры B2/B3).
+     * Эти проверки появились после того, как обе дыры были найдены живьём:
+     * каталог приложения раздавался целиком, а лимит входа обходился подменой
+     * X-Forwarded-For. Без теста такое возвращается молча.
+     */
+    const direct = (p) => fetch(`http://127.0.0.1:${PORT}${p}`);
+    for (const path of ['/src/db.js', '/src/auth.js', '/scripts/test-api.js', '/scripts/grant-admin.js',
+      '/package.json', '/package-lock.json', '/Dockerfile', '/docker-entrypoint.sh', '/amvera.yaml',
+      '/README.md', '/.env', '/node_modules/express/package.json']) {
+      const g = await direct(path);
+      ok(g.status === 404, `служебный файл не отдаётся: ${path}`, g.status);
+    }
+    for (const path of ['/', '/admin.html', '/admin.js', '/app.js', '/styles.css', '/sw.js',
+      '/manifest.webmanifest', '/js/chat.js', '/js/people.js', '/assets/icon-192.png']) {
+      const g = await direct(path);
+      ok(g.status === 200, `интерфейс отдаётся: ${path}`, g.status);
+    }
+
+    // Лимит входа не обходится подменой X-Forwarded-For: 20 попыток на окно.
+    let blocked = 0;
+    for (let i = 0; i < 30; i += 1) {
+      const g = await fetch(`http://127.0.0.1:${PORT}/api/tail/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `10.1.${i}.${i}` },
+        body: JSON.stringify({ nick: 'boris', password: 'wrong-' + i }),
+      });
+      if (g.status === 429) { blocked = i + 1; break; }
+    }
+    ok(blocked > 0 && blocked <= 25, 'подмена X-Forwarded-For не обходит лимит входа', blocked);
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
     failures += 1;
