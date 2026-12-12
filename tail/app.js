@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.9';
+  const BUILD = '2026-12-12.10';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -638,16 +638,18 @@
   /* ---------------- навигация ---------------- */
   let currentScreen = 'map';
   function goto(name) {
-    if (!['map', 'walk', 'nearby', 'health', 'guide', 'chats'].includes(name)) name = 'map';
+    // «Рядом» больше нет отдельным экраном: это панель «Кто рядом» в «Общении»
+    if (name === 'nearby') name = 'chats';
+    if (!['map', 'walk', 'chats', 'health', 'guide'].includes(name)) name = 'map';
     currentScreen = name;
     $$('.screen').forEach(sc => sc.classList.toggle('active', sc.dataset.screen === name));
     $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
     if (name === 'map') { syncMap(); setTimeout(() => { map.resize(); map.draw(); }, 30); }
-    if (name === 'nearby') { setTimeout(() => { nearbyMap.resize(); nearbyMap.draw(); }, 30); }
+    if (name === 'chats') { setTimeout(() => { nearbyMap.resize(); nearbyMap.draw(); }, 30); }
     if (name === 'walk') { renderWalk(); setTimeout(() => { walkMap.resize(); renderWalkMap(); }, 40); }
     if (name === 'health') { renderHealth(); }
     if (name === 'guide') { renderGuide(); loadOsmPlaces(); }
-    // «Чаты» — тот же список переписок, что раньше открывался модалкой
+    // «Общение»: переписки + «кто рядом» + друзья, переключаются сегментами
     if (name === 'chats') { renderChatsScreen(); }
     window.scrollTo(0, 0);
   }
@@ -1176,7 +1178,7 @@
   meThen('#me-account', openAccount);
   meThen('#me-login', openAccount);
   meThen('#me-people', () => { if (window.TailUi) window.TailUi.openPeople(); });
-  meThen('#me-nearby', () => { goto('nearby'); });
+  meThen('#me-nearby', () => { goto('chats'); openChatPanel('people'); });
 
   /* ---------- аккаунт и личный кабинет в шапке ---------- */
   /** «Аккаунт» в шапке: вошли — личный кабинет, нет — форма входа (это одно окно). */
@@ -1428,7 +1430,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   setInterval(() => { if (S.walk) { tickWalk(); store.save(); } }, 3200);
 
   $('#btn-walk-photo').addEventListener('click', () => openPhotoPicker(S.walks[0] ? S.walks[0].id : null));
-  $('#btn-walk-open').addEventListener('click', () => { goto('nearby'); setTimeout(() => toggleNearby(S.nearbyDuration || 30), 200); });
+  $('#btn-walk-open').addEventListener('click', () => {
+    goto('chats'); openChatPanel('people');
+    setTimeout(() => toggleNearby(S.nearbyDuration || 30), 200);
+  });
   $('#btn-walk-settings').addEventListener('click', openSettings);
 
   /* маршруты */
@@ -2321,7 +2326,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#btn-acc-logout').addEventListener('click', () => logoutAccount());
     $('#acc-open-nearby').addEventListener('click', () => {
       closeModal('modal-account');
-      goto('nearby');
+      goto('chats'); openChatPanel('people');
       setTimeout(() => toggleNearby(isNearbyOn() ? 0 : 30), 260);
     });
     $('#acc-threads').addEventListener('click', () => { closeModal('modal-account'); openThreads(); });
@@ -2500,11 +2505,33 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   function chatModule() { return window.TailChat || null; }
   function chatState() { const m = chatModule(); return m ? m.state() : { chatThread: null }; }
   function openThreads() { goto('chats'); }
-  /** Экран «Чаты»: обновляем список и показываем его (модалки больше нет). */
+  const CHAT_PANELS = { threads: '#panel-threads', people: '#panel-people', friends: '#panel-friends' };
+  /**
+   * Панель экрана «Общение»: переписки, «кто рядом», друзья. Выбор
+   * запоминается на время сессии — вернувшись на вкладку, человек видит то,
+   * что смотрел, а не сбрасывается на «Переписки».
+   */
+  let chatPanel = 'threads';
+  function showChatPanel(name) {
+    if (!CHAT_PANELS[name]) name = 'threads';
+    chatPanel = name;
+    Object.entries(CHAT_PANELS).forEach(([key, sel]) => {
+      const el = $(sel);
+      if (el) el.classList.toggle('hidden', key !== name);
+    });
+    $$('#chats-tabs [data-ctab]').forEach(b => b.classList.toggle('active', b.dataset.ctab === name));
+    if (name === 'people') setTimeout(() => { nearbyMap.resize(); nearbyMap.draw(); }, 30);
+  }
+  /** Открыть конкретную панель экрана «Общение» (например, «Кто рядом»). */
+  function openChatPanel(name) { showChatPanel(name); }
+  /** Экран «Общение»: переписки, «кто рядом» и друзья в одном месте. */
   function renderChatsScreen() {
     const m = chatModule();
     if (m && m.syncChatTabs) m.syncChatTabs();
     if (m && m.renderThreadList) m.renderThreadList();
+    // полоску друзей рисует js/people.js — дергаем через его публичный API
+    if (window.TailUi && window.TailUi.renderStrip) window.TailUi.renderStrip();
+    showChatPanel(chatPanel);
   }
   function openThread(id) { const m = chatModule(); if (m) m.openThread(id); }
   function openGroupThread(id) { const m = chatModule(); if (m) m.openGroupThread(id); }
@@ -2945,12 +2972,18 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   /* Переписки переехали в отдельную вкладку «Чаты»: из шапки «Рядом» кнопка
      убрана, там остались аккаунт и создание группы. */
   $('#btn-chats-new').addEventListener('click', () => openGroupNew());
-  // сегменты «Все / Личные / Группы» на экране чатов
-  $$('#chats-tabs [data-ctab]').forEach(b => b.addEventListener('click', () => {
+  // сегменты «Переписки / Кто рядом / Друзья»
+  $$('#chats-tabs [data-ctab]').forEach(b => b.addEventListener('click', () => showChatPanel(b.dataset.ctab)));
+  // фильтр внутри переписок: «Все / Личные / Группы»
+  $$('#threads-filter [data-ctf]').forEach(b => b.addEventListener('click', () => {
     const m = chatModule();
-    if (m && m.setChatFilter) m.setChatFilter(b.dataset.ctab);
+    if (m && m.setChatFilter) m.setChatFilter(b.dataset.ctf);
+    $$('#threads-filter [data-ctf]').forEach(x => x.classList.toggle('active', x === b));
   }));
-  $('#btn-group-new').addEventListener('click', openGroupNew);
+  // кнопка новой группы в шапке «Рядом» ушла вместе с экраном;
+  // создание группы теперь всегда доступно из шапки «Общения»
+  const btnGroupNew = $('#btn-group-new');
+  if (btnGroupNew) btnGroupNew.addEventListener('click', openGroupNew);
   $('#group-create').addEventListener('click', createGroup);
   $('#group-friends-all').addEventListener('click', () => {
     const boxes = $$('#group-friends [data-gf-box]');
@@ -4107,7 +4140,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }
     // QR / deep link: #map, #walk ...
     const hash = location.hash.replace('#', '');
-    if (hash && ['map', 'walk', 'nearby', 'health', 'guide', 'chats'].includes(hash)) goto(hash);
+    if (hash && ['map', 'walk', 'nearby', 'chats', 'health', 'guide'].includes(hash)) goto(hash);
     /*
      * Клик по пушу рассылки ведёт в уведомления кабинета: ?open=alerts.
      * Открываем после того, как выяснили, вошли ли мы, — иначе вместо списка
@@ -4189,7 +4222,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   window.TailApp = {
     openSettings, openMe,
     S, map, walkMap, nearbyMap, syncMap, goto, toast, relay, API,
-    openAccount, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, openInvite, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
+    openAccount, openChatPanel, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, openInvite, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
     // модалки и экраны
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
     // утилиты

@@ -215,14 +215,6 @@
       tabBadge.classList.toggle('hidden', !n);
       tabBadge.textContent = n > 9 ? '9+' : String(n);
     }
-    // На «Рядом» — просто точка без числа: цифру показывает только «Чаты»,
-    // иначе один и тот же счётчик висел бы на двух вкладках.
-    const nearbyBadge = $('#tab-nearby-badge');
-    if (nearbyBadge) {
-      nearbyBadge.classList.toggle('hidden', !n);
-      nearbyBadge.classList.add('dot');
-      nearbyBadge.textContent = '';
-    }
     const tab = document.querySelector('.tab[data-tab="chats"]');
     if (tab) tab.classList.toggle('has-unread', n > 0);
     // и в заголовке самой страницы, чтобы было видно даже в списке вкладок
@@ -265,8 +257,10 @@
    */
   function openThreads() {
     if (!relay().owner) { openAccount(); return; }
-    // goto('chats') сам вызовет renderThreadList; без приложения — рисуем здесь
-    if (T().goto) return T().goto('chats');
+    // Экран «Общение»: сначала переход (он выставит панель), потом панель
+    // «Переписки» — иначе goto() вернул бы прежнюю сохранённую панель.
+    if (T().goto) T().goto('chats');
+    if (T().openChatPanel) T().openChatPanel('threads');
     renderThreadList();
   }
 
