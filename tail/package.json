@@ -12,7 +12,8 @@
     "test:groups": "node scripts/test-groups-ui.js",
     "test:profile": "node scripts/test-profile-ui.js",
     "test:mail": "node scripts/test-mail-reset.js",
-    "test:toast": "node scripts/test-toast.js"
+    "test:toast": "node scripts/test-toast.js",
+    "test:keyboard": "node scripts/test-keyboard-ui.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

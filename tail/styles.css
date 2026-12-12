@@ -1143,7 +1143,7 @@ a.switch-row { text-decoration: none; color: inherit; }
 .friend-add span { font-size: 15px; line-height: 1; }
 
 /* Кабинет «Люди» */
-#modal-people .modal-card { max-height: calc(var(--vvh, 92vh) - 12px); overflow-y: auto; }
+#modal-people .modal-card { max-height: calc(var(--vvh, 92vh) - 12px - var(--kb-extra, 0px)); overflow-y: auto; }
 .people-search-form {
   display: flex; align-items: center; gap: 9px; padding: 10px 12px; margin: 4px 0 6px;
   border-radius: 15px; background: var(--bg-soft); border: 1.5px solid var(--line);
@@ -1391,14 +1391,22 @@ a.switch-row { text-decoration: none; color: inherit; }
   width: 100%;
   /* и высота приложения (--app-h, живая — по visualViewport), и видимая часть
      экрана: при открытой клавиатуре карточка ужимается по меньшей из них */
-  /* Модалка уже равна видимой части экрана — карточка не может выйти за неё */
-  max-height: calc(var(--vvh, 100dvh) - var(--safe-top, 0px) - 6px);
+  /*
+   * Клавиатура: минус --kb-extra — запас под accessory-панель Safari
+   * (‹ › «Готово»). Панель лежит ПОВЕРХ страницы и в visualViewport не
+   * входит, поэтому карточка, растянутая ровно до видимой высоты, прячет
+   * под ней низ формы — а там кнопка «Создать аккаунт»/«Войти». То же
+   * правило, что у чата (см. #modal-chat), но для ВСЕХ модалок: вход и
+   * регистрация страдали от этого сильнее всего, потому что в них поля
+   * ввода до самого низа карточки.
+   */
+  max-height: calc(var(--vvh, 100dvh) - var(--safe-top, 0px) - 6px - var(--kb-extra, 0px));
 }
 @media (min-width: 520px) {
   /* Приложение живёт рамкой с отступами по 22px: модалка должна стоять внутри
      рамки — опускаем её на отступ сверху и не даём дойти до нижнего края. */
   .modal { padding: 22px 0; }
-  .modal-card { max-height: calc(var(--vvh, 100dvh) - 44px); border-radius: 28px; }
+  .modal-card { max-height: calc(var(--vvh, 100dvh) - 44px - var(--kb-extra, 0px)); border-radius: 28px; }
   .onboard { border-radius: 28px; }
   #modal-chat .modal-card.chat-card {
     height: calc(var(--vvh, 100dvh) - 44px);
