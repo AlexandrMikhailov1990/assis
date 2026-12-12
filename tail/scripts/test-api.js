@@ -31,15 +31,19 @@ function ok(cond, label, extra) {
   console.log('  ✗', label, extra === undefined ? '' : JSON.stringify(extra));
 }
 
-/** Мини-клиент с «cookie-jar» на один аккаунт. */
+/**
+ * Мини-клиент с «cookie-jar» на один аккаунт.
+ * extra — дополнительные заголовки запроса (нужны для проверки Origin).
+ */
 function client(base) {
   let cookie = '';
-  return async function api(method, url, body) {
+  return async function api(method, url, body, extra) {
     const res = await fetch(base + url, {
       method,
       headers: Object.assign(
         { 'Content-Type': 'application/json' },
         cookie ? { Cookie: cookie } : {},
+        extra || {},
       ),
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -1582,6 +1586,41 @@ async function pushProbe(base, ownerId, cookieClient) {
       ok(tiles.length === 0 || tiles.every((u) => /openstreetmap/.test(u)), 'внешние картинки — только тайлы OSM');
       ok(await (await direct('/assets/fonts/manrope-cyrillic-wght-normal.woff2')).status === 200,
         'шрифт отдаётся со своего домена');
+    }
+
+    /*
+     * Чужой сайт не должен действовать от имени вошедшего человека.
+     *
+     * SameSite=Lax уже защищает от кросс-сайтовой формы, но проверка Origin —
+     * вторая линия и, что важнее, след в логах: без неё такой запрос выглядит
+     * как обычный. Origin присылает браузер, подделать его из скрипта нельзя.
+     */
+    console.log('\nЗапросы с чужого сайта (Origin)');
+    {
+      const o = client(baseMain); await o('GET', '/me');
+      const nick = 'orig' + (Date.now() % 100000);
+      r = await o('POST', '/auth/register', { nick, password: 'korgi2026x', consent: true, pet: { name: 'Пёс' } });
+      ok(r.status === 201, 'аккаунт для проверки Origin создан', r.status);
+      // запрос «как будто со злого сайта»: живая cookie + чужой Origin
+      r = await o('PATCH', '/profile', { name: 'Взлом' }, { Origin: 'https://evil.example' });
+      ok(r.status === 403 && /другого сайта/.test(r.data.error), 'чужой Origin не меняет данные даже с живой cookie', { status: r.status, body: r.data });
+      r = await o('GET', '/me');
+      ok(!r.data.owner.name, 'имя не изменилось', r.data.owner && r.data.owner.name);
+      // чужой Origin на вход тоже не пускаем: иначе можно логинить жертву «за неё»
+      r = await o('POST', '/auth/login', { nick, password: 'korgi2026x' }, { Origin: 'https://evil.example' });
+      ok(r.status === 403, 'вход с чужого сайта отклонён', r.status);
+      // свой Origin — обычная работа
+      r = await o('PATCH', '/profile', { name: 'Аня' }, { Origin: baseMain });
+      ok(r.status === 200, 'запрос со своего адреса проходит', r.status);
+      // клиент без Origin (curl, мобильное приложение) — не браузерная атака
+      r = await o('PATCH', '/profile', { name: 'Аня2' });
+      ok(r.status === 200, 'запрос без Origin не ломается', r.status);
+      // чтение с чужого Origin не трогаем: оно ничего не меняет
+      r = await o('GET', '/me', undefined, { Origin: 'https://evil.example' });
+      ok(r.status === 200, 'чтение с чужого Origin не блокируется (ничего не меняет)', r.status);
+      // и подделка Origin другим портом того же хоста не проходит
+      r = await o('PATCH', '/profile', { name: 'Взлом' }, { Origin: 'https://127.0.0.1:9999' });
+      ok(r.status === 403, 'другой порт того же хоста — тоже чужой сайт', r.status);
     }
 
     /*

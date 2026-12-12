@@ -232,6 +232,19 @@ function client(base) {
     r = await fresh('POST', '/auth/login', { nick: 'mailanya', password: 'nova2026pass' });
     ok(r.status === 200, 'новый пароль подходит', r.status);
 
+    console.log('\nАдрес не утекает в логи\n');
+    // 550-ответ SMTP обычно содержит адрес получателя: он не должен попасть
+    // в лог хостинга — мы и так собираем минимум персональных данных
+    {
+      const { maskEmail } = require(path.join(TAIL, 'src', 'mail.js'));
+      const masked = maskEmail('550 5.1.1 <anya@example.test>: user unknown; from no-reply@example.test');
+      ok(!/anya@example\.test/.test(masked) && !/no-reply@example\.test/.test(masked), 'адреса в тексте ошибки SMTP маскируются', masked);
+      ok(/550/.test(masked), 'причина ошибки при этом остаётся понятной', masked);
+      ok(maskEmail('Connection timeout') === 'Connection timeout', 'строка без адресов не меняется');
+      // и сам лог сервера: адрес владельца туда не попал
+      ok(!log.includes('anya@example.test') || !/\[mail\]/.test(log), 'в логе сервера нет [mail] с адресом');
+    }
+
     console.log('\nЧто лежит в базе\n');
     /*
      * Копируем базу вместе с -wal/-shm: приложение работает в WAL, и один
