@@ -111,7 +111,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .screen-map.active { display: block; padding-bottom: 0; overflow: hidden; }
 
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: calc(var(--safe-top) + 20px) 20px 12px; }
-.page-head h1 { font-size: 27px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; margin-top: 3px; overflow-wrap: anywhere; }
+.page-head h1 { font-size: 27px; font-weight: 800; letter-spacing: -.03em; line-height: 1.1; margin-top: 3px; overflow-wrap: break-word; word-break: normal; }
 .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--green); }
 .page-head .eyebrow { color: var(--muted); }
 
@@ -907,13 +907,21 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .pet-list .pet-row .i-edit-pet svg { width: 14px; height: 14px; }
 
 /* ---------- РЯДОМ: аккаунт, присутствие, переписка ---------- */
+/* Правая группа шапки: колокольчик, аккаунт, две кнопки и чип приватности.
+   Вместе с заголовком они не влезают в ширину приложения (оно не шире 460px
+   даже на большом экране), поэтому чип приватности в шапке всегда компактный:
+   одна иконка с подсказкой. Текст правила виден в карточке статуса ниже.
+   Раньше подпись чипа пряталась только по медиазапросу ≤430px — он смотрит на
+   ширину окна, а не на ширину приложения, поэтому на широком экране подпись
+   оставалась и выдавливала «Рядом гуляют» в столбик из одной буквы. */
 .nearby-head-right { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.nearby-head-right .privacy-chip { white-space: nowrap; flex: 0 0 auto; font-size: 0; gap: 0; padding: 8px; }
+.nearby-head-right .privacy-chip svg { width: 15px; height: 15px; }
 @media (max-width: 430px) {
-  /* на телефоне чип приватности — только иконка, чтобы «Рядом гуляют» осталось в одну строку */
   .nearby-head-right { gap: 4px; }
-  .nearby-head-right .privacy-chip { font-size: 0; gap: 0; padding: 8px; }
-  .nearby-head-right .privacy-chip svg { width: 15px; height: 15px; }
   .nearby-head-right .icon-btn { width: 38px; height: 38px; border-radius: 12px; }
+  .nearby-head-right .account-chip { max-width: 104px; }
+  .nearby-head-right .account-chip-nick { font-size: 11px; }
   #screen-nearby .page-head { padding-left: 16px; padding-right: 16px; gap: 8px; }
   #screen-nearby .page-head h1 { font-size: 25px; }
 }
@@ -922,7 +930,12 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   /* на узких экранах подписи вкладок чуть мельче — «Справочник» влезает целиком */
   .tab-label { font-size: 9.5px; letter-spacing: -.02em; }
 }
-.nearby-head-right .privacy-chip { white-space: nowrap; }
+/* Чип и кнопки в шапке «Рядом» не сжимаются, поэтому заголовок должен
+   переноситься по словам; разрыв внутри слова — только если оно не влезает
+   целиком. Иначе «Рядом гуляют» превращалось в столбик из букв. */
+#screen-nearby .page-head h1, #screen-nearby .page-head .eyebrow {
+  overflow-wrap: break-word; word-break: normal; hyphens: none;
+}
 
 .nearby-head-right .icon-btn { position: relative; }
 /* значок нового сообщения на вкладке «Рядом»: точка для здоровья, число — для чата */
@@ -1009,7 +1022,7 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   display: none;
 }
 .account-chip:not(.signed-in) .account-chip-nick { color: var(--green-deep); }
-.nearby-head-right { display: flex; align-items: center; gap: 8px; }
+.nearby-head-right { display: flex; align-items: center; gap: 6px; }
 @media (max-width: 400px) {
   .account-chip { max-width: 118px; padding-right: 10px; }
   .account-chip-nick { font-size: 11px; }
@@ -1149,16 +1162,17 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 
 /* Заголовки экранов: длинный текст не выдавливает кнопки за край */
 .page-head > div:first-child { min-width: 0; flex: 1 1 auto; }
-.page-head h1, .page-head .eyebrow { overflow-wrap: anywhere; }
+/* break-word (а не anywhere): длинное слово рвётся только если не влезает
+   в строку. С anywhere браузер разрешал перенос после каждой буквы, и узкая
+   колонка заголовка складывала «Рядом гуляют» в столбик. */
+.page-head h1, .page-head .eyebrow { overflow-wrap: break-word; word-break: normal; }
 .nearby-head-right { min-width: 0; }
 .nearby-head-right .account-chip { min-width: 0; flex: 0 1 auto; }
 .nearby-head-right .account-chip-nick { overflow: hidden; text-overflow: ellipsis; }
 
-/* «Рядом»: на узких экранах из чипа приватности остаётся только иконка,
-   сам чип не выезжает за край и не растягивает шапку */
+/* «Рядом»: на узких экранах кнопка аккаунта уже, чтобы шапка влезала целиком
+   (чип приватности в шапке всегда иконкой — см. блок «РЯДОМ» выше) */
 @media (max-width: 380px) {
-  .nearby-head-right .privacy-chip { font-size: 0; gap: 0; padding: 8px; flex: 0 0 auto; }
-  .nearby-head-right .privacy-chip svg { width: 15px; height: 15px; }
   .nearby-head-right .account-chip { max-width: 104px; }
   .nearby-head-right .account-chip-nick { font-size: 11px; }
 }
@@ -1205,19 +1219,28 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 /* Узкие экраны (≤360): шапка «Рядом» не должна ломать слова и жать заголовок */
 @media (max-width: 360px) {
   #screen-nearby .page-head { gap: 6px; padding-left: 14px; padding-right: 14px; }
-  #screen-nearby .page-head .eyebrow { font-size: 9px; letter-spacing: .08em; white-space: nowrap; }
+  #screen-nearby .page-head .eyebrow { font-size: 9px; letter-spacing: .06em; }
   #screen-nearby .page-head h1 { font-size: 21px; }
   #screen-nearby .nearby-head-right { gap: 4px; }
   #screen-nearby .nearby-head-right .account-chip { max-width: 92px; }
   #screen-nearby .nearby-head-right .account-chip-nick { font-size: 10.5px; }
 }
-/* В шапке «Рядом» ник не должен превращаться в «Вх…»: даём чипу место,
-   а заголовок пусть переносится (он и так в две строки). */
-#screen-nearby .page-head > div:first-child { min-width: 0; flex: 1 1 auto; }
-#screen-nearby .nearby-head-right { flex: 0 0 auto; }
-#screen-nearby .nearby-head-right .account-chip { min-width: 92px; max-width: 132px; }
+/* Шапка «Рядом»: слева заголовок, справа колокольчик, аккаунт, две кнопки
+   и чип приватности.
+   Заголовок забирает свободное место, но не сжимается уже ширины самого
+   длинного слова («Социализация» / «Рядом» / «гуляют») — поэтому он
+   переносится по словам и никогда не складывается в столбик из букв.
+   Правая группа сжимается только за счёт кнопки аккаунта (ник укорачивается
+   с «…»), иконки и чип остаются целыми, за край ничего не выезжает. */
+#screen-nearby .page-head { flex-wrap: wrap; row-gap: 6px; }
+#screen-nearby .page-head > div:first-child { min-width: min-content; flex: 1 1 0; }
+#screen-nearby .nearby-head-right { flex: 0 1 auto; min-width: 0; margin-left: auto; }
+#screen-nearby .nearby-head-right > * { flex: 0 0 auto; }
+/* 44px — аватар с отступами: ник может схлопнуться в «…», сама кнопка — нет */
+#screen-nearby .nearby-head-right .account-chip { flex: 0 1 auto; min-width: 44px; max-width: 104px; overflow: hidden; }
+#screen-nearby .nearby-head-right .account-chip-nick { min-width: 0; }
 @media (max-width: 360px) {
-  #screen-nearby .nearby-head-right .account-chip { min-width: 80px; max-width: 104px; }
+  #screen-nearby .nearby-head-right .account-chip { max-width: 100px; }
   #screen-nearby .nearby-head-right .account-chip-nick { font-size: 10.5px; }
 }
 
@@ -1230,7 +1253,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 
 @media (max-width: 330px) {
-  /* совсем тесно: чип приватности убираем — правило видно в карточке ниже */
+  /* совсем тесно: иконку чипа приватности убираем — правило всё равно
+     написано в карточке статуса ниже, — а заголовок делаем мельче */
   #screen-nearby .nearby-head-right .privacy-chip { display: none; }
   #screen-nearby .page-head h1 { font-size: 20px; }
 }
