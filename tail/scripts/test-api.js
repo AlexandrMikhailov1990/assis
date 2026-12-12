@@ -167,7 +167,7 @@ async function pushProbe(base, ownerId, cookieClient) {
 
   try {
     let a = client(baseMain); // Аня + Бублик
-    const b = client(baseMain); // Борис + Тофу
+    let b = client(baseMain); // Борис + Тофу
     const anon = client(baseMain);
     const rootMount = client(baseRoot); // то же API по /api — как в отдельном приложении
 
@@ -370,7 +370,7 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 200 && r.data.unread === 0, 'у постороннего чужих непрочитанных нет', r.data);
 
     console.log('\nДрузья, поиск и приватность');
-    const d = client(baseMain); // Даня, скрытный профиль
+    let d = client(baseMain); // Даня, скрытный профиль
     r = await d('POST', '/auth/register', { nick: 'danya', password: 'korgi2026', consent: true, pet: { name: 'Рекс' } });
     const danyaPet = r.data.pets[0].id;
     ok(r.status === 201, 'аккаунт Дани создан');
@@ -406,7 +406,7 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.data.results[0].state === 'friends', 'в поиске видно, что это друг', r.data.results);
 
     // взаимная заявка сразу делает друзьями
-    const e = client(baseMain);
+    let e = client(baseMain);
     await e('GET', '/me');
     r = await e('POST', '/auth/register', { nick: 'egor', password: 'korgi2026', consent: true, pet: { name: 'Лео' } });
     ok(r.status === 201, 'аккаунт Егора создан', r.data);
@@ -1097,6 +1097,92 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 200 && r.data.unread === 0 && r.data.total === 2, '«прочитать все» гасит счётчик', r.data);
     r = await anyaC('POST', '/notifications/dismiss', { all: true });
     ok(r.status === 200 && r.data.total === 0, '«удалить все» очищает список', r.data);
+
+    /*
+     * Групповые чаты. Друзья на этом шаге: у Ани только Егор (Дани мы
+     * удалили, Борис — просто сосед). Проверяем и правила: не-друг в группу
+     * не попадает, добавляет и удаляет только создатель.
+     */
+    console.log('\nГрупповые чаты');
+    // панельные проверки выше закрыли сессии не-админов — входим заново
+    const anyaG = client(baseMain); await anyaG('GET', '/me');
+    r = await anyaG('POST', '/auth/login', { nick: 'anya', password: 'newkorgi2026' });
+    ok(r.status === 200, 'Аня снова вошла для проверки групп', r.status);
+    const egorG = client(baseMain); await egorG('GET', '/me');
+    await egorG('POST', '/auth/login', { nick: 'egor', password: 'korgi2026' });
+    const borisG = client(baseMain); await borisG('GET', '/me');
+    await borisG('POST', '/auth/login', { nick: 'boris', password: 'samoyed2026' });
+    const danyaG = client(baseMain); await danyaG('GET', '/me');
+    await danyaG('POST', '/auth/login', { nick: 'danya', password: 'korgi2026' });
+    a = anyaG; e = egorG; b = borisG; d = danyaG;  // сессии выше закрыли панельные проверки
+    const egorId2 = (await e('GET', '/me')).data.owner.id;
+    const borisId2 = (await b('GET', '/me')).data.owner.id;
+    r = await a('POST', '/groups', { title: 'У площадки', members: [borisId2] });
+    ok(r.status === 403 && /только друзей/.test(r.data.error), 'в группу нельзя добавить не-друга', r.data);
+    r = await a('POST', '/groups', { title: 'У площадки', members: [] });
+    ok(r.status === 400, 'группа без участников не создаётся', r.data);
+    // Аня и Егор перестали друзьями выше (removeFriend) — заново
+    r = await a('POST', '/friends', { nick: 'egor' });
+    ok(r.status === 200 || r.status === 201, 'заявка Егору отправлена', r.data);
+    r = await e('POST', `/friends/${(await a('GET', '/me')).data.owner.id}/accept`);
+    ok(r.status === 200 && r.data.state === 'friends', 'Егор принял заявку', r.data);
+    r = await a('POST', '/groups', { title: 'У площадки', members: [egorId2, egorId2] });
+    ok(r.status === 201 && r.data.group && r.data.group.members.length === 2, 'группа с другом создана', { status: r.status, body: r.data });
+    const groupId = r.data.group.id;
+    ok(r.data.group.owner === true, 'создатель отмечен в составе');
+    r = await e('GET', '/groups');
+    ok(r.data.groups.length === 1 && r.data.groups[0].id === groupId, 'участник видит группу в своём списке', r.data.groups);
+    r = await b('GET', '/groups');
+    ok(r.data.groups.length === 0, 'не-участник группу не видит', r.data.groups);
+    r = await b('GET', `/groups/${groupId}/messages`);
+    ok(r.status === 403, 'чужую группу читать нельзя', r.status);
+
+    // сообщения: пуш автору не нужен, остальным уходит
+    r = await a('POST', `/groups/${groupId}/messages`, { text: 'Гуляем у пруда в 19:00' });
+    ok(r.status === 201 && r.data.message.from_me === true, 'сообщение в группу отправлено', r.data);
+    const groupMsgId = r.data.message.id;
+    r = await e('POST', `/groups/${groupId}/messages`, { text: 'Будем!' });
+    ok(r.status === 201 && r.data.message.author === 'Лео', 'второй участник тоже пишет (с именем своего питомца)', r.data.message);
+    r = await a('GET', `/groups/${groupId}/messages`);
+    ok(r.data.messages.length === 2 && r.data.messages[0].text === 'Гуляем у пруда в 19:00', 'создатель видит всю ленту', r.data.messages);
+    ok(r.data.messages[1].from_me === false && r.data.messages[1].author === 'Лео', 'в ленте видно, кто написал', r.data.messages[1]);
+
+    // непрочитанные: у Ани одно новое от Егора, у Егора — от Ани
+    r = await a('GET', '/inbox');
+    const gInbox = (r.data.items || []).find((x) => x.group_id === groupId);
+    ok(gInbox && gInbox.unread === 1 && gInbox.kind === 'group', 'новое сообщение группы попадает в опрос непрочитанных', gInbox);
+    const groupLastId = (await a('GET', `/groups/${groupId}/messages`)).data.messages.slice(-1)[0].id;
+    r = await a('POST', `/groups/${groupId}/read`, { last_id: groupLastId });
+    ok(r.status === 200, 'отметка прочтения группы сохраняется', r.data);
+    r = await a('GET', '/inbox');
+    ok(!(r.data.items || []).some((x) => x.group_id === groupId && x.unread > 0), 'прочитанное больше не считается новым');
+
+    // управление составом: только создатель, только друзья
+    const danyaId2 = (await d('GET', '/me')).data.owner.id;
+    r = await a('POST', `/groups/${groupId}/members`, { members: [danyaId2] });
+    ok(r.status === 403 && /только друзей/.test(r.data.error), 'добавить не-друга нельзя даже в свою группу', r.data);
+    r = await e('POST', `/groups/${groupId}/members`, { members: [danyaId2] });
+    ok(r.status === 403 && /создатель/.test(r.data.error), 'не-создатель не добавляет участников', r.data);
+    r = await e('DELETE', `/groups/${groupId}/members/${(await a('GET', '/me')).data.owner.id}`);
+    ok(r.status === 403 && /создатель/.test(r.data.error), 'не-создатель не удаляет других участников', r.data);
+    r = await a('PATCH', `/groups/${groupId}`, { title: 'Пруд и площадка' });
+    ok(r.status === 200 && r.data.title === 'Пруд и площадка', 'создатель переименовывает группу', r.data);
+    r = await e('PATCH', `/groups/${groupId}`, { title: 'Взлом' });
+    ok(r.status === 403, 'переименовать может только создатель', r.status);
+    r = await a('DELETE', `/groups/${groupId}/members/${egorId2}`);
+    ok(r.status === 200 && r.data.removed === egorId2, 'создатель удаляет участника', r.data);
+    r = await e('GET', `/groups/${groupId}/messages`);
+    ok(r.status === 403, 'удалённый участник теряет доступ к группе', r.status);
+    r = await a('POST', `/groups/${groupId}/members`, { members: [egorId2] });
+    ok(r.status === 200 && r.data.added === 1, 'создатель возвращает участника в группу', r.data);
+    r = await a('DELETE', `/groups/${groupId}/members/${(await a('GET', '/me')).data.owner.id}`);
+    ok(r.status === 409, 'создатель не выходит из своей группы (её можно удалить)', r.status);
+    r = await e('DELETE', `/groups/${groupId}`);
+    ok(r.status === 403, 'удалить группу может только создатель', r.status);
+    r = await a('DELETE', `/groups/${groupId}`);
+    ok(r.status === 200, 'создатель удаляет группу');
+    r = await e('GET', '/groups');
+    ok(r.data.groups.length === 0, 'у удалённых участников группы больше нет', r.data.groups);
 
     r = await admin('GET', '/admin/audit');
     ok(r.status === 200 && r.data.actions.length >= 4, 'журнал: действия владельца записаны', r.data && r.data.actions.length);

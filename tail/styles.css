@@ -1305,6 +1305,52 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   display: inline-grid; place-items: center; font-style: normal;
 }
 
+/* ---------- групповые чаты ---------- */
+/* Галочки друзей: список с прокруткой, чтобы 20 друзей не растягивали модалку */
+.group-friends-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin: 12px 0 6px;
+}
+.group-friends-head b { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.group-friends { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.group-friend {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 14px;
+  background: var(--bg-soft); border: 1px solid var(--line); cursor: pointer; font: inherit; text-align: left;
+}
+.group-friend.on { background: var(--green-soft); border-color: rgba(31,107,78,.3); }
+.group-friend input { accent-color: var(--green); width: 18px; height: 18px; flex: 0 0 auto; }
+.group-friend .gf-ava { width: 32px; height: 32px; border-radius: 11px; display: grid; place-items: center; background: #fff; font-size: 17px; flex: 0 0 auto; }
+.group-friend .gf-main { min-width: 0; flex: 1 1 auto; }
+.group-friend .gf-main b { display: block; font-size: 13px; font-weight: 800; overflow-wrap: anywhere; }
+.group-friend .gf-main small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+.group-empty-note { font-size: 12px; font-weight: 600; color: var(--muted); line-height: 1.5; padding: 12px 2px; }
+
+/* Состав группы: строки с ролью и кнопкой «убрать» */
+.group-members { display: flex; flex-direction: column; gap: 7px; margin: 10px 0; }
+.group-member {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: 14px;
+  background: var(--bg-soft); border: 1px solid var(--line);
+}
+.group-member .gm-ava { width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; background: #fff; font-size: 18px; flex: 0 0 auto; }
+.group-member .gm-main { min-width: 0; flex: 1 1 auto; }
+.group-member .gm-main b { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 800; flex-wrap: wrap; }
+.group-member .gm-main small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
+.gm-tag {
+  font-style: normal; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--green-deep); background: var(--green-soft); padding: 2px 6px; border-radius: 999px;
+}
+.gm-remove {
+  width: 30px; height: 30px; flex: 0 0 auto; border-radius: 10px; display: grid; place-items: center;
+  background: #fff; border: 1px solid var(--line); color: var(--red);
+}
+.gm-remove svg { width: 15px; height: 15px; }
+.btn-ghost.danger { color: var(--red); border-color: rgba(179,38,30,.25); }
+
+/* В ленте группы видно автора: в личном чате это лишнее */
+.msg .msg-who { display: block; font-size: 10px; font-weight: 800; color: var(--muted); margin-bottom: 2px; }
+.msg.group-them .msg-who { color: var(--green-deep); }
+.thread-row .t-ava.group { background: var(--green-soft); }
+
 /* ---------- уведомления (рассылки) в личном кабинете ---------- */
 .map-head-right { display: flex; align-items: center; gap: 8px; pointer-events: auto; }
 .alert-btn {

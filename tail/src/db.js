@@ -189,6 +189,56 @@ CREATE TABLE IF NOT EXISTS blocks (
 );
 `);
 
+/*
+ * Групповые чаты: несколько человек в одном диалоге.
+ *
+ * Почему отдельные таблицы, а не «threads с тремя участниками»: личная
+ * переписка — это ровно пара питомцев (UNIQUE(pet_a, pet_b)), и ломать это
+ * ограничение ради групп значит переделывать все проверки доступа. Группа —
+ * это набор владельцев, у каждого свой питомец-«голос» (from_pet), поэтому
+ * сообщение группы читается теми же полями, что и личное.
+ *
+ * Создатель группы (owner_id) — единственный, кто добавляет и удаляет
+ * участников; добавлять можно только своих друзей.
+ */
+db.exec(`
+CREATE TABLE IF NOT EXISTS chat_groups (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  title      TEXT NOT NULL,
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS chat_groups_owner ON chat_groups(owner_id);
+
+CREATE TABLE IF NOT EXISTS chat_group_members (
+  group_id  INTEGER NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+  owner_id  INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  joined_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (group_id, owner_id)
+);
+CREATE INDEX IF NOT EXISTS chat_group_members_owner ON chat_group_members(owner_id);
+
+CREATE TABLE IF NOT EXISTS chat_group_messages (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  group_id   INTEGER NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+  from_owner INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  from_pet   INTEGER REFERENCES pets(id) ON DELETE SET NULL,
+  text       TEXT NOT NULL,
+  sticker    INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS chat_group_messages_group ON chat_group_messages(group_id, id);
+
+-- отметки прочтения группы: своя у каждого участника, как в личных диалогах
+CREATE TABLE IF NOT EXISTS chat_group_reads (
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  group_id   INTEGER NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+  last_id    INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (owner_id, group_id)
+);
+`);
+
 /* Мягкая миграция: колонки, добавленные после первого запуска. */
 function ensureColumn(table, column, ddl) {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);

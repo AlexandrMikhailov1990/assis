@@ -103,6 +103,23 @@ const q = {
   lastMessage: db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1'),
   addMessage: db.prepare('INSERT INTO messages (thread_id, from_pet, text, sticker) VALUES (?, ?, ?, ?)'),
 
+  /* групповые чаты */
+  groupById: db.prepare('SELECT * FROM chat_groups WHERE id = ?'),
+  createGroup: db.prepare('INSERT INTO chat_groups (title, owner_id) VALUES (?, ?)'),
+  renameGroup: db.prepare('UPDATE chat_groups SET title = ? WHERE id = ?'),
+  deleteGroup: db.prepare('DELETE FROM chat_groups WHERE id = ?'),
+  groupsOf: db.prepare(`SELECT g.* FROM chat_groups g
+    JOIN chat_group_members m ON m.group_id = g.id
+    WHERE m.owner_id = ?`),
+  addGroupMember: db.prepare('INSERT OR IGNORE INTO chat_group_members (group_id, owner_id) VALUES (?, ?)'),
+  dropGroupMember: db.prepare('DELETE FROM chat_group_members WHERE group_id = ? AND owner_id = ?'),
+  groupMembers: db.prepare('SELECT owner_id, joined_at FROM chat_group_members WHERE group_id = ? ORDER BY joined_at, owner_id'),
+  isGroupMember: db.prepare('SELECT 1 FROM chat_group_members WHERE group_id = ? AND owner_id = ?'),
+  groupMessages: db.prepare('SELECT * FROM chat_group_messages WHERE group_id = ? AND id > ? ORDER BY id LIMIT 200'),
+  lastGroupMessage: db.prepare('SELECT * FROM chat_group_messages WHERE group_id = ? ORDER BY id DESC LIMIT 1'),
+  addGroupMessage: db.prepare('INSERT INTO chat_group_messages (group_id, from_owner, from_pet, text, sticker) VALUES (?, ?, ?, ?, ?)'),
+  dropGroupMessages: db.prepare('DELETE FROM chat_group_messages WHERE group_id = ?'),
+
   addReport: db.prepare('INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, ?, ?, ?)'),
   block: db.prepare('INSERT OR IGNORE INTO blocks (owner_id, blocked_pet) VALUES (?, ?)'),
   blockOwner: db.prepare('INSERT OR IGNORE INTO blocks (owner_id, blocked_owner) VALUES (?, ?)'),
@@ -147,6 +164,19 @@ const q = {
   threadMessages: db.prepare('SELECT id, from_pet, text, sticker, created_at FROM messages WHERE thread_id = ? ORDER BY id'),
   myReports: db.prepare('SELECT reason, thread_id, pet_id, created_at FROM reports WHERE owner_id = ? ORDER BY id'),
 
+  // непрочитанные в группах: сообщения не от меня новее моей отметки прочтения
+  unreadGroups: db.prepare(`SELECT g.id AS group_id, COUNT(*) AS n, MAX(m.id) AS last_id
+    FROM chat_group_messages m
+    JOIN chat_groups g ON g.id = m.group_id
+    JOIN chat_group_members mem ON mem.group_id = g.id AND mem.owner_id = @owner
+    LEFT JOIN chat_group_reads r ON r.group_id = g.id AND r.owner_id = @owner
+    WHERE m.from_owner != @owner
+      AND m.id > COALESCE(r.last_id, 0)
+    GROUP BY g.id`),
+  markGroupRead: db.prepare(`INSERT INTO chat_group_reads (owner_id, group_id, last_id) VALUES (?, ?, ?)
+    ON CONFLICT(owner_id, group_id) DO UPDATE SET last_id = excluded.last_id,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
+  purgeGroupMessages: db.prepare('DELETE FROM chat_group_messages WHERE created_at < ?'),
   // непрочитанные: сообщения не от меня новее моей отметки прочтения в этом диалоге
   unreadByThread: db.prepare(`SELECT m.thread_id AS thread_id, COUNT(*) AS n, MAX(m.id) AS last_id
     FROM messages m
@@ -530,7 +560,8 @@ function unreadMap(ownerId) {
 }
 function unreadTotal(ownerId) {
   const rows = q.unreadByThread.all(ownerId, { owner: ownerId });
-  return rows.reduce((sum, r) => sum + r.n, 0);
+  const groups = q.unreadGroups.all({ owner: ownerId });
+  return rows.reduce((sum, r) => sum + r.n, 0) + groups.reduce((sum, r) => sum + r.n, 0);
 }
 
 /** Детали чужого питомца для переписки: только витрина. */
@@ -574,6 +605,8 @@ function tailRouter(opts) {
     const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
     try {
       q.purgeMessages.run(cutoff);
+      // в группах то же правило: сообщения живут 90 дней
+      q.purgeGroupMessages.run(cutoff);
       // уведомления в кабинете живут как сообщения: 90 дней, даже если их не читали
       q.purgeAlerts.run(cutoff);
       q.purgeSessions.run();
@@ -880,6 +913,306 @@ function tailRouter(opts) {
       }))
       .sort((a, b) => a.distance - b.distance);
     res.json({ nearby: list, zone: z, ttl_sec: 60 });
+  }));
+
+  /* ================= групповые чаты =================
+   *
+   * Группа — набор друзей, которые видят общий диалог. Правила намеренно
+   * строгие и простые:
+   *   - создать группу может любой вошедший, но участниками — только друзья;
+   *   - добавлять и удалять участников и менять название может ТОЛЬКО создатель;
+   *   - создатель всегда остаётся в группе (выйти из своей нельзя — её можно
+   *     удалить целиком);
+   *   - писать и читать может любой участник, вышедший теряет доступ сразу.
+   */
+
+  /** Публичная карточка участника: ник, аватар и питомец для лица в чате. */
+  function memberCard(ownerId) {
+    const o = q.ownerById.get(ownerId);
+    if (!o) return null;
+    const pet = q.petsOf.all(ownerId)[0] || null;
+    return {
+      id: o.id,
+      nick: o.nick,
+      avatar: (pet && pet.avatar) || '🐕',
+      pet: pet ? { id: pet.id, name: pet.name, avatar: pet.avatar || '🐕' } : null,
+    };
+  }
+
+  /** Группа, в которой я состою (иначе 404 — чужие группы не раскрываем). */
+  function groupAccess(owner, groupId) {
+    const g = q.groupById.get(Number(groupId));
+    if (!g) throw bad('Группа не найдена', 404);
+    if (!q.isGroupMember.get(g.id, owner.id)) throw bad('Нет доступа к группе', 403);
+    return g;
+  }
+
+  /** Участники с флагом «создатель» — по ним интерфейс рисует состав. */
+  function groupMemberList(g) {
+    return q.groupMembers.all(g.id)
+      .map((m) => {
+        const card = memberCard(m.owner_id);
+        return card ? Object.assign(card, { owner: m.owner_id === g.owner_id, since: m.joined_at }) : null;
+      })
+      .filter(Boolean);
+  }
+
+  /** Список групп: название, участники, последнее сообщение, непрочитанные. */
+  function groupsForOwner(owner) {
+    const unread = {};
+    for (const row of q.unreadGroups.all({ owner: owner.id })) unread[row.group_id] = row.n;
+    return q.groupsOf.all(owner.id).map((g) => {
+      const last = q.lastGroupMessage.get(g.id);
+      const author = last ? (last.from_pet ? q.petById.get(last.from_pet) : null) : null;
+      return {
+        id: g.id,
+        kind: 'group',
+        title: g.title,
+        owner: g.owner_id === owner.id,
+        members: groupMemberList(g),
+        created_at: g.created_at,
+        last: last ? {
+          id: last.id,
+          text: last.text,
+          sticker: !!last.sticker,
+          from_owner: last.from_owner,
+          from_me: last.from_owner === owner.id,
+          from_name: author ? author.name : '',
+          created_at: last.created_at,
+        } : null,
+        unread: unread[g.id] || 0,
+      };
+    });
+  }
+
+  r.get('/groups', h((req, res) => {
+    const owner = requireOwner(req);
+    res.json({ groups: groupsForOwner(owner) });
+  }));
+
+  /*
+   * Создание группы: название и галочки друзей.
+   * Друзей проверяем на сервере, а не «на слово» клиенту: добавить в чат
+   * постороннего нельзя даже подделав запрос.
+   */
+  r.post('/groups', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.rateLimit('group:' + owner.id, 10, 3600e3)) throw bad('Слишком много групп за час, подождите', 429);
+    const title = A.cleanText(req.body.title, 40) || 'Группа';
+    const ids = Array.isArray(req.body.members) ? req.body.members.map(Number).filter(Boolean) : [];
+    const unique = [...new Set(ids)].filter((id) => id !== owner.id);
+    if (!unique.length) throw bad('Отметьте хотя бы одного друга');
+    if (unique.length > 20) throw bad('В группе может быть не больше 20 человек');
+    for (const id of unique) {
+      if (friendState(owner.id, id) !== 'friends') {
+        const o = q.ownerById.get(id);
+        throw bad(`Добавить в группу можно только друзей${o ? ' — ' + o.nick + ' не в друзьях' : ''}`, 403);
+      }
+    }
+    const gid = Number(q.createGroup.run(title, owner.id).lastInsertRowid);
+    q.addGroupMember.run(gid, owner.id);
+    for (const id of unique) q.addGroupMember.run(gid, id);
+    const g = q.groupById.get(gid);
+    // участникам прилетает пуш: их позвали в общий чат
+    for (const id of unique) {
+      notifyOwner(id, {
+        type: 'tail-message',
+        title: `Группа «${title}»`,
+        body: `${owner.nick} добавил вас в общий чат`,
+        tag: 'group-' + gid,
+        url: './?open=group&id=' + gid,
+        thread_id: null,
+        group_id: gid,
+      });
+    }
+    res.status(201).json({ group: groupsForOwner(owner).find((x) => x.id === gid) || { id: g.id, title: g.title } });
+  }));
+
+  /** Состав группы: кто друг, кого ещё можно позвать (только для создателя). */
+  r.get('/groups/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    const members = groupMemberList(g);
+    const isOwner = g.owner_id === owner.id;
+    // «кого можно добавить» знает только создатель: остальным список друзей не нужен
+    let friends = [];
+    if (isOwner) {
+      const inGroup = new Set(members.map((m) => m.owner));
+      friends = q.friendsOf.all({ me: owner.id })
+        .map((f) => memberCard(f.owner_a === owner.id ? f.owner_b : f.owner_a))
+        .filter((c) => c && !inGroup.has(c.id));
+    }
+    res.json({
+      group: {
+        id: g.id,
+        kind: 'group',
+        title: g.title,
+        owner: isOwner,
+        owner_nick: (q.ownerById.get(g.owner_id) || {}).nick || '',
+        members,
+        friends,
+        created_at: g.created_at,
+      },
+    });
+  }));
+
+  r.patch('/groups/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    if (g.owner_id !== owner.id) throw bad('Название меняет только создатель группы', 403);
+    const title = A.cleanText(req.body.title, 40);
+    if (!title) throw bad('Введите название группы');
+    q.renameGroup.run(title, g.id);
+    res.json({ ok: true, title });
+  }));
+
+  /*
+   * Добавить участников. Только создатель и только друзья создателя:
+   * «друг моего друга» — ещё не друг, иначе группа превращается в способ
+   * писать незнакомым людям.
+   */
+  r.post('/groups/:id/members', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    if (g.owner_id !== owner.id) throw bad('Добавлять участников может только создатель группы', 403);
+    const ids = Array.isArray(req.body.members) ? req.body.members.map(Number).filter(Boolean) : [];
+    const unique = [...new Set(ids)];
+    if (!unique.length) throw bad('Отметьте хотя бы одного друга');
+    const already = q.groupMembers.all(g.id).length;
+    if (already + unique.length > 21) throw bad('В группе может быть не больше 20 человек');
+    const added = [];
+    for (const id of unique) {
+      if (id === g.owner_id) continue;
+      if (friendState(owner.id, id) !== 'friends') {
+        const o = q.ownerById.get(id);
+        throw bad(`Добавить можно только друзей${o ? ' — ' + o.nick + ' не в друзьях' : ''}`, 403);
+      }
+      if (!q.isGroupMember.get(g.id, id)) { q.addGroupMember.run(g.id, id); added.push(id); }
+    }
+    for (const id of added) {
+      notifyOwner(id, {
+        type: 'tail-message',
+        title: `Группа «${g.title}»`,
+        body: `${owner.nick} добавил вас в общий чат`,
+        tag: 'group-' + g.id,
+        url: './?open=group&id=' + g.id,
+        thread_id: null,
+        group_id: g.id,
+      });
+    }
+    res.json({ ok: true, added: added.length, group: { id: g.id, title: g.title, member_list: groupMemberList(g) } });
+  }));
+
+  /**
+   * Удалить участника: только создатель. Себя создатель убрать не может —
+   * иначе в группе не останется того, кто ей управляет.
+   */
+  r.delete('/groups/:id/members/:ownerId', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    const target = Number(req.params.ownerId);
+    if (target === owner.id) {
+      if (g.owner_id === owner.id) throw bad('Создатель не может выйти из своей группы — удалите группу целиком', 409);
+      // обычный участник уходит сам — это не «удаление», а выход
+      q.dropGroupMember.run(g.id, owner.id);
+      return res.json({ ok: true, left: true });
+    }
+    if (g.owner_id !== owner.id) throw bad('Удалять участников может только создатель группы', 403);
+    if (target === g.owner_id) throw bad('Создателя из группы удалить нельзя', 403);
+    q.dropGroupMember.run(g.id, target);
+    res.json({ ok: true, removed: target });
+  }));
+
+  /** Удалить группу целиком — только создатель. Сообщения уходят вместе с ней. */
+  r.delete('/groups/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    if (g.owner_id !== owner.id) throw bad('Удалить группу может только создатель', 403);
+    const members = q.groupMembers.all(g.id).map((m) => m.owner_id).filter((id) => id !== owner.id);
+    q.dropGroupMessages.run(g.id);
+    q.deleteGroup.run(g.id);
+    for (const id of members) {
+      notifyOwner(id, {
+        type: 'tail-message',
+        title: `Группа «${g.title}»`,
+        body: 'Группа удалена создателем',
+        tag: 'group-' + g.id,
+        url: './#nearby',
+        thread_id: null,
+      });
+    }
+    res.json({ ok: true });
+  }));
+
+  r.post('/groups/:id/read', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    const last = q.lastGroupMessage.get(g.id);
+    const id = Math.max(0, Math.min(Number(req.body.last_id) || 0, last ? last.id : 0));
+    q.markGroupRead.run(owner.id, g.id, id);
+    res.json({ ok: true, last_id: id, unread: unreadTotal(owner.id) });
+  }));
+
+  r.get('/groups/:id/messages', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    const after = Number(req.query.after) || 0;
+    const rows = q.groupMessages.all(g.id, after).map((m) => {
+      const pet = m.from_pet ? q.petById.get(m.from_pet) : null;
+      const author = q.ownerById.get(m.from_owner);
+      return {
+        id: m.id,
+        from_me: m.from_owner === owner.id,
+        from_owner: m.from_owner,
+        // имя автора нужно в ленте: в группе несколько собеседников
+        author: (pet && pet.name) || (author && author.nick) || 'Участник',
+        avatar: (pet && pet.avatar) || '🐕',
+        text: m.text,
+        sticker: !!m.sticker,
+        created_at: m.created_at,
+      };
+    });
+    res.json({
+      group: { id: g.id, title: g.title, owner: g.owner_id === owner.id, members: groupMemberList(g) },
+      messages: rows,
+    });
+  }));
+
+  r.post('/groups/:id/messages', h((req, res) => {
+    const owner = requireOwner(req);
+    const g = groupAccess(owner, req.params.id);
+    if (!A.rateLimit('msg:' + owner.id, 60, 60e3)) throw bad('Слишком много сообщений, подождите минуту', 429);
+    const sticker = !!req.body.sticker;
+    const text = A.cleanText(req.body.text, MAX_MESSAGE);
+    if (!text) throw bad('Пустое сообщение');
+    if (sticker && !A.STICKERS.includes(text)) throw bad('Неизвестный стикер');
+    const myPet = q.petsOf.all(owner.id)[0] || null;
+    const id = Number(q.addGroupMessage.run(g.id, owner.id, myPet ? myPet.id : null, text, sticker ? 1 : 0).lastInsertRowid);
+    // пуш всем, кроме себя: в группе это несколько человек
+    for (const m of q.groupMembers.all(g.id)) {
+      if (m.owner_id === owner.id) continue;
+      notifyOwner(m.owner_id, {
+        type: 'tail-message',
+        title: `${g.title} · ${myPet ? myPet.name : owner.nick}`,
+        body: pushBody(text, sticker),
+        tag: 'group-' + g.id,
+        url: './?open=group&id=' + g.id,
+        thread_id: null,
+        group_id: g.id,
+      });
+    }
+    res.status(201).json({
+      message: {
+        id,
+        from_me: true,
+        from_owner: owner.id,
+        author: myPet ? myPet.name : owner.nick,
+        avatar: (myPet && myPet.avatar) || '🐕',
+        text,
+        sticker,
+        created_at: new Date().toISOString(),
+      },
+    });
   }));
 
   /* Переписки. */
@@ -1261,6 +1594,25 @@ function tailRouter(opts) {
         peer: { id: peer.id, name: peer.name, avatar: peer.avatar },
         unread: u.n,
         last: last ? { id: last.id, text: last.text, from_pet: last.from_pet, created_at: last.created_at } : null,
+      });
+    }
+    // группы — в тот же опрос: значок должен учитывать и общий чат
+    for (const g of groupsForOwner(owner)) {
+      if (!g.unread || !g.last) continue;
+      items.push({
+        thread_id: null,
+        group_id: g.id,
+        kind: 'group',
+        title: g.title,
+        peer: { id: null, name: g.title, avatar: '👥' },
+        unread: g.unread,
+        last: {
+          id: g.last.id,
+          text: g.last.text,
+          from_pet: null,
+          from_name: g.last.from_name,
+          created_at: g.last.created_at,
+        },
       });
     }
     items.sort((a, b) => String(b.last && b.last.created_at).localeCompare(String(a.last && a.last.created_at)));

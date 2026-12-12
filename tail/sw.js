@@ -1,7 +1,7 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v35';
+const CACHE = 'tail-nearby-v36';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './data-ru.js', './data-regions.js', './osm-shared.js', './map.js', './api.js', './app.js',
@@ -68,6 +68,10 @@ self.addEventListener('notificationclick', event => {
       if (c.url.startsWith(new URL('./', self.location.href).href)) {
         await c.focus();
         try { c.postMessage({ type: 'tail-open-thread', thread_id: data.thread_id }); } catch {}
+        // клик по пушу группы: приложение откроет общий чат этой группы
+        if (data.group_id) {
+          try { c.postMessage({ type: 'tail-open-group', group_id: data.group_id }); } catch {}
+        }
         // клик по рассылке: не только фокусируем приложение, но и открываем уведомления
         if (data.open === 'alerts' || data.type === 'tail-broadcast') {
           try { c.postMessage({ type: 'tail-open-alerts' }); } catch {}
@@ -153,6 +157,7 @@ self.addEventListener('push', event => {
     data: {
       url: openUrl,
       thread_id: payload.thread_id || null,
+      group_id: payload.group_id || null,
       // «open=alerts» — приложение откроет список уведомлений из личного кабинета
       open: isAlert ? 'alerts' : null,
     },

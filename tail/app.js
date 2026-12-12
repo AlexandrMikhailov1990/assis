@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.1';
+  const BUILD = '2026-12-12.2';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -1635,6 +1635,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     pets: [],             // мои питомцы с сервера
     nearby: [],           // кто гуляет рядом
     threads: [],          // список диалогов
+    groups: [],           // групповые чаты, где я состою
     unread: 0,
     lastNearbyAt: 0,
     token: null,          // метка сессии: меняется при входе/выходе
@@ -2586,6 +2587,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       t.unreadCount = Math.max(serverUnread, localUnread);
       total += t.unreadCount;
     });
+    // группы: в общем чате непрочитанные считает сервер (свой счётчик у каждого)
+    relay.groups.forEach(g => {
+      g.unreadCount = Number(g.unread) || 0;
+      total += g.unreadCount;
+    });
     relay.unread = total;
     renderThreadBadge();
   }
@@ -2633,11 +2639,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
 
   function fetchThreads() {
-    if (!relay.owner) { relay.threads = []; renderThreadBadge(); return Promise.resolve(); }
+    if (!relay.owner) { relay.threads = []; relay.groups = []; renderThreadBadge(); return Promise.resolve(); }
     const token = relay.token;
-    return API.threads().then(res => {
+    // группы грузим тем же заходом: для человека это один список «переписки»
+    const groups = API.groups ? API.groups().then(r => r.groups || []).catch(() => []) : Promise.resolve([]);
+    return Promise.all([API.threads(), groups]).then(([res, groups]) => {
       if (token !== relay.token) return res; // ответ от прошлой сессии — игнорируем
       relay.threads = res.threads || [];
+      relay.groups = groups || [];
       computeUnread();
       renderAccThreadsSub();
       if ($('#modal-threads').classList.contains('on')) renderThreadList();
@@ -2648,7 +2657,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   function renderAccThreadsSub() {
     const el = $('#acc-threads-sub');
     if (!el || !relay.owner) return;
-    el.textContent = relay.threads.length ? `${relay.threads.length} ${walksWord(relay.threads.length)}` : 'диалогов пока нет';
+    const n = relay.threads.length + relay.groups.length;
+    const g = relay.groups.length;
+    el.textContent = n
+      ? `${n} ${walksWord(n)}${g ? ` · групп ${g}` : ''}`
+      : 'диалогов пока нет';
   }
 
   /* ---------- уведомления в кабинете: список, значок, прочтение ---------- */
@@ -2838,11 +2851,32 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
 
   function renderThreadList() {
     const box = $('#thread-list');
-    if (!relay.threads.length) {
-      box.innerHTML = '<p class="chat-empty">Пока нет переписок.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.</p>';
+    const hasAny = relay.threads.length || relay.groups.length;
+    if (!hasAny) {
+      box.innerHTML = '<p class="chat-empty">Пока нет переписок.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.<br>Или создайте групповой чат кнопкой 👥.</p>';
       return;
     }
-    box.innerHTML = relay.threads.map(t => {
+    // группы идут первыми, если в них есть что-то новое, иначе — по времени
+    const rows = relay.threads.map(t => ({ kind: 'thread', t, at: t.last ? new Date(t.last.created_at).getTime() : 0 }))
+      .concat(relay.groups.map(g => ({ kind: 'group', g, at: g.last ? new Date(g.last.created_at).getTime() : 0 })));
+    rows.sort((a, b) => Number(b.kind === 'group' && b.g.unreadCount > 0) - Number(a.kind === 'group' && a.g.unreadCount > 0) || b.at - a.at);
+    box.innerHTML = rows.map(row => {
+      if (row.kind === 'group') {
+        const g = row.g;
+        const last = g.last;
+        const when = last ? (dayLabel(new Date(last.created_at).getTime()) + ', ' + timeLabel(new Date(last.created_at).getTime())) : '';
+        const others = (g.members || []).length;
+        const text = last
+          ? `${last.from_me ? 'Вы: ' : (last.from_name ? last.from_name + ': ' : '')}${last.sticker ? last.text : last.text}`
+          : `общий чат · ${others} ${walksWord(others)}`;
+        return `<button class="thread-row" data-group="${g.id}">
+          <span class="t-ava group">👥</span>
+          <span class="t-main"><b>${escapeHTML(g.title)}${g.owner ? ' <i class="friend-tag">создатель</i>' : ''}</b><small>${escapeHTML(text)}</small></span>
+          <span class="t-time">${when}</span>
+          ${(Number(g.unreadCount) > 0) ? '<span class="t-unread" aria-label="новое сообщение"></span>' : ''}
+        </button>`;
+      }
+      const t = row.t;
       const last = t.last;
       const when = last ? (dayLabel(new Date(last.created_at).getTime()) + ', ' + timeLabel(new Date(last.created_at).getTime())) : '';
       return `<button class="thread-row" data-thread="${t.id}">
@@ -2856,6 +2890,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       const t = relay.threads.find(x => x.id === Number(b.dataset.thread));
       if (t) markThreadRead(t);
       openThread(Number(b.dataset.thread));
+    }));
+    box.querySelectorAll('[data-group]').forEach(b => b.addEventListener('click', () => {
+      const g = relay.groups.find(x => Number(x.id) === Number(b.dataset.group));
+      if (g) { g.unread = 0; g.unreadCount = 0; computeUnread(); }
+      openGroupThread(Number(b.dataset.group));
     }));
   }
 
@@ -2876,9 +2915,294 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     openThreads();
   }
 
+  /* ================= групповые чаты =================
+     Общий чат — тот же экран переписки, но собеседников несколько. Правила:
+       - создатель отмечает друзей галочками, остальные попадают в группу
+         только по его выбору;
+       - добавлять и убирать участников, переименовывать и удалять группу
+         может только создатель (на сервере это проверяется, здесь — чтобы
+         человек не нажимал кнопку, которая всё равно откажет);
+       - в ленте видно автора каждого сообщения: без этого групповой чат
+         читается как каша.
+  */
+
+  /** Список друзей для галочек. Друзья приходят из API /friends. */
+  let groupFriends = [];
+  function fetchGroupFriends() {
+    return API.friends().then(res => {
+      groupFriends = res.friends || [];
+      return groupFriends;
+    }).catch(() => groupFriends);
+  }
+
+  /** Друг в списке с галочкой: аватар, ник, кличка собаки. */
+  function friendCheckHTML(f, checked) {
+    const pet = (f.pets || [])[0] || {};
+    const nick = escapeHTML(f.nick || '');
+    return `<label class="group-friend${checked ? ' on' : ''}" data-gf="${f.id}">
+      <input type="checkbox" data-gf-box="${f.id}"${checked ? ' checked' : ''}>
+      <span class="gf-ava">${pet.avatar || '🐕'}</span>
+      <span class="gf-main"><b>@${nick}</b><small>${pet.name ? escapeHTML(pet.name) + (pet.breed ? ' · ' + escapeHTML(pet.breed) : '') : 'друг'}</small></span>
+    </label>`;
+  }
+
+  function bindFriendChecks(root, onChange) {
+    $$(root + ' [data-gf-box]').forEach(box => box.addEventListener('change', () => {
+      const row = box.closest('.group-friend');
+      if (row) row.classList.toggle('on', box.checked);
+      if (onChange) onChange();
+    }));
+  }
+
+  function checkedFriends(root) {
+    return $$(root + ' [data-gf-box]').filter(b => b.checked).map(b => Number(b.dataset.gfBox));
+  }
+
+  /** Окно «Новая группа»: название и галочки друзей. */
+  function openGroupNew() {
+    if (!relay.owner) { openAccount(); return; }
+    $('#group-title').value = '';
+    const box = $('#group-friends');
+    box.innerHTML = '<p class="group-empty-note">Загружаем друзей…</p>';
+    $('#group-friends-count').textContent = 'Друзья';
+    openModal('modal-group-new');
+    fetchGroupFriends().then(() => {
+      if (!groupFriends.length) {
+        box.innerHTML = '<p class="group-empty-note">Пока нет друзей. Добавьте их в «Мой кабинет → Друзья и поиск» — и отметьте галочками здесь.</p>';
+        return;
+      }
+      box.innerHTML = groupFriends.map(f => friendCheckHTML(f, false)).join('');
+      $('#group-friends-count').textContent = `Друзья · ${groupFriends.length}`;
+      bindFriendChecks('#group-friends', () => {
+        const n = checkedFriends('#group-friends').length;
+        $('#group-create').disabled = !n;
+      });
+      $('#group-create').disabled = true;
+    });
+  }
+
+  function createGroup() {
+    const title = $('#group-title').value.trim();
+    const members = checkedFriends('#group-friends');
+    if (!members.length) { toast('Отметьте хотя бы одного друга', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); return; }
+    const btn = $('#group-create');
+    btn.disabled = true;
+    API.createGroup(title || 'Группа', members)
+      .then(res => {
+        closeModal('modal-group-new');
+        toast('Группа создана — можно писать', { icon: 'group', kind: 'ok', stack: '#toast-stack-nearby' });
+        fetchThreads();
+        openGroupThread(res.group.id);
+      })
+      .catch(err => toast(err.message || 'Не удалось создать группу', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }))
+      .finally(() => { btn.disabled = false; });
+  }
+
+  /** Открыть групповой чат: тот же экран, но с составом в шапке. */
+  function openGroupThread(groupId) {
+    if (!relay.owner) { openAccount(); return; }
+    closeAllModals();
+    const known = relay.groups.find(g => Number(g.id) === Number(groupId));
+    chatThread = {
+      id: null,
+      groupId: Number(groupId),
+      kind: 'group',
+      peer: { id: null, name: known ? known.title : 'Группа', avatar: '👥' },
+      my_pet: null,
+      members: known ? known.members || [] : [],
+    };
+    chatLastId = 0;
+    chatSending = 0;
+    chatLoadAgain = false;
+    chatStatus('');
+    $('#chat-log').innerHTML = '<p class="chat-empty">Загружаем переписку…</p>';
+    $('#chat-sub').textContent = 'общий чат';
+    $('#chat-note').textContent = API.isDemo
+      ? 'Демо-режим: группа хранится только в этом браузере.'
+      : 'Сообщения группы хранятся 90 дней. Добавляет и убирает людей создатель.';
+    $('#sticker-row').innerHTML = API.STICKERS.map(s => `<button class="sticker-btn" data-sticker="${s}">${s}</button>`).join('');
+    $('#sticker-row').querySelectorAll('[data-sticker]').forEach(b => b.addEventListener('click', () => sendChat(b.dataset.sticker, true)));
+    openModal('modal-chat');
+    paintChatHeader();
+    loadGroup(true);
+    startChatPolling();
+  }
+
+  /** Шапка группового чата: название и сколько человек внутри. */
+  function paintGroupHeader(g) {
+    const title = (g && g.title) || (chatThread && chatThread.peer && chatThread.peer.name) || 'Группа';
+    const members = (g && g.members) || (chatThread && chatThread.members) || [];
+    $('#chat-avatar').textContent = '👥';
+    $('#chat-avatar').style.background = 'var(--green-soft)';
+    $('#chat-name').textContent = title;
+    const others = members.filter(m => !m.owner || true).length;
+    $('#chat-sub').textContent = `групповой чат · ${others} ${walksWord(others)}`;
+    if (chatThread) {
+      chatThread.peer = { id: null, name: title, avatar: '👥' };
+      chatThread.members = members;
+    }
+    const btn = $('#btn-chat-members');
+    if (btn) btn.classList.remove('hidden');
+  }
+
+  /** Лента группы: грузим так же, как личную (курсор «последнее id»). */
+  function loadGroup(initial) {
+    if (!chatThread || !chatThread.groupId) return Promise.resolve();
+    if (chatLoadBusy) { chatLoadAgain = chatLoadAgain || !!initial; return Promise.resolve(); }
+    chatLoadBusy = true;
+    const gid = chatThread.groupId;
+    const token = relay.token;
+    const after = initial ? 0 : chatLastId;
+    return API.groupMessages(gid, after).then(res => {
+      if (token !== relay.token) return;
+      if (!chatThread || chatThread.groupId !== gid) return;
+      paintGroupHeader(res.group);
+      const log = $('#chat-log');
+      if (initial) { log.innerHTML = ''; chatLastId = 0; }
+      const msgs = res.messages || [];
+      if (!msgs.length && initial) log.innerHTML = '<p class="chat-empty">Общий чат пуст. Напишите первым: «Гуляем у площадки в 19:00 🐾»</p>';
+      if (msgs.length) {
+        const ph = log.querySelector('.chat-empty');
+        if (ph) ph.remove();
+      }
+      msgs.forEach(m => {
+        chatLastId = Math.max(chatLastId, m.id);
+        if (log.querySelector('.msg[data-mid="' + m.id + '"]')) return;
+        if (m.from_me) {
+          const pending = pickPending(log, m.text, !!m.sticker);
+          if (pending) { pending.dataset.mid = String(m.id); markOutgoingSent(pending); return; }
+        }
+        const el = document.createElement('div');
+        el.dataset.server = '1';
+        el.dataset.mid = String(m.id);
+        el.className = 'msg ' + (m.from_me ? 'me' : 'them') + ' group-' + (m.from_me ? 'me' : 'them') + (m.sticker ? ' sticker' : '');
+        const t = new Date(m.created_at);
+        // в группе видно, кто написал: иначе непонятно, кому отвечать
+        const who = m.from_me ? '' : `<span class="msg-who">${escapeHTML(m.avatar || '🐕')} ${escapeHTML(m.author || '')}</span>`;
+        el.innerHTML = m.sticker ? `${who}${m.text}` : `${who}${escapeHTML(m.text)}<span class="msg-time">${timeLabel(t.getTime())}</span>`;
+        log.appendChild(el);
+      });
+      if (msgs.length) log.scrollTop = log.scrollHeight;
+      if (chatLastId) {
+        const gg = relay.groups.find(x => Number(x.id) === gid);
+        if (gg) { gg.unread = 0; gg.unreadCount = 0; }
+        API.markGroupRead(gid, chatLastId).then(r => {
+          if (r && typeof r.unread === 'number') { relay.unread = r.unread; }
+        }).catch(() => {});
+        computeUnread();
+      }
+    }).catch(err => {
+      if (initial) $('#chat-log').innerHTML = `<p class="chat-empty">${escapeHTML(err.message || 'Группа недоступна')}</p>`;
+    }).finally(() => {
+      chatLoadBusy = false;
+      if (chatLoadAgain) {
+        chatLoadAgain = false;
+        if (chatThread && chatThread.groupId === gid) loadGroup(false);
+      }
+    });
+  }
+
+  /** Отправка в группу: своя ветка, чтобы не путать с личными диалогами. */
+  function sendGroupChat(text, sticker) {
+    if (!chatThread || !chatThread.groupId) return;
+    const value = String(text || '').trim();
+    if (!value) return;
+    const gid = chatThread.groupId;
+    const node = paintOutgoing(value, sticker);
+    node.classList.add('pending');
+    node.dataset.text = value;
+    node.dataset.sticker = sticker ? '1' : '';
+    const seq = ++outSeq;
+    chatSending += 1;
+    chatStatus('отправляется…');
+    API.sendGroup(gid, value, sticker)
+      .then(() => { markOutgoingSent(node); if (seq === outSeq) chatStatus(''); })
+      .catch(err => {
+        const status = err && err.status;
+        const msg = status === 429 ? 'Слишком много сообщений — подождите минуту'
+          : status === 403 ? 'Вы больше не в этой группе'
+            : 'Не отправлено — проверьте связь';
+        node.classList.remove('pending');
+        node.classList.add('failed');
+        chatStatus(msg + ' · нажмите на сообщение, чтобы повторить', 'err');
+        if (status !== 429) toast(msg, { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
+      })
+      .finally(() => { chatSending = Math.max(0, chatSending - 1); });
+  }
+
+  /** Окно состава группы: список участников и (для создателя) добавление. */
+  function openGroupMembers() {
+    if (!chatThread || !chatThread.groupId) return;
+    const gid = chatThread.groupId;
+    const box = $('#group-members');
+    box.innerHTML = '<p class="group-empty-note">Загружаем состав…</p>';
+    $('#group-add-wrap').classList.add('hidden');
+    $('#group-owner-actions').classList.add('hidden');
+    openModal('modal-group');
+    Promise.all([API.group(gid), fetchGroupFriends()]).then(([res]) => {
+      const g = res.group;
+      const isOwner = !!g.owner;
+      $('#group-title-h').textContent = g.title;
+      $('#group-owner-note').textContent = isOwner
+        ? 'Вы создали группу — только вы добавляете и удаляете участников. Добавлять можно только друзей.'
+        : `Группу создал(а) ${g.owner_nick || 'другой участник'}. Состав меняет только он(а).`;
+      box.innerHTML = (g.members || []).map(m => {
+        const canRemove = isOwner && !m.owner;
+        return `<div class="group-member" data-mid="${m.id}">
+          <span class="gm-ava">${escapeHTML(m.avatar || '🐕')}</span>
+          <span class="gm-main">
+            <b>@${escapeHTML(m.nick)}${m.owner ? '<i class="gm-tag">создатель</i>' : ''}</b>
+            <small>${m.pet ? escapeHTML(m.pet.name) + (m.pet.breed ? ' · ' + escapeHTML(m.pet.breed) : '') : 'без питомца'}</small>
+          </span>
+          ${canRemove ? `<button class="gm-remove" data-remove="${m.id}" aria-label="Убрать из группы"><svg><use href="#i-trash"/></svg></button>` : ''}
+        </div>`;
+      }).join('');
+      $$('#group-members [data-remove]').forEach(b => b.addEventListener('click', () => {
+        const id = Number(b.dataset.remove);
+        const m = (g.members || []).find(x => x.id === id);
+        if (!window.confirm(`Убрать @${m ? m.nick : 'участника'} из группы? Он больше не увидит переписку.`)) return;
+        API.removeGroupMember(gid, id)
+          .then(() => { toast('Участник убран из группы', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' }); fetchThreads(); openGroupMembers(); })
+          .catch(err => toast(err.message || 'Не удалось убрать', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+      }));
+      if (isOwner) {
+        $('#group-owner-actions').classList.remove('hidden');
+        const candidates = g.friends || [];
+        const addWrap = $('#group-add-wrap');
+        const addBox = $('#group-add-friends');
+        if (!candidates.length) {
+          addWrap.classList.add('hidden');
+          return;
+        }
+        addWrap.classList.remove('hidden');
+        addBox.innerHTML = candidates.map(f => friendCheckHTML(f, false)).join('');
+        bindFriendChecks('#group-add-friends');
+        $('#group-add-btn').disabled = false;
+      }
+    }).catch(err => {
+      box.innerHTML = `<p class="group-empty-note">${escapeHTML(err.message || 'Не удалось загрузить состав')}</p>`;
+    });
+  }
+
+  function addGroupMembersFromModal() {
+    const gid = chatThread && chatThread.groupId;
+    if (!gid) return;
+    const ids = checkedFriends('#group-add-friends');
+    if (!ids.length) { toast('Отметьте друзей галочками', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); return; }
+    API.addGroupMembers(gid, ids)
+      .then(res => {
+        toast(res.added ? 'Добавлено: ' + res.added : 'Эти люди уже в группе', { icon: 'ok', kind: res.added ? 'ok' : 'warn', stack: '#toast-stack-nearby' });
+        fetchThreads();
+        openGroupMembers();
+      })
+      .catch(err => toast(err.message || 'Не удалось добавить', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  }
+
   function openThread(threadId) {
     closeAllModals();
     chatThread = { id: threadId, peer: null, my_pet: null };
+    const membersBtn = $('#btn-chat-members');
+    if (membersBtn) membersBtn.classList.add('hidden');
     chatLastId = 0;
     chatSending = 0;
     chatLoadAgain = false;
@@ -2982,6 +3306,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
 
   function sendChat(text, sticker) {
     if (!chatThread) return;
+    // групповой чат живёт на отдельном маршруте: общий текст, разная доставка
+    if (chatThread.groupId) { sendGroupChat(text, sticker); return; }
     const value = String(text || '').trim();
     if (!value) return;
     const threadId = chatThread.id;
@@ -3031,6 +3357,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const t = msg.querySelector('.msg-time');
     if (t) t.textContent = shortTime() + ' · отправляется';
     chatStatus('отправляется…');
+    if (chatThread.groupId) {
+      const gid = chatThread.groupId;
+      API.sendGroup(gid, text, sticker)
+        .then(() => { markOutgoingSent(msg); chatStatus(''); })
+        .catch(() => { msg.classList.remove('pending'); msg.classList.add('failed'); chatStatus('Не отправлено — проверьте связь', 'err'); })
+        .finally(() => { chatSending = Math.max(0, chatSending - 1); });
+      chatSending += 1;
+      return;
+    }
     deliverMessage(chatThread.id, text, sticker, msg);
   });
 
@@ -3038,7 +3373,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     stopChatPolling();
     relay.chatTimer = setInterval(() => {
       if (!$('#modal-chat').classList.contains('on')) { stopChatPolling(); return; }
-      loadThread(false);
+      if (chatThread && chatThread.groupId) loadGroup(false);
+      else loadThread(false);
     }, 3000);
   }
   function stopChatPolling() {
@@ -3078,6 +3414,26 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   /** Системное уведомление. Через service worker — чтобы работало и в фоне. */
   function notifyMessage(item) {
     if (!pushAllowed() || !item || !item.last) return false;
+    if (item.group_id) {
+      const title = `👥 ${item.title || 'Группа'}`;
+      const body = (item.last.from_name ? item.last.from_name + ': ' : '') + (item.last.text || 'Новое сообщение');
+      const tag = 'tail-group-' + item.group_id;
+      const data = { type: 'tail-message', group_id: item.group_id, thread_id: null, url: location.pathname + '?open=group&id=' + item.group_id };
+      const fallback = () => { try { new Notification(title, { body, tag }); } catch (e) {} };
+      try {
+        if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+          navigator.serviceWorker.ready.then(reg => {
+            if (!reg.showNotification) return fallback();
+            return Promise.resolve(reg.showNotification(title, {
+              body, tag, data, icon: 'assets/icon-192.png', badge: 'assets/icon-192.png', renotify: true,
+            })).catch(fallback);
+          }).catch(fallback);
+          return true;
+        }
+        if (Notification && Notification.permission === 'granted') { new Notification(title, { body, tag }); return true; }
+      } catch (e) { /* запрещено политикой ОС */ }
+      return false;
+    }
     const title = `${item.peer.avatar || '🐕'} ${item.peer.name}`;
     const body = item.unread > 1 ? `${item.last.text} (+${item.unread - 1})` : (item.last.text || 'Новое сообщение');
     const data = { type: 'tail-message', thread_id: item.thread_id, url: location.pathname + '#' + 'nearby', tag: 'tail-msg-' + item.thread_id };
@@ -3105,9 +3461,10 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   /** Тост внутри приложения — виден с любого экрана. */
   function toastMessage(item) {
     const stack = currentScreen === 'nearby' ? '#toast-stack-nearby' : '#toast-stack';
-    toast(`<b>${escapeHTML(item.peer.name)}</b>: ${escapeHTML(item.last.text)}`, {
-      icon: 'send', kind: 'ok', stack, time: 8000,
-      action: { label: 'Открыть', run: () => openThread(item.thread_id) },
+    const who = item.group_id ? (item.last && item.last.from_name ? item.last.from_name + ' · ' : '') + item.title : item.peer.name;
+    toast(`<b>${escapeHTML(who)}</b>: ${escapeHTML(item.last.text)}`, {
+      icon: item.group_id ? 'group' : 'send', kind: 'ok', stack, time: 8000,
+      action: { label: 'Открыть', run: () => (item.group_id ? openGroupThread(item.group_id) : openThread(item.thread_id)) },
     });
   }
 
@@ -3127,10 +3484,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       let shown = 0;
       (res.items || []).forEach(item => {
         if (!item.last) return;
-        if (isSeen(item.thread_id, item.last.id)) return;
-        markSeen(item.thread_id, item.last.id);
+        const seenKey = item.group_id ? 'g' + item.group_id : item.thread_id;
+        if (isSeen(seenKey, item.last.id)) return;
+        markSeen(seenKey, item.last.id);
         // пока открыт этот же диалог и вкладка активна — не мешаем уведомлением
-        const chatOpen = chatThread && chatThread.id === item.thread_id && $('#modal-chat').classList.contains('on');
+        const chatOpen = chatThread && (
+          (item.group_id && chatThread.groupId === item.group_id)
+          || (!item.group_id && chatThread.id === item.thread_id)
+        ) && $('#modal-chat').classList.contains('on');
         if (chatOpen && document.visibilityState === 'visible') return;
         if (o.notify !== false) { notifyMessage(item); toastMessage(item); shown += 1; }
       });
@@ -3250,10 +3611,47 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     input.focus();   // клавиатура не должна закрываться после отправки
   });
   $('#btn-threads').addEventListener('click', openThreads);
+  $('#btn-group-new').addEventListener('click', openGroupNew);
+  $('#group-create').addEventListener('click', createGroup);
+  $('#group-friends-all').addEventListener('click', () => {
+    const boxes = $$('#group-friends [data-gf-box]');
+    if (!boxes.length) return;
+    const allOn = boxes.every(b => b.checked);
+    boxes.forEach(b => { b.checked = !allOn; const row = b.closest('.group-friend'); if (row) row.classList.toggle('on', b.checked); });
+    $('#group-create').disabled = !boxes.some(b => b.checked);
+  });
+  $('#btn-chat-members').addEventListener('click', openGroupMembers);
+  $('#group-add-btn').addEventListener('click', addGroupMembersFromModal);
+  $('#group-rename').addEventListener('click', () => {
+    if (!chatThread || !chatThread.groupId) return;
+    const cur = $('#group-title-h').textContent;
+    const title = (window.prompt('Новое название группы', cur) || '').trim();
+    if (!title || title === cur) return;
+    API.renameGroup(chatThread.groupId, title)
+      .then(() => { $('#group-title-h').textContent = title; chatThread.peer.name = title; $('#chat-name').textContent = title; fetchThreads(); toast('Название обновлено', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' }); })
+      .catch(err => toast(err.message || 'Не удалось переименовать', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  });
+  $('#group-delete').addEventListener('click', () => {
+    if (!chatThread || !chatThread.groupId) return;
+    if (!window.confirm('Удалить группу? Переписка исчезнет у всех участников.')) return;
+    const gid = chatThread.groupId;
+    API.deleteGroup(gid)
+      .then(() => {
+        closeModal('modal-group'); closeModal('modal-chat');
+        chatThread = null; stopChatPolling();
+        fetchThreads();
+        toast('Группа удалена', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' });
+      })
+      .catch(err => toast(err.message || 'Не удалось удалить группу', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+  });
   $('#btn-chat-menu').addEventListener('click', () => {
     if (!chatThread) return;
+    // в группе нет «одного собеседника»: жалоба и блокировка адресные,
+    // поэтому оставляем только «вы пишете как» и убираем остальное
+    $$('#modal-chat-menu [data-report], #chat-block').forEach(el => el.classList.toggle('hidden', !!chatThread.groupId));
     const mine = chatThread.my_pet;
     if (mine) $('#chat-my-side-name').textContent = `${mine.avatar || '🐕'} ${mine.name}`;
+    else if (chatThread.groupId) $('#chat-my-side-name').textContent = `${(relay.pets[0] && relay.pets[0].avatar) || '🐕'} ${(relay.pets[0] && relay.pets[0].name) || 'вы'}`;
     openModal('modal-chat-menu');
   });
   $$('#modal-chat-menu [data-report]').forEach(b => b.addEventListener('click', () => {
@@ -4317,6 +4715,22 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
      * человек увидит форму входа. Параметр убираем, чтобы обновление страницы
      * не открывало окно снова.
      */
+    /*
+     * Пуш группы ведёт сразу в общий чат: ?open=group&id=7.
+     * Как и у уведомлений, сначала ждём ответа «кто мы», иначе человек увидит
+     * форму входа вместо переписки. Параметры из адреса убираем.
+     */
+    const openParam = new URLSearchParams(location.search).get('open');
+    if (openParam === 'group') {
+      const gid = Number(new URLSearchParams(location.search).get('id'));
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('open');
+        clean.searchParams.delete('id');
+        history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+      } catch (e) {}
+      if (gid) waitForOwner().then(() => openGroupThread(gid));
+    }
     if (new URLSearchParams(location.search).get('open') === 'alerts') {
       try {
         const clean = new URL(location.href);
@@ -4339,6 +4753,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (d.type === 'tail-push') { pollInbox(true); fetchAlerts(); }
       // клик по пушу рассылки, когда приложение уже открыто
       if (d.type === 'tail-open-alerts') { setTimeout(() => openAlerts(), 120); }
+      // клик по пушу группы: открываем общий чат этой группы
+      if (d.type === 'tail-open-group' && d.group_id) { setTimeout(() => openGroupThread(Number(d.group_id)), 120); }
       // браузер обновил подписку на пуши — сразу сохраняем на сервере
       if (d.type === 'tail-push-resubscribe' && d.subscription
         && window.TailPush && window.TailPush.savePushSubscription) {
@@ -4370,7 +4786,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   window.TailApp = {
     openSettings, openMe,
     S, map, walkMap, nearbyMap, syncMap, goto, toast, relay, API,
-    openAccount, openThreads, openThread, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
+    openAccount, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
     // модалки и экраны
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
     // утилиты
