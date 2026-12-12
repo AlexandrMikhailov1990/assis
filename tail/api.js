@@ -1314,6 +1314,10 @@
     dismissNotification: id => call('POST', '/notifications/dismiss', id === 'all' ? { all: true } : { id }),
     consent: version => call('POST', '/auth/consent', { version }),
     myData: () => call('GET', '/my-data'),
+    // мои устройства: список без токенов, отзыв одного и «выйти на остальных»
+    sessions: () => call('GET', '/sessions'),
+    revokeSession: id => call('DELETE', '/sessions/' + encodeURIComponent(id)),
+    revokeOtherSessions: () => call('POST', '/sessions/revoke-others'),
     deleteAccount: password => call('POST', '/account/delete', { password }),
     cancelDelete: () => call('POST', '/account/cancel-delete'),
     report: (threadId, reason) => call('POST', '/report', { thread_id: threadId, reason }),

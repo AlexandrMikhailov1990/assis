@@ -800,6 +800,13 @@
         <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-doc"/></svg>
       </button>
     </div>
+    <!-- Мои устройства: сессия живёт 90 дней, и забытый вход на чужом телефоне
+         надо уметь закрыть самому, не дожидаясь истечения срока -->
+    <div class="devices-head">
+      <b>Мои устройства</b>
+      <button class="btn-micro muted-act hidden" id="btn-revoke-others" type="button">Выйти на всех остальных</button>
+    </div>
+    <div class="devices-list" id="devices-list"><p class="micro">Загружаем…</p></div>
     <div class="acc-who" style="background:#FBEFEF;margin-top:12px"><span>⚠️</span><div><b id="data-delete-state">Удаление аккаунта</b><small>Данные стираются через 30 дней. До этого вход отменяет удаление.</small></div></div>
     <div class="field" id="data-delete-box"><label for="data-password">Пароль для удаления</label><input id="data-password" type="password" autocomplete="current-password" placeholder="Введите пароль"></div>
     <button class="btn-ghost wide danger-text" id="btn-delete-account"><svg><use href="#i-trash"/></svg> Удалить аккаунт и данные</button>

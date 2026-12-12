@@ -54,10 +54,16 @@ const q = {
   createOwner: db.prepare('INSERT INTO owners (nick, password_hash, recovery_hash, consent_at) VALUES (?, ?, ?, CASE WHEN ? = 1 THEN strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\') END)'),
   touchOwner: db.prepare("UPDATE owners SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
 
-  createSession: db.prepare('INSERT INTO sessions (token, owner_id, expires_at) VALUES (?, ?, ?)'),
+  createSession: db.prepare('INSERT INTO sessions (token, owner_id, last_seen_at, expires_at) VALUES (?, ?, ?, ?)'),
   session: db.prepare('SELECT * FROM sessions WHERE token = ?'),
   dropSession: db.prepare('DELETE FROM sessions WHERE token = ?'),
   dropAllSessions: db.prepare('DELETE FROM sessions WHERE owner_id = ?'),
+  // «Мои устройства»: список без самого токена — по нему нельзя войти
+  sessionsOf: db.prepare(`SELECT id, created_at, last_seen_at, expires_at
+    FROM sessions WHERE owner_id = ? ORDER BY COALESCE(last_seen_at, created_at) DESC`),
+  dropSessionOf: db.prepare('DELETE FROM sessions WHERE id = ? AND owner_id = ?'),
+  dropOtherSessions: db.prepare('DELETE FROM sessions WHERE owner_id = ? AND token <> ?'),
+  touchSession: db.prepare("UPDATE sessions SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE token = ?"),
   setPassword: db.prepare('UPDATE owners SET password_hash = ?, recovery_hash = ? WHERE id = ?'),
   // настройка владельца из окружения: пароль без смены кода восстановления и роль
   setPasswordOnly: db.prepare('UPDATE owners SET password_hash = ? WHERE id = ?'),
@@ -525,14 +531,39 @@ function mePets(ownerId) {
   return q.petsOf.all(ownerId).map(myPet);
 }
 
+/** Токен сессии из cookie (или ''). */
+function sessionToken(req) {
+  return A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE] || '';
+}
+
+/*
+ * Отметка активности устройства. Писать в базу на каждый запрос дорого:
+ * приложение опрашивает сервер каждые несколько секунд. Поэтому обновляем
+ * last_seen_at не чаще раза в минуту — этого хватает, чтобы в «Мои
+ * устройства» было видно, какое из них живое.
+ */
+const sessionTouch = new Map(); // token -> когда обновили
+function touchSession(token) {
+  if (!token) return;
+  const now = Date.now();
+  const last = sessionTouch.get(token) || 0;
+  if (now - last < 60e3) return;
+  sessionTouch.set(token, now);
+  if (sessionTouch.size > 2000) {
+    for (const [k, v] of sessionTouch) if (now - v > 600e3) sessionTouch.delete(k);
+  }
+  q.touchSession.run(token);
+}
+
 /** Текущий владелец по cookie (или null). */
 function currentOwner(req) {
-  const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
+  const token = sessionToken(req);
   if (!token) return null;
   const s = q.session.get(token);
   if (!s) return null;
   const now = Date.now();
   if (new Date(s.expires_at).getTime() < now) { q.dropSession.run(token); return null; }
+  touchSession(token);
   return q.ownerById.get(s.owner_id) || null;
 }
 
@@ -782,7 +813,7 @@ function tailRouter(opts) {
     ).lastInsertRowid);
 
     const token = A.newToken();
-    q.createSession.run(token, ownerId, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
+    q.createSession.run(token, ownerId, new Date().toISOString(), new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
     res.setHeader('Set-Cookie', A.sessionCookie(token, req));
     const created = q.ownerById.get(ownerId);
     res.status(201).json({
@@ -807,7 +838,7 @@ function tailRouter(opts) {
       throw bad('Неверный ник или пароль', 401);
     }
     const token = A.newToken();
-    q.createSession.run(token, owner.id, new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
+    q.createSession.run(token, owner.id, new Date().toISOString(), new Date(Date.now() + A.SESSION_TTL_MS).toISOString());
     q.touchOwner.run(owner.id);
     q.cleanSessions.run();
     res.setHeader('Set-Cookie', A.sessionCookie(token, req));
@@ -1996,6 +2027,9 @@ function tailRouter(opts) {
   /* Мои данные: право на доступ и переносимость (ст. 14, 20 152-ФЗ). */
   r.get('/my-data', h((req, res) => {
     const owner = requireOwner(req);
+    // Выгрузка читает всю переписку и все сообщения — самая дорогая операция
+    // приложения. 10 раз в час хватает человеку и отсекает злоупотребление.
+    if (!A.rateLimit('mydata:' + owner.id, 10, 3600e3)) throw bad('Выгрузку можно запросить не чаще 10 раз в час', 429);
     const nick = owner.nick;
     const pets = mePets(owner.id);
     // переписка выгружается целиком: блокировка ограничивает общение, но не право на доступ к своим данным
@@ -2016,6 +2050,12 @@ function tailRouter(opts) {
     });
     res.json({
       exported_at: new Date().toISOString(),
+      // устройства, с которых выполнен вход: тоже данные субъекта (ст. 14 152-ФЗ)
+      devices: q.sessionsOf.all(owner.id).map((x) => ({
+        created_at: x.created_at,
+        last_seen_at: x.last_seen_at || x.created_at,
+        expires_at: x.expires_at,
+      })),
       account: {
         nick,
         privacy: owner.privacy || 'public',
@@ -2049,6 +2089,51 @@ function tailRouter(opts) {
       text: 'Аккаунт удаляется. Данные стираются через 30 дней — до этого можно передумать и войти снова.',
       delete_after_days: 30,
     });
+  }));
+
+  /* ================= мои устройства =================
+   *
+   * Сессия живёт 90 дней, и до сих пор владелец не мог увидеть, где он вошёл:
+   * украденная или забытая на чужом телефоне cookie работала бы до истечения
+   * срока. Теперь есть список устройств (без токенов — по нему не войти) и
+   * две кнопки: отозвать одно устройство и «выйти на всех остальных».
+   */
+  r.get('/sessions', h((req, res) => {
+    const owner = requireOwner(req);
+    const current = sessionToken(req);
+    // id текущей сессии: клиенту нужно пометить строку «это устройство»
+    const cur = current ? q.session.get(current) : null;
+    const list = q.sessionsOf.all(owner.id).map((row) => ({
+      id: row.id,
+      created_at: row.created_at,
+      last_seen_at: row.last_seen_at || row.created_at,
+      expires_at: row.expires_at,
+      current: !!(cur && cur.id === row.id),
+    }));
+    res.json({ sessions: list, max: 0 });
+  }));
+
+  r.delete('/sessions/:id', h((req, res) => {
+    const owner = requireOwner(req);
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) throw bad('Не указано устройство', 400);
+    const row = q.sessionsOf.all(owner.id).find((x) => x.id === id);
+    if (!row) throw bad('Устройство не найдено', 404);
+    q.dropSessionOf.run(id, owner.id);
+    // себя отозвали — значит вышли; cookie чистим, чтобы браузер не носил мусор
+    const cur = q.session.get(sessionToken(req));
+    const self = !!(cur && cur.id === id);
+    if (self) res.setHeader('Set-Cookie', A.clearCookie(req));
+    res.json({ ok: true, self });
+  }));
+
+  r.post('/sessions/revoke-others', h((req, res) => {
+    const owner = requireOwner(req);
+    const token = sessionToken(req);
+    const before = q.sessionsOf.all(owner.id).length;
+    q.dropOtherSessions.run(owner.id, token);
+    const after = q.sessionsOf.all(owner.id).length;
+    res.json({ ok: true, revoked: Math.max(0, before - after), left: after });
   }));
 
   r.post('/account/cancel-delete', h((req, res) => {

@@ -17,6 +17,7 @@ require('dotenv').config({ quiet: true, path: require('path').join(__dirname, '.
 const path = require('path');
 const express = require('express');
 const { tailRouter } = require('./api');
+const health = require('./health');
 const { db: tailDb } = require('./db');
 
 const app = express();
@@ -96,7 +97,44 @@ app.use((err, req, res, next) => {
   return res.status(status >= 400 && status < 600 ? status : 500).json({ error: 'Ошибка сервера' });
 });
 
-app.get('/api/health', (req, res) => res.json({ ok: true, app: 'tail' }));
+// Считаем запросы и 5xx: без этого «мониторинг» — это только «процесс жив».
+app.use((req, res, next) => {
+  health.noteRequest();
+  res.on('finish', () => { if (res.statusCode >= 500) health.noteError(); });
+  next();
+});
+
+/*
+ * Живость для хостинга и внешнего пинга. 200 — всё в порядке; 503 — база не
+ * отвечает или на диске меньше 50 МБ (тогда запись и копии скоро начнут
+ * падать). Считать 5xx за «мёртв» нельзя: orchestration перезапустит сервис
+ * по кругу из-за временного всплеска.
+ */
+const dbFileOf = () => {
+  try { return tailDb.prepare('PRAGMA database_list').get().file || ''; } catch { return ''; }
+};
+app.get('/api/health', (req, res) => {
+  const report = health.healthReport(tailDb, dbFileOf());
+  // Публичный эндпоинт: минимум подробностей, максимум сигнала
+  res.status(report.ok ? 200 : 503).json({
+    ok: report.ok,
+    app: report.app,
+    db: report.db,
+    disk_free_mb: report.disk_free_mb,
+    errors_5xx_5m: report.errors_5xx_5m,
+    degraded: !!report.degraded,
+    uptime_sec: report.uptime_sec,
+  });
+});
+
+// Подробные счётчики — только своему мониторингу, по токену.
+app.get('/api/metrics', (req, res) => {
+  const need = process.env.TAIL_METRICS_TOKEN;
+  if (!need) return res.status(404).json({ error: 'Не найдено' });
+  const got = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  if (got !== need) return res.status(401).json({ error: 'Нужен токен' });
+  res.json(health.metricsReport(tailDb, dbFileOf()));
+});
 
 // API монтируется в двух местах: /api/tail (как в общем сервере) и /api
 // (когда «Хвост Рядом» развёрнут отдельно и домен принадлежит только ему).
@@ -201,4 +239,42 @@ app.listen(port, host, () => {
   if (process.env.TAIL_SECURE_COOKIE === '1' && process.env.NODE_ENV !== 'production') {
     console.warn('TAIL_SECURE_COOKIE=1 при NODE_ENV != production: cookie Secure не будет выставлена по http');
   }
+  startBackups(dbFile);
 });
+
+/*
+ * Ежедневная копия базы. Раньше её не было вовсе: потеря диска = потеря
+ * аккаунтов и переписки, восстановить нечем.
+ *
+ * Что важно:
+ *  - по умолчанию копии лежат рядом с базой (<папка базы>/backups), то есть
+ *    на том же постоянном хранилище; каталог можно вынести через TAIL_BACKUP_DIR;
+ *  - первая копия снимается через минуту после старта, потом раз в сутки:
+ *    сразу при старте не нужно, чтобы не тормозить запуск контейнера;
+ *  - таймер unref(), чтобы он не держал процесс при остановке;
+ *  - отключается TAIL_BACKUP=0 (например, в тестах и на статике).
+ */
+function startBackups(dbFile) {
+  if (process.env.TAIL_BACKUP === '0') return;
+  /*
+   * Копии нужны там, где данные живут долго. Признак постоянного хранилища —
+   * каталог /data (Amvera) или /var/data (Render), либо явно заданный
+   * TAIL_BACKUP_DIR: тогда владелец сам решил, что место постоянное.
+   * Если база внутри контейнера, копировать нечего — файл исчезнет вместе с ним,
+   * и вместо тишины говорим об этом одной строкой в логе.
+   */
+  const persistent = !!dbFile && (dbFile.startsWith('/data') || dbFile.startsWith('/var/data'));
+  if (!persistent && !process.env.TAIL_BACKUP_DIR) {
+    console.warn('[backup] копии выключены: база не на постоянном диске. Задайте TAIL_DB_PATH=/data/tail.db');
+    return;
+  }
+  let backup;
+  try { backup = require('./backup'); } catch (e) { console.warn('[backup] модуль недоступен:', e.message); return; }
+  const dir = backup.backupDir();
+  console.log(`Резервные копии: ${dir} (раз в сутки, храним ${process.env.TAIL_BACKUP_KEEP || backup.DEFAULT_KEEP})`);
+  const once = () => { backup.runBackup().catch(() => {}); };
+  const first = setTimeout(once, 60e3);
+  if (first.unref) first.unref();
+  const timer = setInterval(once, 24 * 3600e3);
+  if (timer.unref) timer.unref();
+}

@@ -65,10 +65,15 @@ CREATE TABLE IF NOT EXISTS owners (
   delete_requested_at TEXT
 );
 
+-- Сессия = устройство. Номер в списке «Мои устройства» — id: по нему владелец
+-- отзывает вход с чужого телефона. last_seen_at обновляется не чаще раза в
+-- минуту (см. touchSessions в api.js), чтобы не писать в базу на каждый запрос.
 CREATE TABLE IF NOT EXISTS sessions (
-  token      TEXT PRIMARY KEY,
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  token      TEXT NOT NULL UNIQUE,
   owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  last_seen_at TEXT,
   expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(owner_id);
@@ -285,6 +290,9 @@ ensureColumn('owners', 'consent_at', 'TEXT');
 ensureColumn('owners', 'consent_ver', 'TEXT');
 ensureColumn('owners', 'delete_requested_at', 'TEXT');
 ensureColumn('owners', 'nick', 'TEXT');
+// старые базы: у сессий появился номер (для списка устройств) и отметка
+// последней активности. Сессии без last_seen_at считаются созданными только что.
+ensureColumn('sessions', 'last_seen_at', 'TEXT');
 ensureColumn('owners', 'recovery_hash', 'TEXT');
 // профиль питомца и его здоровье переехали на сервер, чтобы данные были
 // одинаковыми на всех устройствах владельца
