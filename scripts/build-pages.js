@@ -9,7 +9,30 @@ const out = path.join(root, '_site');
 fs.rmSync(out, { recursive: true, force: true });
 fs.cpSync(src, out, { recursive: true });
 fs.cpSync(path.join(root, 'game'), path.join(out, 'game'), { recursive: true });
-fs.cpSync(path.join(root, 'tail'), path.join(out, 'tail'), { recursive: true });
+
+/*
+ * Каталог tail/ копируем через фильтр, а не целиком.
+ *
+ * Причина: рядом с исходниками может лежать node_modules — у разработчика это
+ * папка, а при локальной сборке её часто подменяют симлинком на общий кэш.
+ * fs.cpSync проносит симлинк как есть, и GitHub Pages отклоняет артефакт
+ * («artifact contains a symlink») — деплой демо падал не из-за кода, а из-за
+ * мусора в рабочем каталоге. Копируем только то, что нужно браузеру.
+ */
+const TAIL_SKIP = new Set(['node_modules', 'data', 'scripts', 'src', 'Dockerfile', 'docker-entrypoint.sh', '.env']);
+fs.cpSync(path.join(root, 'tail'), path.join(out, 'tail'), {
+  recursive: true,
+  filter: (p) => {
+    const rel = path.relative(path.join(root, 'tail'), p).split(path.sep).join('/');
+    if (!rel) return true;
+    const top = rel.split('/')[0];
+    if (TAIL_SKIP.has(top)) return false;
+    if (rel.endsWith('-wal') || rel.endsWith('-shm')) return false;
+    // симлинки в артефакт не берём: за ними может быть что угодно и где угодно
+    try { if (fs.lstatSync(p).isSymbolicLink()) return false; } catch { return false; }
+    return true;
+  },
+});
 
 const indexPath = path.join(out, 'index.html');
 let html = fs.readFileSync(indexPath, 'utf8');
