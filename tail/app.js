@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.18';
+  const BUILD = '2026-12-13.19';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -4355,6 +4355,67 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     clearTimeout(syncViewportHeight._t);
     syncViewportHeight._t = setTimeout(applyViewport, 320);
   }
+  /*
+   * Поле ввода в модалке и клавиатура.
+   *
+   * Та же история, что была с чатом, но заметнее: в форме входа и регистрации
+   * человек касается поля «Пароль» или «Кличка собаки», клавиатура выезжает,
+   * видимая часть экрана ужимается — и поле вместе с кнопкой «Создать аккаунт»
+   * оказывается под клавиатурой. Safari не всегда сам прокручивает ВНУТРЕННИЙ
+   * скролл карточки (модалка живёт в fixed-слое), а иногда сдвигает страницу
+   * так, что не видно ни поля, ни кнопки.
+   *
+   * Поэтому прокручиваем карточку сами: считаем нижнюю границу по
+   * visualViewport (а не по CSS-переменной, которая обновляется с задержкой) и
+   * повторяем несколько раз — сразу, в следующем кадре и после анимации
+   * клавиатуры. Иначе прокрутка упирается в старое значение высоты.
+   */
+  function keyboardVisibleBottom() {
+    const vv = window.visualViewport;
+    if (!vv || !vv.height) return window.innerHeight;
+    const kbOpen = window.innerHeight - vv.height - vv.offsetTop > 40;
+    // accessory-панель Safari (‹ › «Готово») лежит поверх страницы и в
+    // visualViewport не входит — оставляем под неё тот же запас, что в CSS
+    return vv.offsetTop + vv.height - (kbOpen ? keyboardExtra(true) : 0);
+  }
+  function revealField(el) {
+    const card = el && el.closest ? el.closest('.modal-card') : null;
+    if (!card) return;
+    const run = () => {
+      const box = el.getBoundingClientRect();
+      const cardBox = card.getBoundingClientRect();
+      // 14 px воздуха под полем, чтобы подсказка и кнопка были видны целиком
+      const limit = Math.min(keyboardVisibleBottom(), cardBox.bottom || keyboardVisibleBottom()) - 14;
+      if (box.bottom > limit) card.scrollTop += box.bottom - limit;
+      if (box.top < cardBox.top + 8) card.scrollTop -= (cardBox.top + 8) - box.top;
+    };
+    run();
+    requestAnimationFrame(run);
+    setTimeout(run, 120);
+    setTimeout(run, 340);      // после анимации клавиатуры
+  }
+  (function bindFieldViewport() {
+    const isField = (el) => !!(el && el.matches && el.matches('input, select, textarea'));
+    document.addEventListener('focusin', (e) => {
+      if (!isField(e.target)) return;
+      // у чата своя логика: там прокручивается лента, а не карточка
+      if (e.target.closest('#modal-chat')) return;
+      if (!e.target.closest('.modal-card')) return;
+      revealField(e.target);
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => {
+        const el = document.activeElement;
+        if (!isField(el) || !el.closest('.modal-card')) return;
+        if (el.closest('#modal-chat')) return;
+        // высоту карточки пересчитываем ДО прокрутки: иначе она считает по
+        // старому --vvh и поле всё равно остаётся под клавиатурой
+        applyViewport();
+        revealField(el);
+      });
+    }
+  })();
+
   window.addEventListener('resize', syncViewportHeight);
   window.addEventListener('orientationchange', () => setTimeout(syncViewportHeight, 250));
   if (window.visualViewport) {
@@ -4708,6 +4769,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
     // пересчёт видимой высоты (--vvh/--kb-extra): нужен чату при клавиатуре
     __syncViewport: () => syncViewportHeight(),
+    __revealField: revealField,
     // «Позвать друзей»: одно окно для кабинета и пустого списка переписок
     openInviteApp,
     // экран сброса пароля: нужен и тестам, и вызову по ?reset=
