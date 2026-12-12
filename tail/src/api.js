@@ -721,6 +721,41 @@ function tailRouter(opts) {
   r.use(express.json({ limit: '32kb' }));
 
   /*
+   * Проверка Origin на изменяющих запросах (аудит релиза, раздел 4 чек-листа).
+   *
+   * Зачем, если cookie уже SameSite=Lax. Lax защищает от кросс-сайтовой формы,
+   * но не от случая, когда браузер считает сайт «тем же» (поддомен с дырой,
+   * старый браузер, кривой прокси), и не даёт нам заметить такой запрос в
+   * логах. Origin присылает сам браузер, и подделать его из чужой страницы
+   * нельзя — скрипт не может выставить этот заголовок.
+   *
+   * Правила:
+   *   - GET/HEAD/OPTIONS не проверяем: они ничего не меняют;
+   *   - запрос без Origin (curl, мобильное приложение, старый клиент) пропускаем:
+   *     это не браузерная атака, а SameSite и HttpOnly уже не дадут чужому
+   *     сайту воспользоваться cookie;
+   *   - если Origin есть и хост не наш — 403 и запись в лог без персональных
+   *     данных (только метод и путь).
+   *
+   * Сравниваем по host, а не по полному origin: схема (http/https) за прокси
+   * бывает разной, а хост — тот, что человек видит в адресной строке.
+   */
+  const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  r.use((req, res, next) => {
+    if (!MUTATING.has(req.method)) return next();
+    const origin = req.get('origin');
+    if (!origin) return next();
+    let host = '';
+    try { host = new URL(origin).host.toLowerCase(); } catch { host = ''; }
+    const self = String(req.get('host') || '').toLowerCase();
+    if (!host || !self || host !== self) {
+      console.warn(`[tail] запрос с чужого сайта отклонён: ${req.method} ${req.path} origin=${host || '?'}`);
+      return res.status(403).json({ error: 'Запрос пришёл с другого сайта' });
+    }
+    next();
+  });
+
+  /*
    * IP клиента для лимитов частоты. req.ip берётся из X-Forwarded-For, и при
    * доверии одному хопу Express верит левому концу цепочки — то есть тому,
    * что прислал клиент. Проверено: подменой заголовка 40 попыток пароля

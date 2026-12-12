@@ -38,6 +38,11 @@ const PASS = process.env.TAIL_SMTP_PASS || '';
 const FROM = String(process.env.TAIL_SMTP_FROM || '').trim();
 const APP_URL = String(process.env.TAIL_APP_URL || 'https://hvost-ryadom.ru').replace(/\/+$/, '');
 /* Явная настройка важнее угадывания: у части провайдеров 465 без TLS. */
+/** Скрыть адреса почты в строке — для логов и сообщений об ошибке. */
+function maskEmail(text) {
+  return String(text).replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '***@***');
+}
+
 const SECURE = process.env.TAIL_SMTP_SECURE === undefined
   ? PORT === 465
   : String(process.env.TAIL_SMTP_SECURE) !== '0';
@@ -147,7 +152,13 @@ async function sendReset({ to, token, nick, minutes }) {
     await transport().sendMail(letter);
     return { ok: true };
   } catch (e) {
-    console.warn('[mail] не удалось отправить письмо:', e.message);
+    /*
+     * В тексте ошибки SMTP часто приходит адрес получателя («550 … <a@b.ru>:
+     * user unknown»). В логах хостинга адресу не место — это персональные
+     * данные, которые мы и так не хотели хранить. Маскируем всё, что похоже
+     * на адрес, и пишем только суть: код ответа и причину.
+     */
+    console.warn('[mail] не удалось отправить письмо:', maskEmail(String(e.message || e)));
     const err = new Error('Не удалось отправить письмо');
     err.code = 'mail_failed';
     throw err;
@@ -155,5 +166,5 @@ async function sendReset({ to, token, nick, minutes }) {
 }
 
 module.exports = {
-  enabled, state, newResetToken, hashResetToken, resetLink, resetLetter, sendReset,
+  enabled, state, newResetToken, hashResetToken, resetLink, resetLetter, sendReset, maskEmail,
 };
