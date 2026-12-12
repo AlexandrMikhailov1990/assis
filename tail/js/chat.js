@@ -313,7 +313,18 @@
         : filter === 'groups'
           ? 'Групп пока нет.<br>Создайте общий чат — кнопка 👥 вверху.'
           : 'Пока нет переписок.<br>Включите «Открыт к компании» и напишите тому, кто гуляет рядом.<br>Или создайте групповой чат кнопкой 👥.';
-      box.innerHTML = `<p class="chat-empty">${empty}</p>`;
+      /*
+       * Пустой список — самое место позвать друзей: приложение полезно, когда
+       * в нём есть соседи. Кнопка ведёт в то же окно «Позвать друзей», что и
+       * кабинет. Показываем её только во «Все» и «Личные»: на вкладке «Группы»
+       * уместнее создать группу, а не звать всех подряд.
+       */
+      const invite = filter !== 'groups'
+        ? '<br><button class="btn-micro muted-act" id="threads-invite-app" type="button">Позвать друзей в приложение</button>'
+        : '';
+      box.innerHTML = `<p class="chat-empty">${empty}${invite}</p>`;
+      const inv = box.querySelector('#threads-invite-app');
+      if (inv) inv.addEventListener('click', () => T().openInviteApp && T().openInviteApp());
       return;
     }
     // скрытые строки убираем, пока в них не пришло новое;

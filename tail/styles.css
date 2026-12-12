@@ -1294,10 +1294,23 @@ a.switch-row { text-decoration: none; color: inherit; }
 #modal-chat { align-items: flex-end; }
 #modal-chat .modal-card.chat-card {
   display: flex; flex-direction: column;
-  /* Высота — от видимой области (--vvh): при клавиатуре чат ужимается,
-     лента прокручивается, шапка и поле ввода остаются в кадре. */
-  height: calc(var(--vvh, 92vh) - 8px);
-  max-height: calc(var(--vvh, 92vh) - 8px);
+  /*
+   * Высота — от видимой области (--vvh) и с запасом под панель браузера.
+   *
+   * Что было не так (владелец прислал скриншот): карточка занимала ровно
+   * «видимую высоту минус 8 px», то есть упиралась в клавиатуру вплотную.
+   * В Safari/iOS над клавиатурой есть ещё accessory-панель (кнопки ‹ › и
+   * «Готово»), которая лежит ПОВЕРХ страницы и в visualViewport не входит —
+   * она закрывала собой поле ввода. Теперь карточка ниже видимой области:
+   * поле ввода всегда над панелью, а разницу забирает лента (она
+   * прокручивается).
+   *
+   * Нижний отступ — safe-area (жестовая полоса) плюс запас на панель и на
+   * подписи под полем; всё ограничено сверху, чтобы на маленьком экране чат
+   * не схлопнулся.
+   */
+  height: calc(var(--vvh, 92vh) - 8px - var(--kb-extra, 0px));
+  max-height: calc(var(--vvh, 92vh) - 8px - var(--kb-extra, 0px));
   overflow: hidden;
 }
 .chat-card .modal-head { flex: 0 0 auto; margin-bottom: 6px; min-width: 0; }
@@ -1315,7 +1328,10 @@ a.switch-row { text-decoration: none; color: inherit; }
    остаются на месте. Высота карточки ограничена и экраном, и видимой частью
    (--app-h обновляется по visualViewport при появлении клавиатуры). */
 
-#modal-chat .chat-input { position: sticky; bottom: 0; background: var(--card); z-index: 2; }
+/* Поле ввода — последний элемент карточки и всегда видно целиком: карточка
+   уже укорочена на --kb-extra (панель браузера над клавиатурой), поэтому
+   sticky здесь не нужен и только мешал (поле «прилипало» под панель). */
+#modal-chat .chat-input { flex: 0 0 auto; background: var(--card); z-index: 2; }
 #modal-chat .chat-log { scroll-padding-bottom: 8px; }
 /* Подпись под именем в шапке чата — одна строка: иначе шапка «толстеет»
    и съедает ленту сообщений на маленьких экранах */

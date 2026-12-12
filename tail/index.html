@@ -710,6 +710,16 @@
           <div><b>Панель владельца</b><small>регистрации, переписки, жалобы</small></div>
           <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-shield"/></svg>
         </a>
+        <!--
+          «Позвать друзей»: приложение держится на соседях, а не на рекламе.
+          Внутри — нативная кнопка «Поделиться» (в мессенджер, куда обычно и
+          зовут) и та же ссылка для копирования. Ссылка ничего не трекает:
+          в адресе только адрес приложения и метка, откуда пришли.
+        -->
+        <button class="switch-row" id="acc-invite" style="width:100%;text-align:left">
+          <div><b>Позвать друзей</b><small>поделиться приложением — во дворе, в чате, в группе</small></div>
+          <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-group"/></svg>
+        </button>
         <button class="switch-row" id="acc-data" style="width:100%;text-align:left">
           <div><b>Мои данные и приватность</b><small id="acc-data-sub">выгрузка и удаление аккаунта</small></div>
           <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-shield"/></svg>
@@ -720,6 +730,24 @@
       <button class="btn-ghost wide" id="btn-acc-logout"><svg><use href="#i-close"/></svg> Выйти из аккаунта</button>
       <p class="micro">Сообщения хранятся на сервере 90 дней. Пожаловаться можно из меню чата в 3 тапа.</p>
     </div>
+  </div>
+</div>
+
+<!--
+  Окно «Позвать друзей». Одно и то же окно открывается из кабинета и из пустого
+  списка переписок: звать нужно и когда всё работает, и когда пусто.
+-->
+<div class="modal" id="modal-invite-app" role="dialog" aria-modal="true" aria-labelledby="inv-app-title">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div><span class="eyebrow">Хвост Рядом</span><h2 id="inv-app-title">Позвать друзей</h2></div>
+      <button class="icon-btn" data-close="modal-invite-app" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <p class="micro micro-tight">Чем больше соседей в приложении, тем чаще «рядом» кого-то видно. Отправьте ссылку туда, где вы обычно договариваетесь о прогулках.</p>
+    <div class="field"><label for="inv-app-link">Ссылка на приложение</label><input id="inv-app-link" type="text" readonly spellcheck="false" autocapitalize="none"></div>
+    <button class="btn-primary wide" id="btn-invite-app-share" type="button"><svg><use href="#i-send"/></svg> Поделиться…</button>
+    <button class="btn-ghost wide" id="btn-invite-app-copy" type="button"><svg><use href="#i-doc"/></svg> Скопировать ссылку</button>
+    <p class="micro" id="inv-app-note">В ссылке только адрес приложения — ни вашего ника, ни адреса не передаётся.</p>
   </div>
 </div>
 
