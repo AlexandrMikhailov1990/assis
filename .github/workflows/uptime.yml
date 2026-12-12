@@ -42,18 +42,33 @@ jobs:
           code=$(curl -sS -o /dev/null --max-time 15 -w '%{http_code}' https://hvost-ryadom.ru/)
           echo "HTTP $code"
           [ "$code" = "200" ] || { echo "::error::главная отдаёт $code"; exit 1; }
-      # Какая сборка живёт на домене. Логи job «Домен отдаёт свежую сборку»
-      # GitHub иногда не отдаёт (EOF от results-receiver), и тогда красный
-      # крестик ничего не объясняет. Здесь всегда видно версию и заголовки,
-      # а сама проверка свежести остаётся в live-build.yml.
+      # Какая сборка живёт на домене.
+      #
+      # Логи job'ов GitHub иногда не отдаёт (EOF от results-receiver), поэтому
+      # результат кладём ещё и в артефакт: его скачивает api.github.com, который
+      # доступен всегда. Шаг намеренно никогда не падает — он только собирает
+      # факты, а не проверяет их.
       - name: Версия и заголовки на домене
+        if: always()
         run: |
-          echo "--- sw.js:"
-          curl -sS --max-time 15 https://hvost-ryadom.ru/sw.js | grep -m1 "CACHE" || echo "(sw.js без CACHE)"
-          echo "--- app.js:"
-          curl -sS --max-time 15 https://hvost-ryadom.ru/app.js | grep -m1 "const BUILD" || echo "(app.js без BUILD)"
-          echo "--- в репозитории:"
-          grep -m1 "const CACHE" tail/sw.js
-          grep -m1 "const BUILD" tail/app.js
-          echo "--- заголовки главной:"
-          curl -sSI --max-time 15 https://hvost-ryadom.ru/ | grep -iE "^(HTTP|content-security-policy|x-frame-options|strict-transport-security|referrer-policy)" || true
+          out="$RUNNER_TEMP/domain.txt"
+          {
+            echo "== на домене:"
+            curl -sS --max-time 15 https://hvost-ryadom.ru/sw.js 2>&1 | grep -m1 "CACHE" || echo "(sw.js: CACHE не найден)"
+            curl -sS --max-time 15 https://hvost-ryadom.ru/app.js 2>&1 | grep -m1 "const BUILD" || echo "(app.js: BUILD не найден)"
+            echo "== в репозитории:"
+            grep -m1 "const CACHE" tail/sw.js || echo "(нет tail/sw.js)"
+            grep -m1 "const BUILD" tail/app.js || echo "(нет tail/app.js)"
+            echo "== заголовки главной:"
+            curl -sSI --max-time 15 https://hvost-ryadom.ru/ 2>&1 | grep -iE "^(HTTP|content-security-policy|x-frame-options|strict-transport-security|referrer-policy|permissions-policy)" || echo "(заголовки не получены)"
+            echo "== запасной путь /tail/sw.js:"
+            curl -sS --max-time 15 https://hvost-ryadom.ru/tail/sw.js 2>&1 | grep -m1 "CACHE" || echo "(нет /tail/sw.js)"
+          } > "$out" 2>&1 || true
+          cat "$out" || true
+          exit 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: domain-check
+          path: ${{ runner.temp }}/domain.txt
+          if-no-files-found: ignore
