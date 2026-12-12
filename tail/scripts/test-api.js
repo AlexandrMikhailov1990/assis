@@ -1429,6 +1429,53 @@ async function pushProbe(base, ownerId, cookieClient) {
     }
     ok(mydataHits > 0, 'выгрузка данных упирается в лимит частоты', mydataHits);
 
+    /*
+     * Совместимость со старой базой. Прод живёт на базе, созданной прошлой
+     * версией схемы: у sessions нет id (там token был PRIMARY KEY). Новый код
+     * однажды уже упал на этом с «no such column: id» — сборка поднялась, а
+     * сервер не стартовал. Проверяем явно: миграция пересобирает таблицу и
+     * старые сессии продолжают работать (человека нельзя разлогинить релизом).
+     */
+    {
+      const Database = require('better-sqlite3');
+      const oldDb = path.join(os.tmpdir(), `tail-old-${process.pid}.db`);
+      const seed = new Database(oldDb);
+      seed.exec(`
+        CREATE TABLE owners (id INTEGER PRIMARY KEY AUTOINCREMENT, nick TEXT UNIQUE COLLATE NOCASE,
+          recovery_hash TEXT, password_hash TEXT NOT NULL,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          last_seen_at TEXT, consent_at TEXT, consent_ver TEXT, delete_requested_at TEXT);
+        CREATE TABLE sessions (token TEXT PRIMARY KEY,
+          owner_id INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+          created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+          expires_at TEXT NOT NULL);
+        INSERT INTO owners (nick, password_hash) VALUES ('legacy', 'x');
+        INSERT INTO sessions (token, owner_id, expires_at) VALUES ('legacy-token', 1, '2099-01-01T00:00:00.000Z');
+      `);
+      seed.close();
+      const port = PORT + 1;
+      const legacy = spawn(process.execPath, [path.join(TAIL, 'src', 'server.js')], {
+        env: { ...process.env, PORT: String(port), TAIL_DB_PATH: oldDb, TAIL_BACKUP: '0', TAIL_OSM_ENDPOINTS: 'off', NODE_ENV: 'production' },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      });
+      let legacyErr = '';
+      legacy.stderr.on('data', (d) => { legacyErr += d; });
+      let up = false;
+      for (let i = 0; i < 100; i += 1) {
+        try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) { up = true; break; } } catch { /* стартует */ }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      ok(up, 'сервер стартует на базе прошлой версии схемы', legacyErr.slice(0, 200));
+      if (up) {
+        const me = await fetch(`http://127.0.0.1:${port}/api/tail/me`, { headers: { Cookie: 'tail_sid=legacy-token' } });
+        const body = await me.json();
+        ok(me.status === 200 && body.owner && body.owner.nick === 'legacy',
+          'старая cookie после миграции работает — релизом не разлогинивает', body.owner);
+      }
+      legacy.kill('SIGKILL');
+      try { fs.rmSync(oldDb, { force: true }); } catch { /* уже удалён */ }
+    }
+
         // Лимит входа не обходится подменой X-Forwarded-For: 20 попыток на окно.
     let blocked = 0;
     for (let i = 0; i < 30; i += 1) {
