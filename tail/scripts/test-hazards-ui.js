@@ -184,6 +184,19 @@ async function openApp(cookie) {
     ok(!!seenByBoris && seenByBoris.mine === false, 'чужая метка не помечена как своя', seenByBoris);
     ok(!!seenByBoris && !('owner_id' in seenByBoris) && !('nick' in seenByBoris), 'в ответе нет автора метки', seenByBoris && Object.keys(seenByBoris));
 
+    // «Показать на карте» из карточки: закрывает карточку и центрирует карту
+    B.window.TailApp.openHazardDetail({ id: 's' + hzId, serverId: hzId, type: 'glass', confirms: 0, createdAt: Date.now(), comment: '', mine: false, lat: 55.7348, lng: 37.5848 });
+    await wait(200);
+    B.$('#hd-show').click();
+    await wait(300);
+    ok(!B.$('#modal-hazard-detail').classList.contains('on'), '«Показать на карте» закрывает карточку');
+    // центр карты сдвинут так, чтобы метка была в видимой полосе (не под панелью),
+    // поэтому проверяем именно видимое положение точки, а не центр холста
+    const tp = B.window.TailApp.map;
+    const onScreen = tp.project(55.7348, 37.5848);
+    ok(Math.abs(onScreen.x - B.window.TailApp.map.w / 2) < 4 && onScreen.y > 150 && onScreen.y < B.window.TailApp.map.h,
+      'метка оказывается в видимой части карты', onScreen);
+
     // 3. На карте она есть (map.setData получил hazards)
     const drawn = (B.window.TailApp.liveHazards ? B.window.TailApp.liveHazards() : []).some((h) => h.serverId === hzId);
     ok(drawn, 'метка попадает в набор точек карты');
@@ -234,6 +247,67 @@ async function openApp(cookie) {
     const bait = (listAfter.data.hazards || []).find((h) => h.type === 'bait');
     ok(!!bait, 'метка из интерфейса ушла на сервер и видна другому', listAfter.data.hazards);
     ok(!!bait && /подъезд/i.test(bait.comment || ''), 'комментарий сохранился', bait && bait.comment);
+
+    /*
+     * 6.0.9 Новые элементы из этой задачи должны быть на месте: булавка,
+     * подписи и кнопка «Показать на карте» в карточке. Проверяем до сценариев,
+     * чтобы падение сразу говорило «разметку не отдали», а не «карта не едет».
+     */
+    ok(!!A.$('#pin-pick') && !!A.$('.pin-pick-hint') && !!A.$('#pin-pick-ok'), 'разметка выбора точки на месте');
+    ok(/Двигайте карту/.test(A.$('.pin-pick-hint').textContent), 'подсказка объясняет жест: двигать карту, а не булавку', A.$('.pin-pick-hint').textContent);
+    ok(!!A.$('#hd-show'), 'в карточке метки есть «Показать на карте»');
+
+    /*
+     * 6.1.1 Точное место на карте.
+     *
+     * Владелец попросил «отметить точное место опасности»: раньше метка
+     * вставала на «где я» и сервер ещё округлял её до зоны ~240 м. Теперь в
+     * окне есть «Указать место на карте»: открывается карта, булавка стоит в
+     * центре, человек двигает карту, «Здесь» забирает координаты из-под
+     * булавки — и на сервер уходит именно это место.
+     */
+    A.window.TailApp.openHazardModal();
+    await wait(250);
+    ok(!!A.$('#hazard-pick-place'), 'в окне метки есть кнопка выбора места на карте');
+    A.$('#hazard-pick-place').click();
+    await wait(300);
+    ok(!A.$('#pin-pick').classList.contains('hidden'), 'экран выбора точки открылся');
+    ok(!!A.$('#pin-pick-coords').textContent.match(/\d/), 'координаты под булавкой показаны', A.$('#pin-pick-coords').textContent);
+
+    // двигаем карту: булавка остаётся в центре, точка меняется
+    const before = A.window.TailApp.map.center.lat;
+    A.window.TailApp.map.flyTo(55.7400, 37.5900, 18);
+    await wait(250);
+    const underPin = A.window.TailApp.map.unproject(A.window.TailApp.map.w / 2, A.window.TailApp.map.h * 0.46);
+    ok(Math.abs(underPin.lat - 55.7400) < 0.0004 && Math.abs(underPin.lng - 37.5900) < 0.0004,
+      'точка читается из-под булавки в центре карты', underPin);
+    ok(A.window.TailApp.map.center.lat !== before, 'карта действительно сдвинулась');
+
+    A.$('#pin-pick-ok').click();
+    await wait(300);
+    ok(A.$('#pin-pick').classList.contains('hidden'), 'после «Здесь» экран выбора закрывается');
+    ok(A.$('#modal-hazard').classList.contains('on'), 'возвращаемся в окно метки — тип и комментарий не потеряны');
+    ok(/55,74/.test(A.$('#hazard-coords').textContent), 'выбранное место подписано в окне метки', A.$('#hazard-coords').textContent);
+
+    A.window.document.querySelector('#hazard-grid .hazard-opt[data-type="construction"]').click();
+    A.$('#hazard-submit').click();
+    await wait(1200);
+    const placed = await api('GET', '/hazards?lat=55.7400&lng=37.5900', undefined, boris.cookie);
+    const exact = (placed.data.hazards || []).find((h) => h.type === 'construction');
+    ok(!!exact, 'метка с выбранным местом ушла на сервер', placed.data.hazards);
+    ok(!!exact && Math.abs(exact.lat - 55.7400) < 0.0004 && Math.abs(exact.lng - 37.5900) < 0.0004,
+      'на сервере сохранено именно выбранное место, а не «где я» и не центр зоны', exact);
+    ok(!!exact && exact.approx === false, 'место помечено как точное', exact && exact.approx);
+
+    // отмена: Esc возвращает в окно метки и не меняет точку
+    A.window.TailApp.openHazardModal();
+    await wait(200);
+    A.$('#hazard-pick-place').click();
+    await wait(250);
+    A.window.document.dispatchEvent(new A.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(250);
+    ok(A.$('#pin-pick').classList.contains('hidden'), 'Esc отменяет выбор места');
+    ok(A.$('#modal-hazard').classList.contains('on'), 'после отмены окно метки снова открыто');
 
     /*
      * 6.2 Офлайн: метка остаётся в очереди, а когда сеть вернулась — уходит сама

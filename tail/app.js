@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.21';
+  const BUILD = '2026-12-13.22';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -387,7 +387,7 @@
       avatar: '🐕', note: 'Боится салютов и громкой техники. Не ладит с крупными кобелями — всегда на поводке.'
     },
     hazards: [
-      { id: 'h1', type: 'bait', lat: 55.7368, lng: 37.5827, createdAt: Date.now() - 6 * HOUR, confirms: 4, comment: 'Куски колбасы у 2-го подъезда' },
+      { id: 'h1', type: 'bait', lat: 55.7368, lng: 37.5827, createdAt: Date.now() - 6 * HOUR, confirms: 4, comment: 'Куски колбасы у 2-го подъезда', approx: true },
       { id: 'h2', type: 'glass', lat: 55.7342, lng: 37.5856, createdAt: Date.now() - 18 * HOUR, confirms: 2, comment: 'Разбитая бутылка у площадки' },
       { id: 'h3', type: 'dog', lat: 55.7357, lng: 37.5877, createdAt: Date.now() - 30 * HOUR, confirms: 1, comment: '' },
       { id: 'h4', type: 'construction', lat: 55.7331, lng: 37.5801, createdAt: Date.now() - 12 * HOUR, confirms: 3, comment: 'Узкий проход, шум техники' },
@@ -572,9 +572,9 @@
       type: h.type,
       lat: Number(h.lat),
       lng: Number(h.lng),
-      // место у сервера — центр зоны ~240 м; на карте это нормально, но честно
-      // помечаем, чтобы не выдавать за точный адрес
-      zoned: true,
+      // место точное (его поставили булавкой на карте). approx = true только
+      // у старых меток, которые сохранились центром зоны ~240 м
+      approx: !!h.approx,
       createdAt: new Date(h.created_at).getTime(),
       confirms: Number(h.confirms) || 0,
       comment: h.comment || '',
@@ -718,6 +718,14 @@
   }));
   $('#scrim').addEventListener('click', closeAllModals);
   window.addEventListener('popstate', () => { if (openModals) closeAllModals(); });
+  // Esc закрывает окна — как обычные модалки. Экрана выбора точки это тоже
+  // касается: он выглядит как окно, и Esc должен его отменять, а не молчать.
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const pin = $('#pin-pick');
+    if (pin && !pin.classList.contains('hidden')) { closePinPicker(false); return; }
+    if (openModals) closeAllModals();
+  });
 
   /* ---------------- навигация ---------------- */
   let currentScreen = 'map';
@@ -922,12 +930,30 @@
      Для тайлов zoom = 2^z/65536 (так его считает drawTiles), без тайлов zoom — px на метр.
      Карточка снизу занимает треть экрана, поэтому точки опускаем в верхнюю часть. */
   function centerOn(lat, lng, tileZoom) {
+    /*
+     * Без координат центрировать не на чем. Раньше сюда могли прийти
+     * undefined (например, из карточки метки до геолокации), и карта
+     * превращалась в {lat: null}: пропадали тайлы, а «Показать на карте»
+     * молча ничего не делало. Теперь такой вызов — просто «ничего».
+     */
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    /*
+     * Одно и то же число значит разное для карты с тайлами и для схемы района:
+     * у тайлов масштаб это номер зума, у схемы — множитель пикселей.
+     * Раньше ветка «без тайлов» подставляла 0.18 при любом z, и карта
+     * оказывалась в 13 раз мельче нужного — точка уезжала за экран.
+     */
     const z = Math.max(12, Math.min(18, tileZoom || 16));
     if (map.tiles) {
       map.tilesZoom = z;
       map.zoom = Math.pow(2, z) / 65536;          // так масштаб считает drawTiles
     } else {
-      map.zoom = Math.max(0.18, Math.min(2.6, 0.95 * Math.pow(2, z - 15)));
+      /*
+       * Схема района без тайлов: масштаб в пикселях на метр. Пересчитываем из
+       * зума тайлов, чтобы «17» значило одно и то же с картой и без неё:
+       * при 256 px на тайл и 111320 м в градусе это 2^z / 156495.
+       */
+      map.zoom = Math.max(0.18, Math.min(2.8, Math.pow(2, z) / 156495));
     }
     // точка должна попасть в середину видимой полосы: сверху чипы, снизу карточка
     const sheet = $('#map-sheet');
@@ -974,6 +1000,9 @@
   }
   window.TailPlaces = { allPlaces, fitPlaces, openPlaceById, centerOn };
   map.onMarker = mk => {
+    // пока выбираем место новой метки, чужие карточки не открываем: палец
+    // промахивается по значкам, а человек в этот момент ставит точку
+    if (!$('#pin-pick').classList.contains('hidden')) return;
     if (mk.kind === 'hazard') openHazardDetail(mk.ref);
     // несколько опасностей в одной зоне: сначала список, иначе человек видит
     // «3 метки», жмёт и попадает в случайную из них
@@ -1295,7 +1324,30 @@
   }
 
   /* ---------------- метки опасностей ---------------- */
+
+  /*
+   * Точное место опасности.
+   *
+   * Раньше место нельзя было выбрать: метка ставилась на «моё местоположение
+   * плюс случайный сдвиг», а сервер ещё и округлял его до зоны ~240 м. Владелец
+   * попросил обратное — «отметить точное место опасности». Поэтому:
+   *
+   *   - в окне новой метки есть кнопка «Указать место на карте»;
+   *   - открывается та же карта с неподвижной булавкой в центре: человек
+   *     двигает карту, а не таскает булавку пальцем (так точнее и привычнее);
+   *   - координаты под булавкой показываются сразу и сохраняются как есть.
+   *
+   * placePick = { lat, lng } — выбранная точка, null — «где я сейчас».
+   */
   let pendingType = null;
+  let placePick = null;
+
+  function hazardPlaceText() {
+    if (placePick) return `Точка: ${geoFmt(placePick.lat)}, ${geoFmt(placePick.lng)} · место опасности, не ваше`;
+    if (GEO.real) return `Точка: ${geoFmt(USER.lat)}, ${geoFmt(USER.lng)} · публикуется без привязки к вам`;
+    return `Точка: центр города «${cityName()}» (геолокация выключена). Включите геолокацию или укажите место на карте`;
+  }
+
   function openHazardModal() {
     const grid = $('#hazard-grid');
     grid.innerHTML = D.HAZARD_ORDER.map(id => {
@@ -1309,20 +1361,99 @@
       grid.querySelectorAll('.hazard-opt').forEach(x => x.classList.toggle('sel', x === b));
     }));
     pendingType = null;
+    placePick = null;
     $('#hazard-comment').value = '';
-    $('#hazard-coords').textContent = GEO.real
-      ? `Точка: ${geoFmt(USER.lat)}, ${geoFmt(USER.lng)} · публикуется без привязки к вам`
-      : `Точка: центр города «${cityName()}» (геолокация выключена). Включите геолокацию, чтобы метка встала там, где вы`;
+    $('#hazard-coords').textContent = hazardPlaceText();
     openModal('modal-hazard');
   }
+  /*
+   * Экран выбора точки: карта двигается, булавка стоит в центре.
+   *
+   * Почему не «тап по карте»: палец закрывает точку касания, а на телефоне
+   * промах в 20 пикселей — это десятки метров. С неподвижной булавкой человек
+   * видит место под ней и может двигать карту сколько нужно.
+   *
+   * Пока экран открыт, карта работает на «выбор точки»: центр экрана — это и
+   * есть место метки (карта под булавкой). Метки при этом двигаются вместе с
+   * картой, так что видно, не занято ли место.
+   */
+  let pinPickFrom = null;
+  function openPinPicker() {
+    pinPickFrom = placePick || { lat: USER.lat, lng: USER.lng };
+    // карта уже стоит на человеке; если человек указал точку — показываем её
+    closeModal('modal-hazard');
+    $('#pin-pick').classList.remove('hidden');
+    const from = placePick || pinPickFrom;
+    if (Number.isFinite(from.lat) && Number.isFinite(from.lng)) {
+      // 17 — масштаб, на котором видно дворы и подъезды: именно на нём ставят
+      // точное место. Сравнивать map.zoom с этим числом нельзя: у карты с
+      // тайлами масштаб другой, поэтому просто центрируем всегда
+      centerOn(from.lat, from.lng, 17);
+    }
+    updatePinPickCoords();
+    syncMap();
+  }
+
+  /** Координата под булавкой: центр карты (или центр видимой части, если низ закрыт панелью). */
+  function pinPickPoint() {
+    /*
+     * Координаты берём из центра самой карты, а не из центра оверлея:
+     * карта живёт в холсте, чей центр совпадает с центром экрана приложения.
+     * Оверлей — отдельный слой, и его геометрия (особенно в jsdom и при
+     * клавиатуре) может отличаться от холста.
+     */
+    return map.unproject(map.w / 2, map.h * 0.46);
+  }
+
+  function updatePinPickCoords() {
+    const p = pinPickPoint();
+    $('#pin-pick-coords').textContent = `${geoFmt(p.lat)}, ${geoFmt(p.lng)} · точное место`;
+  }
+
+  function closePinPicker(apply) {
+    const box = $('#pin-pick');
+    if (box.classList.contains('hidden')) return;
+    if (apply) {
+      const p = pinPickPoint();
+      placePick = { lat: Math.round(p.lat * 1e5) / 1e5, lng: Math.round(p.lng * 1e5) / 1e5 };
+    }
+    box.classList.add('hidden');
+    // возвращаемся в окно новой метки: тип и комментарий не должны потеряться
+    $('#hazard-coords').textContent = hazardPlaceText();
+    openModal('modal-hazard');
+  }
+
+  $('#hazard-pick-place').addEventListener('click', openPinPicker);
+  $('#pin-pick-ok').addEventListener('click', () => closePinPicker(true));
+  $('#pin-pick-cancel').addEventListener('click', () => closePinPicker(false));
+  // карта под булавкой двигается — координаты обновляем на лету
+  map.onMoved = () => {
+    if ($('#pin-pick').classList.contains('hidden')) return;
+    // draw() зовётся часто (анимация): текст координат обновляем не чаще 10 раз в секунду
+    const now = Date.now();
+    if (now - (map.onMoved._at || 0) < 100) return;
+    map.onMoved._at = now;
+    updatePinPickCoords();
+  };
+
   $('#btn-add-hazard').addEventListener('click', openHazardModal);
   $('#btn-walk-hazard').addEventListener('click', openHazardModal);
   $('#hazard-submit').addEventListener('click', () => {
     if (!pendingType) { toast('Выберите тип опасности', { icon: 'warn' }); return; }
     const type = D.HAZARD_TYPES[pendingType];
+    /*
+     * Место — выбранное на карте, если человек его указал. Иначе «где я»,
+     * и только тогда имеет смысл сдвиг: две метки, поставленные подряд с
+     * одной точки, не должны слипнуться в одну.
+     */
+    const base = placePick || { lat: USER.lat, lng: USER.lng };
+    const jitter = placePick ? 0 : (GEO.real ? 0.00004 : 0.0002);
     const hz = {
-      id: uid('h'), type: pendingType, lat: USER.lat + (Math.random() - .5) * (GEO.real ? 0.00004 : 0.0002),
-      lng: USER.lng + (Math.random() - .5) * (GEO.real ? 0.00004 : 0.0002), createdAt: Date.now(), confirms: 0,
+      id: uid('h'), type: pendingType,
+      lat: base.lat + (Math.random() - .5) * jitter,
+      lng: base.lng + (Math.random() - .5) * jitter,
+      createdAt: Date.now(), confirms: 0,
+      exact: true,
       comment: $('#hazard-comment').value.trim()
     };
     if (isOffline()) {
@@ -1470,8 +1601,10 @@
     $('#hd-name').textContent = t.label;
     // у серверной метки место — центр зоны ~240 м: пишем «рядом», а не «здесь»,
     // чтобы не выдавать приблизительную точку за адрес
+    // точное место или приблизительное — говорим прямо, а не «зона ~240 м»
+    // у каждой старой метки: у новых оно точное
     $('#hd-meta').textContent = `Поставлена ${Math.floor(ageH)} ч назад · ${Number(hz.confirms) || 0} подтверждений`
-      + (hz.zoned ? ' · место — зона ~240 м' : '');
+      + (hz.approx ? ' · место примерное (зона ~240 м)' : ' · точное место');
     // textContent — значит теги из комментария не исполнятся; ссылки сервер к
     // этому моменту уже вырезал, но текст всё равно чужой
     $('#hd-hint').textContent = t.hint + (hz.comment ? ` · «${hz.comment}»` : '');
@@ -1534,6 +1667,24 @@
             toast('Подтверждение не ушло — попробуйте ещё раз', { icon: 'warn', kind: 'warn' });
             confirmBtn.disabled = false;
           });
+      };
+    }
+    /*
+     * «Показать на карте»: раньше метку нельзя было найти глазами — карточка
+     * открывалась из списка, а где именно точка, оставалось загадкой.
+     */
+    const showBtn = $('#hd-show');
+    if (showBtn) {
+      showBtn.onclick = () => {
+        closeModal('modal-hazard-detail');
+        map.selectedId = hz.id;
+        // у метки место всегда есть; если нет — просто закрываем карточку
+        if (Number.isFinite(hz.lat) && Number.isFinite(hz.lng)) {
+          // центр — самой карте: утилита centerOn ещё и сдвигает точку под
+          // панель, а здесь нужно «метка на виду», без пересчёта полосы
+          map.centerOn(hz.lat, hz.lng, map.tiles ? map.zoom : Math.max(0.6, map.zoom));
+          syncMap();
+        }
       };
     }
     $('#hd-report').onclick = () => $('#hd-report-box').classList.toggle('hidden');

@@ -147,6 +147,9 @@
       this.selected = null;
       this.onMarker = null;
       this.onBackground = null;
+      // «карта сдвинулась/приблизилась»: нужно экрану выбора точки, где
+      // булавка стоит в центре, а координаты читаются из-под неё
+      this.onMoved = null;
       this.hazards = []; this.places = []; this.vets = []; this.dogs = []; this.selectedId = null;
       this._raf = null;
       this._t = 0;
@@ -566,6 +569,7 @@
 
     draw() {
       const { ctx, w, h, dpr } = this;
+      if (this.onMoved) this.onMoved(this.center, this.zoom);
       if (!ctx || !w) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);

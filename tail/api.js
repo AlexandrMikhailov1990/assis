@@ -369,20 +369,32 @@
     }
     if (path === '/hazards' && method === 'POST') {
       if (!s.seq.hazard) s.seq.hazard = 100;
-      const z = toZone(Number(body.lat), Number(body.lng));
       /*
-       * Одна и та же беда в одной зоне: сервер отвечает 409 «уже отметили,
+       * Место метки — точное, как на сервере: человек ставит его булавкой на
+       * карте. Раньше здесь (и на сервере) точка округлялась до центра зоны
+       * ~240 м, и разные опасности одного двора слипались в одну.
+       */
+      const z = {
+        lat: Math.round(Number(body.lat) * 1e5) / 1e5,
+        lng: Math.round(Number(body.lng) * 1e5) / 1e5,
+      };
+      /*
+       * Одна и та же беда рядом: сервер отвечает 409 «уже отметили,
        * подтвердите» — демо обязано вести себя так же, иначе человек в демо
        * заваливает карту одинаковыми точками и удивляется, что в аккаунте так
        * нельзя.
        */
+      // «рядом» — ~60 м, как на сервере: место теперь ставит человек,
+      // поэтому точное совпадение центра зоны уже не годится
+      const dLat = 60 / 111320;
+      const dLng = 60 / (111320 * Math.cos(z.lat * Math.PI / 180));
       const same = s.hazards.find(h => h.type === body.type
-        && Math.abs(Number(h.lat) - z.lat) < 1e-6 && Math.abs(Number(h.lng) - z.lng) < 1e-6
+        && Math.abs(Number(h.lat) - z.lat) <= dLat && Math.abs(Number(h.lng) - z.lng) <= dLng
         && Date.now() - new Date(h.created_at).getTime() < 24 * 3600e3);
       if (same) throw bad('Здесь уже есть такая метка — подтвердите её, если опасность на месте', 409);
       const id = (s.seq.hazard = (s.seq.hazard || 100) + 1);
       const h = {
-        id, type: body.type, lat: z.lat, lng: z.lng, comment: clean(body.comment, 90),
+        id, type: body.type, lat: z.lat, lng: z.lng, approx: false, comment: clean(body.comment, 90),
         created_at: new Date().toISOString(), confirms: 0, mine: true, confirmed_by_me: false,
         // срок жизни — как у сервера: интерфейс обещает 72 часа
         expires_at: new Date(Date.now() + 72 * 3600e3).toISOString(),
