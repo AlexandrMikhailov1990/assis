@@ -436,6 +436,9 @@ const q = {
   alertsDismissAll: db.prepare(`UPDATE owner_alerts SET dismissed_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
     WHERE owner_id = ? AND dismissed_at IS NULL`),
   purgeAlerts: db.prepare('DELETE FROM owner_alerts WHERE created_at < ?'),
+  purgeReports: db.prepare('DELETE FROM reports WHERE created_at < ?'),
+  // текст чужого уведомления не храним долго: имя собаки — данные другого человека
+  scrubAlertText: db.prepare("UPDATE owner_alerts SET body = '' WHERE created_at < ? AND body <> ''"),
 
   purgeMessages: db.prepare('DELETE FROM messages WHERE created_at < ?'),
   purgeSessions: db.prepare("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
@@ -700,6 +703,18 @@ function tailRouter(opts) {
      сессии и статусы «рядом» убираем сразу. Чистим при старте и раз в 6 часов. */
   const RETENTION_MS = 90 * 24 * 3600e3;
   const DELETE_GRACE_MS = 30 * 24 * 3600e3;
+  const REPORT_TTL_MS = 365 * 24 * 3600e3;
+  /*
+   * Сколько живёт текст уведомления в кабинете (owner_alerts.body).
+   *
+   * Пуш — единственный путь, которым имя собаки одного человека попадает в
+   * уведомление другому: «Аня присоединился по вашей ссылке», «🐕 Бублик:
+   * привет». Кличка — это данные владельца, и держать её в чужом кабинете
+   * 90 дней, как было, слишком долго: сообщение, ради которого пришло
+   * уведомление, живёт 90 дней, а само уведомление нужно сутки-двое.
+   * Текст обрезаем, сама строка остаётся до 90 дней со счётчиком.
+   */
+  const ALERT_TEXT_MS = 7 * 24 * 3600e3;
   const purge = () => {
     const cutoff = new Date(Date.now() - RETENTION_MS).toISOString();
     try {
@@ -710,10 +725,14 @@ function tailRouter(opts) {
       q.purgeInvites.run(new Date().toISOString());
       // уведомления в кабинете живут как сообщения: 90 дней, даже если их не читали
       q.purgeAlerts.run(cutoff);
+      q.scrubAlertText.run(new Date(Date.now() - ALERT_TEXT_MS).toISOString());
       q.purgeSessions.run();
       q.purgePresence.run();
       // удаление аккаунта: 30 дней на отмену, дальше стираем каскадом
       q.expireDeletions.run(new Date(Date.now() - DELETE_GRACE_MS).toISOString());
+      // жалобы живут год: политика обещает именно это. В базе от жалобы нет
+      // текста переписки — только причина и ссылка на диалог, но и они не вечны
+      q.purgeReports.run(new Date(Date.now() - REPORT_TTL_MS).toISOString());
     } catch (e) { console.error('[tail] purge', e.message); }
   };
   purge();

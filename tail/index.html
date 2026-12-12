@@ -598,7 +598,7 @@
       </div>
       <label class="consent-row" id="acc-consent-row">
         <input type="checkbox" id="acc-consent">
-        <span>Даю <span class="link-btn" data-doc="consent" role="button" tabindex="0">согласие на обработку ПДн</span> и принимаю <span class="link-btn" data-doc="privacy" role="button" tabindex="0">политику обработки</span>.</span>
+        <span>Мне 18 лет, я даю <a class="link-btn" href="./privacy" data-doc="consent">согласие на обработку ПДн</a> и принимаю <a class="link-btn" href="./privacy" data-doc="privacy">политику обработки</a> и <a class="link-btn" href="./terms" target="_blank" rel="noopener">условия использования</a>.</span>
       </label>
       <div id="acc-recover-row" class="hidden">
         <button class="link-btn" id="btn-open-recover" type="button">Забыли пароль? Восстановить по коду</button>
@@ -791,10 +791,14 @@
         <div><b>Скачать мои данные</b><small>email, питомцы, переписка, жалобы — файл JSON</small></div>
         <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-download"/></svg>
       </button>
-      <button class="switch-row" id="btn-doc-privacy" style="width:100%;text-align:left">
-        <div><b>Политика обработки ПДн</b><small>что храним, зачем и сколько</small></div>
+      <a class="switch-row" id="btn-doc-privacy" href="./privacy" target="_blank" rel="noopener" style="width:100%;text-align:left">
+        <div><b>Политика обработки ПДн</b><small>что храним, зачем и сколько · отдельная страница</small></div>
         <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-doc"/></svg>
-      </button>
+      </a>
+      <a class="switch-row" id="btn-terms" href="./terms" target="_blank" rel="noopener" style="width:100%;text-align:left">
+        <div><b>Условия и правила сообщества</b><small>18+, что можно и что нельзя</small></div>
+        <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-doc"/></svg>
+      </a>
       <button class="switch-row" id="btn-doc-consent" style="width:100%;text-align:left">
         <div><b>Согласие на обработку</b><small>текст и версия</small></div>
         <svg style="color:var(--muted);flex:0 0 auto"><use href="#i-doc"/></svg>
