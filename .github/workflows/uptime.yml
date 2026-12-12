@@ -42,6 +42,23 @@ jobs:
           code=$(curl -sS -o /dev/null --max-time 15 -w '%{http_code}' https://hvost-ryadom.ru/)
           echo "HTTP $code"
           [ "$code" = "200" ] || { echo "::error::главная отдаёт $code"; exit 1; }
+      # Юридические страницы: политика и условия должны открываться без JS
+      # и без входа. Если они пропадут (ошибка в фильтре статики, регресс
+      # маршрутов), это блокер для публикации в магазинах — пусть будет видно
+      # в аннотациях, а не выяснится при проверке.
+      - name: Политика и условия
+        if: always()
+        run: |
+          check_doc() {
+            url=$1; name=$2
+            body=$(curl -sS --max-time 15 "$url" 2>/dev/null || true)
+            code=$(curl -sS -o /dev/null --max-time 15 -w '%{http_code}' "$url" 2>/dev/null || echo 000)
+            scripts=$(printf '%s' "$body" | grep -c '<script' || true)
+            echo "::warning::$name: HTTP $code, тегов <script>: ${scripts:-?}"
+          }
+          check_doc https://hvost-ryadom.ru/privacy "Политика /privacy"
+          check_doc https://hvost-ryadom.ru/terms "Условия /terms"
+          exit 0
       # Какая сборка живёт на домене.
       #
       # Получить это из песочницы агента нельзя: домен закрыт, логи и артефакты
