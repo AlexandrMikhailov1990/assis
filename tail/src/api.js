@@ -36,9 +36,10 @@ const A = require('./auth');
 const { createPush, pushText } = require('./push');
 const { createGeocode } = require('./geo');
 const { createOsm } = require('./osm');
+const mail = require('./mail');
 
 const MAX_MESSAGE = 200;
-const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-10';
+const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-13';
 
 /* Рассылка владельца: пауза между отправками и предел длины текста.
    Пауза нужна не «для порядка»: у push-сервисов есть лимиты на частоту, и
@@ -51,6 +52,22 @@ const NEARBY_ZONES = 1; // показываем соседей в предела
 const q = {
   ownerByNick: db.prepare('SELECT * FROM owners WHERE nick = ? COLLATE NOCASE'),
   ownerById: db.prepare('SELECT * FROM owners WHERE id = ?'),
+  ownerByEmail: db.prepare('SELECT * FROM owners WHERE email = lower(?)'),
+  setProfile: db.prepare('UPDATE owners SET name = ?, email = ? WHERE id = ?'),
+  setChatAlias: db.prepare('UPDATE pets SET chat_alias = ? WHERE id = ?'),
+  // сброс по почте: токен в базе — хеш, ссылка живёт часом и срабатывает раз
+  createReset: db.prepare('INSERT INTO password_resets (token_hash, owner_id, expires_at) VALUES (?, ?, ?)'),
+  resetByHash: db.prepare('SELECT * FROM password_resets WHERE token_hash = ?'),
+  useReset: db.prepare("UPDATE password_resets SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE token_hash = ? AND used_at IS NULL"),
+  dropResetsOf: db.prepare('DELETE FROM password_resets WHERE owner_id = ?'),
+  purgeResets: db.prepare("DELETE FROM password_resets WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%fZ','now')"),
+  // личное название группы: своё у каждого участника, чужое не переименовывает
+  setGroupAlias: db.prepare(`INSERT INTO chat_group_alias (owner_id, group_id, title) VALUES (?, ?, ?)
+    ON CONFLICT(owner_id, group_id) DO UPDATE SET title = excluded.title,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`),
+  dropGroupAlias: db.prepare('DELETE FROM chat_group_alias WHERE owner_id = ? AND group_id = ?'),
+  groupAliasOf: db.prepare('SELECT title FROM chat_group_alias WHERE owner_id = ? AND group_id = ?'),
+  groupAliases: db.prepare('SELECT group_id, title FROM chat_group_alias WHERE owner_id = ?'),
   createOwner: db.prepare('INSERT INTO owners (nick, password_hash, recovery_hash, consent_at) VALUES (?, ?, ?, CASE WHEN ? = 1 THEN strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\') END)'),
   touchOwner: db.prepare("UPDATE owners SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
 
@@ -77,7 +94,7 @@ const q = {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
   updatePet: db.prepare(`UPDATE pets SET
     name = ?, breed = ?, gender = ?, avatar = ?, note_public = ?,
-    age = ?, weight = ?, note_private = ?, health_json = ?
+    age = ?, weight = ?, note_private = ?, health_json = ?, chat_alias = ?
     WHERE id = ?`),
 
   upsertPresence: db.prepare(`
@@ -112,7 +129,7 @@ const q = {
     ORDER BY id DESC LIMIT ?`),
   firstMessage: db.prepare('SELECT id FROM messages WHERE thread_id = ? ORDER BY id LIMIT 1'),
   lastMessage: db.prepare('SELECT * FROM messages WHERE thread_id = ? ORDER BY id DESC LIMIT 1'),
-  addMessage: db.prepare('INSERT INTO messages (thread_id, from_pet, text, sticker) VALUES (?, ?, ?, ?)'),
+  addMessage: db.prepare('INSERT INTO messages (thread_id, from_pet, text, sticker, sender_as, sender_name) VALUES (?, ?, ?, ?, ?, ?)'),
 
   /* групповые чаты */
   groupById: db.prepare('SELECT * FROM chat_groups WHERE id = ?'),
@@ -131,7 +148,7 @@ const q = {
     ORDER BY id DESC LIMIT ?`),
   firstGroupMessage: db.prepare('SELECT id FROM chat_group_messages WHERE group_id = ? ORDER BY id LIMIT 1'),
   lastGroupMessage: db.prepare('SELECT * FROM chat_group_messages WHERE group_id = ? ORDER BY id DESC LIMIT 1'),
-  addGroupMessage: db.prepare('INSERT INTO chat_group_messages (group_id, from_owner, from_pet, text, sticker) VALUES (?, ?, ?, ?, ?)'),
+  addGroupMessage: db.prepare('INSERT INTO chat_group_messages (group_id, from_owner, from_pet, text, sticker, sender_as, sender_name) VALUES (?, ?, ?, ?, ?, ?, ?)'),
   dropGroupMessages: db.prepare('DELETE FROM chat_group_messages WHERE group_id = ?'),
 
   addReport: db.prepare('INSERT INTO reports (owner_id, thread_id, pet_id, reason) VALUES (?, ?, ?, ?)'),
@@ -522,6 +539,7 @@ function healthOf(pet) {
 function myPet(pet) {
   const pres = q.presenceOf.get(pet.id);
   return Object.assign(publicPet(pet), {
+    chat_alias: normalizeChatAlias(pet.chat_alias),
     age: pet.age || '',
     weight: pet.weight || '',
     note: pet.note_private || '',      // «особенности»: только владельцу
@@ -532,6 +550,56 @@ function myPet(pet) {
 
 function mePets(ownerId) {
   return q.petsOf.all(ownerId).map(myPet);
+}
+
+/**
+ * Профиль владельца для него самого. Почта и имя есть только здесь: в
+ * memberCard, /people и /nearby они не попадают.
+ */
+function profileOf(owner) {
+  return {
+    id: owner.id,
+    nick: owner.nick,
+    name: owner.name || '',
+    email: owner.email || '',
+    privacy: owner.privacy || 'public',
+    role: owner.role || 'user',
+  };
+}
+
+/*
+ * «От чьего имени писать в чате» (шаг 5).
+ *
+ * Владелец выбирает подпись: кличка питомца (как было), ник-логин или имя.
+ * Значение хранится на питомце и проверяется по списку — произвольную строку
+ * в подпись не пускаем, иначе «имя» станет вторым ником в обход модерации.
+ */
+const CHAT_ALIASES = ['pet', 'nick', 'name'];
+function normalizeChatAlias(v) {
+  const s = String(v == null ? '' : v).trim().toLowerCase();
+  return CHAT_ALIASES.includes(s) ? s : 'pet';
+}
+
+/**
+ * Подпись автора для сообщения: снимок на момент отправки.
+ *
+ * Возвращает { as, name }. В сообщении сохраняем и вид, и текст: человек может
+ * потом переименовать собаку или себя, но уже отправленное не должно менять
+ * автора задним числом (иначе в переписке появляются «новые» авторы, которых
+ * не было, и это ломает и доверие, и разбор жалоб модератором).
+ *
+ * Если выбрать «имя», а имя не задано — подписываемся ником: пустой подписи
+ * быть не должно.
+ */
+function senderOf(owner, pet) {
+  const alias = normalizeChatAlias(pet && pet.chat_alias);
+  const nick = (owner && owner.nick) || 'Участник';
+  const petName = (pet && pet.name) || '';
+  const human = String((owner && owner.name) || '').trim();
+  if (alias === 'nick' && nick) return { as: 'nick', name: nick.slice(0, 24) };
+  if (alias === 'name' && human) return { as: 'name', name: human.slice(0, 24) };
+  if (petName) return { as: 'pet', name: petName.slice(0, 24) };
+  return { as: 'nick', name: nick.slice(0, 24) };
 }
 
 /** Токен сессии из cookie (или ''). */
@@ -733,6 +801,8 @@ function tailRouter(opts) {
       // жалобы живут год: политика обещает именно это. В базе от жалобы нет
       // текста переписки — только причина и ссылка на диалог, но и они не вечны
       q.purgeReports.run(new Date(Date.now() - REPORT_TTL_MS).toISOString());
+      // ссылки сброса пароля живут час; просроченные в базе не нужны
+      q.purgeResets.run();
     } catch (e) { console.error('[tail] purge', e.message); }
   };
   purge();
@@ -887,7 +957,88 @@ function tailRouter(opts) {
     res.json({ owner: { id: owner.id, nick: owner.nick }, recovery_code: nextCode });
   }));
 
-  /* Выход. */
+  /*
+   * Забыл пароль → письмо со ссылкой (шаг 5).
+   *
+   * Ключевые решения, без которых это было бы дырой:
+   *
+   *   - Ответ всегда один и тот же: «если адрес есть у нас, письмо ушло».
+   *     Иначе форма превращается в проверялку «зарегистрирован ли этот
+   *     человек в сервисе для собачников» — по району это уже утечка.
+   *   - Лимиты два: по IP (чтобы не заваливать чужие ящики) и по адресу
+   *     (чтобы не превратить наш сервер в спам-машину для одного человека).
+   *   - В базе только хеш токена, ссылка живёт час и срабатывает один раз.
+   *   - Новый пароль задаётся по токену, а не по почте: знание адреса само
+   *     по себе ничего не даёт, нужен доступ к ящику.
+   */
+  const RESET_TTL_MS = 60 * 60e3;
+
+  r.post('/auth/forgot', h(async (req, res) => {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!A.rateLimit('forgot-ip:' + ip(req), 10, 3600e3)) throw bad('Слишком много запросов, попробуйте позже', 429);
+    const answer = { ok: true, sent: true, message: 'Если такой адрес есть в аккаунте, письмо со ссылкой уже отправлено. Ссылка действует час.' };
+    if (!mail.enabled()) throw bad('Восстановление по почте на этом сервере недоступно — используйте код восстановления', 503);
+    if (!A.isValidEmail(email)) throw bad('Проверьте адрес почты');
+    if (!A.rateLimit('forgot-mail:' + email, 3, 3600e3)) return res.json(answer);
+    const owner = q.ownerByEmail.get(email);
+    // Проверяем адрес без раскрытия результата: и «нет такого», и «письмо
+    // ушло» выглядят одинаково. Разница только в логе сервера.
+    if (!owner) {
+      console.log('[auth] запрос сброса на неизвестный адрес');
+      return res.json(answer);
+    }
+    const token = mail.newResetToken();
+    q.purgeResets.run();
+    q.createReset.run(mail.hashResetToken(token), owner.id, new Date(Date.now() + RESET_TTL_MS).toISOString());
+    try {
+      await mail.sendReset({ to: owner.email, token, nick: owner.nick, minutes: RESET_TTL_MS / 60e3 });
+    } catch (e) {
+      // Транспорт упал: токен уже в базе, но письма нет. Гасим его, чтобы не
+      // осталась «живая» ссылка, которую никто не получил.
+      q.dropResetsOf.run(owner.id);
+      throw bad(e.code === 'mail_disabled'
+        ? 'Восстановление по почте на этом сервере недоступно — используйте код восстановления'
+        : 'Не удалось отправить письмо. Попробуйте позже или восстановите доступ по коду', 503);
+    }
+    console.log(`[auth] «${owner.nick}»: отправлена ссылка сброса пароля`);
+    res.json(answer);
+  }));
+
+  /* Проверка ссылки из письма: жива ли, не использована ли. */
+  r.get('/auth/reset/:token', h((req, res) => {
+    const row = q.resetByHash.get(mail.hashResetToken(req.params.token || ''));
+    const alive = row && !row.used_at && String(row.expires_at) > new Date().toISOString();
+    if (!alive) return res.json({ valid: false });
+    const owner = q.ownerById.get(row.owner_id);
+    // ник показываем: человек должен видеть, в какой аккаунт он входит,
+    // а токен и так есть только у того, кто открыл письмо
+    res.json({ valid: true, nick: owner ? owner.nick : '', expires_at: row.expires_at });
+  }));
+
+  /* Новый пароль по ссылке из письма. */
+  r.post('/auth/reset', h((req, res) => {
+    if (!A.rateLimit('reset-ip:' + ip(req), 20, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
+    const token = String(req.body.token || '');
+    const password = checkPassword(req.body.password);
+    const hash = mail.hashResetToken(token);
+    const row = q.resetByHash.get(hash);
+    if (!row || row.used_at || String(row.expires_at) <= new Date().toISOString()) {
+      throw bad('Ссылка недействительна или истекла — запросите новую', 401);
+    }
+    const owner = q.ownerById.get(row.owner_id);
+    if (!owner) throw bad('Ссылка недействительна — запросите новую', 401);
+    // Сначала помечаем использованной: два одновременных запроса с одной
+    // ссылкой не должны оба сменить пароль (последний выиграл бы молча).
+    const used = q.useReset.run(hash);
+    if (!used.changes) throw bad('Ссылка уже использована — запросите новую', 401);
+    q.setPasswordOnly.run(A.hashPassword(password), owner.id);
+    q.dropResetsOf.run(owner.id);        // остальные ссылки гасим
+    q.dropAllSessions.run(owner.id);     // и все старые сессии: вход заново
+    console.log(`[auth] «${owner.nick}»: пароль сменён по ссылке из письма, сессии закрыты`);
+    res.json({ ok: true, owner: { nick: owner.nick } });
+  }));
+
+  /* Выход. */  /* Выход. */
   r.post('/auth/logout', h((req, res) => {
     const token = A.parseCookies(req.headers.cookie)[A.SESSION_COOKIE];
     if (token) q.dropSession.run(token);
@@ -898,9 +1049,20 @@ function tailRouter(opts) {
   /* Кто я. */
   r.get('/me', h((req, res) => {
     const owner = currentOwner(req);
-    if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS, consent_at: null, friends_incoming: 0, push_enabled: !!push });
+    if (!owner) return res.json({ owner: null, pets: [], stickers: A.STICKERS, consent_at: null, friends_incoming: 0, push_enabled: !!push, mail: mail.state() });
     res.json({
-      owner: { id: owner.id, nick: owner.nick, privacy: owner.privacy || 'public', role: owner.role || 'user' },
+      owner: {
+        id: owner.id,
+        nick: owner.nick,
+        name: owner.name || '',
+        // почту отдаём только владельцу и только для показа в профиле:
+        // она не публикуется, в поиске и «рядом» её нет
+        email: owner.email || '',
+        privacy: owner.privacy || 'public',
+        role: owner.role || 'user',
+      },
+      // настроена ли отправка писем: без этого кнопка «забыл пароль» врёт
+      mail: mail.state(),
       pets: mePets(owner.id),
       stickers: A.STICKERS,
       consent_at: owner.consent_at || null,
@@ -909,6 +1071,70 @@ function tailRouter(opts) {
       friends_incoming: q.pendingFor.all({ me: owner.id }).length,
       push_enabled: !!push,
     });
+  }));
+
+  /*
+   * Профиль владельца: имя и почта (шаг 5).
+   *
+   * Зачем. Регистрация остаётся без почты — это осознанно (минимум данных,
+   * никаких писем «подтвердите адрес»). Но у человека должна быть возможность
+   * самому указать почту, чтобы восстановить пароль, если код восстановления
+   * потерян: код — бумажка, почта — то, что всегда с собой.
+   *
+   * Правила:
+   *   - почта не публикуется и не отдаётся другим: в /people, /nearby и
+   *     карточке друга её нет, в выгрузку «Мои данные» — только своя;
+   *   - адрес уникален (один адрес — один аккаунт), иначе письмо со сбросом
+   *     уходило бы за двух человек;
+   *   - в ответ на «занято» не говорим, чей это адрес и есть ли аккаунт:
+   *     только «этот адрес уже используется» — иначе по ответам можно
+   *     перебирать, кто где зарегистрирован;
+   *   - почту меняем только с текущим паролем: чужой открытый ноутбук не
+   *     должен давать возможность увести аккаунт на свой ящик.
+   */
+  r.patch('/profile', h((req, res) => {
+    const owner = requireOwner(req);
+    const body = req.body || {};
+    const patch = {};
+    if (body.name !== undefined) {
+      const name = A.cleanText(body.name, 24);
+      // имя — как к человеку обращаться; пустая строка допустима (имя не задано)
+      if (name && name.length < 2) throw bad('Имя: от 2 символов');
+      patch.name = name || null;
+    }
+    if (body.email !== undefined) {
+      const raw = String(body.email == null ? '' : body.email).trim().toLowerCase();
+      if (raw === '') {
+        patch.email = null;
+      } else {
+        if (!A.isValidEmail(raw) || raw.length > 160) throw bad('Проверьте адрес почты');
+        const other = q.ownerByEmail.get(raw);
+        if (other && other.id !== owner.id) throw bad('Этот адрес уже используется', 409);
+        patch.email = raw;
+      }
+    }
+    if (!Object.keys(patch).length) return res.json({ owner: profileOf(owner) });
+    if (patch.email !== undefined && patch.email !== (owner.email || null)) {
+      // смена почты — только с паролем: иначе угнанная сессия превращается в
+      // угнанный аккаунт (сброс пароля уходит на новый адрес)
+      if (!A.verifyPassword(body.password, owner.password_hash)) {
+        throw bad('Чтобы изменить почту, введите текущий пароль', 403);
+      }
+      q.dropResetsOf.run(owner.id); // старые ссылки сброса к прежней почте гасим
+    }
+    q.setProfile.run(
+      patch.name === undefined ? (owner.name || null) : patch.name,
+      patch.email === undefined ? (owner.email || null) : patch.email,
+      owner.id,
+    );
+    const fresh = q.ownerById.get(owner.id);
+    // В журнал владельца не пишем: это его собственные действия, а адрес в
+    // журнале — лишняя копия персональных данных. В лог сервера — только факт,
+    // без адреса: по нему видно, что смена почты была, и когда.
+    if (patch.email !== undefined && patch.email !== (owner.email || null)) {
+      console.log(`[profile] «${owner.nick}»: почта для восстановления изменена`);
+    }
+    res.json({ owner: profileOf(fresh) });
   }));
 
   /* Добавить питомца (до 5 на аккаунт). */
@@ -947,6 +1173,8 @@ function tailRouter(opts) {
       body.weight === undefined ? pet.weight : (A.cleanText(body.weight, 10) || null),
       body.note === undefined ? pet.note_private : (A.cleanText(body.note, 220) || null),
       body.health === undefined ? pet.health_json : JSON.stringify(cleanHealth(body.health)),
+      // «от чьего имени писать»: pet (по умолчанию), nick или name
+      body.chat_alias === undefined ? (pet.chat_alias || 'pet') : normalizeChatAlias(body.chat_alias),
       pet.id,
     );
     res.json({ pets: mePets(owner.id) });
@@ -1149,13 +1377,20 @@ function tailRouter(opts) {
     const unread = {};
     for (const row of q.unreadGroups.all({ owner: owner.id })) unread[row.group_id] = row.n;
     const hidden = hiddenSet(owner).group;
+    // личные названия: своё у каждого участника, чужое не применяем
+    const aliases = new Map(q.groupAliases.all(owner.id).map((a) => [a.group_id, a.title]));
     return q.groupsOf.all(owner.id).map((g) => {
       const last = q.lastGroupMessage.get(g.id);
-      const author = last ? (last.from_pet ? q.petById.get(last.from_pet) : null) : null;
+      // автор в списке чатов подписан так же, как в ленте: снимком из сообщения
+      const author = last ? (last.sender_name || (last.from_pet ? (q.petById.get(last.from_pet) || {}).name : '')) : '';
       return {
         id: g.id,
         kind: 'group',
-        title: g.title,
+        title: aliases.get(g.id) || g.title,
+        // официальное название нужно интерфейсу, чтобы показать «у вас своё
+        // название для этой группы» и не путать с переименованием для всех
+        title_shared: g.title,
+        my_title: aliases.get(g.id) || null,
         owner: g.owner_id === owner.id,
         members: groupMemberList(g),
         created_at: g.created_at,
@@ -1165,7 +1400,7 @@ function tailRouter(opts) {
           sticker: !!last.sticker,
           from_owner: last.from_owner,
           from_me: last.from_owner === owner.id,
-          from_name: author ? author.name : '',
+          from_name: author || '',
           created_at: last.created_at,
         } : null,
         unread: unread[g.id] || 0,
@@ -1237,7 +1472,10 @@ function tailRouter(opts) {
         id: g.id,
         kind: 'group',
         invites: invitesForGroup(g, owner),
-        title: g.title,
+        // своё название видит только тот, кто его задал
+        title: (q.groupAliasOf.get(owner.id, g.id) || {}).title || g.title,
+        title_shared: g.title,
+        my_title: (q.groupAliasOf.get(owner.id, g.id) || {}).title || null,
         owner: isOwner,
         owner_nick: (q.ownerById.get(g.owner_id) || {}).nick || '',
         members,
@@ -1247,13 +1485,47 @@ function tailRouter(opts) {
     });
   }));
 
+  /*
+   * Переименование группы (шаг 5).
+   *
+   * Два разных права, и путать их нельзя:
+   *
+   *   - создатель меняет название для всех (кнопка «Переименовать» в составе
+   *     группы) — это название видят все участники, оно же уходит в пуш;
+   *   - любой участник может назвать чат по-своему (personal: true) —
+   *     «Дачный чат» вместо «Группа 2». Это хранится только у него в
+   *     chat_group_alias и никому больше не видно: иначе любой участник
+   *     переименовывал бы чат всем, а в пуш-заголовке оказывалось бы чужое
+   *     название.
+   */
   r.patch('/groups/:id', h((req, res) => {
     const owner = requireOwner(req);
     const g = groupAccess(owner, req.params.id);
-    if (g.owner_id !== owner.id) throw bad('Название меняет только создатель группы', 403);
     const title = A.cleanText(req.body.title, 40);
+    const personal = req.body.personal === true || req.body.personal === '1';
     if (!title) throw bad('Введите название группы');
+    if (personal) {
+      // пустое личное название = «как у всех»: удаляем псевдоним, не ломая чат
+      if (g.title === title) q.dropGroupAlias.run(owner.id, g.id);
+      else q.setGroupAlias.run(owner.id, g.id, title);
+      return res.json({ ok: true, title, personal: true });
+    }
+    if (g.owner_id !== owner.id) throw bad('Название для всех меняет только создатель. Можно задать своё название — оно видно только вам', 403);
     q.renameGroup.run(title, g.id);
+    // пуш участникам: название изменилось у всех, и в списке чатов оно должно
+    // обновиться, а не остаться старым до перезагрузки
+    for (const m of q.groupMembers.all(g.id)) {
+      if (m.owner_id === owner.id) continue;
+      notifyOwner(m.owner_id, {
+        type: 'tail-message',
+        title: `Группа переименована: «${title}»`,
+        body: `${owner.nick} изменил название общего чата`,
+        tag: 'group-rename-' + g.id,
+        url: './?open=group&id=' + g.id,
+        thread_id: null,
+        group_id: g.id,
+      });
+    }
     res.json({ ok: true, title });
   }));
 
@@ -1510,8 +1782,13 @@ function tailRouter(opts) {
         id: m.id,
         from_me: m.from_owner === owner.id,
         from_owner: m.from_owner,
-        // имя автора нужно в ленте: в группе несколько собеседников
-        author: (pet && pet.name) || (author && author.nick) || 'Участник',
+        // Имя автора нужно в ленте: в группе несколько собеседников.
+        // Подпись берём снимком из сообщения (sender_name): человек мог потом
+        // переименовать собаку или сменить «от чьего имени писать», и старые
+        // сообщения не должны задним числом менять автора. Старые сообщения
+        // без снимка подписываем кличкой, как было.
+        author: m.sender_name || (pet && pet.name) || (author && author.nick) || 'Участник',
+        author_as: m.sender_as || 'pet',
         avatar: (pet && pet.avatar) || '🐕',
         text: m.text,
         sticker: !!m.sticker,
@@ -1519,7 +1796,14 @@ function tailRouter(opts) {
       };
     });
     res.json({
-      group: { id: g.id, title: g.title, owner: g.owner_id === owner.id, members: groupMemberList(g) },
+      group: {
+        id: g.id,
+        title: (q.groupAliasOf.get(owner.id, g.id) || {}).title || g.title,
+        title_shared: g.title,
+        my_title: (q.groupAliasOf.get(owner.id, g.id) || {}).title || null,
+        owner: g.owner_id === owner.id,
+        members: groupMemberList(g),
+      },
       messages: rows,
       has_more: hasMore,
     });
@@ -1535,7 +1819,11 @@ function tailRouter(opts) {
     if (!text) throw bad('Пустое сообщение');
     if (sticker && !A.STICKERS.includes(text)) throw bad('Неизвестный стикер');
     const myPet = q.petsOf.all(owner.id)[0] || null;
-    const id = Number(q.addGroupMessage.run(g.id, owner.id, myPet ? myPet.id : null, text, sticker ? 1 : 0).lastInsertRowid);
+    // «от чьего имени»: выбирается в профиле, здесь — снимок подписи
+    const sender = senderOf(owner, myPet);
+    const id = Number(q.addGroupMessage.run(
+      g.id, owner.id, myPet ? myPet.id : null, text, sticker ? 1 : 0, sender.as, sender.name,
+    ).lastInsertRowid);
     // пуш всем, кроме себя: в группе это несколько человек.
     // Заголовок — «кто · где»: на заблокированном экране сразу видно, кто
     // пишет и в какой группе. Кому включено «не беспокоить» — не шлём.
@@ -1544,7 +1832,9 @@ function tailRouter(opts) {
       if (groupMuted(m.owner_id, g.id)) continue;
       notifyOwner(m.owner_id, {
         type: 'tail-message',
-        title: `${myPet ? myPet.name : owner.nick} · ${g.title}`,
+        // в пуше — так, как человек сам себя подписал (кличка, ник или имя),
+        // и с названием группы, которое видит получатель (мог задать своё)
+        title: `${sender.name} · ${(q.groupAliasOf.get(m.owner_id, g.id) || {}).title || g.title}`,
         body: pushBody(text, sticker),
         tag: 'group-' + g.id,
         url: './?open=group&id=' + g.id,
@@ -1557,7 +1847,8 @@ function tailRouter(opts) {
         id,
         from_me: true,
         from_owner: owner.id,
-        author: myPet ? myPet.name : owner.nick,
+        author: sender.name,
+        author_as: sender.as,
         avatar: (myPet && myPet.avatar) || '🐕',
         text,
         sticker,
@@ -1654,6 +1945,8 @@ function tailRouter(opts) {
   r.get('/threads/:id', h((req, res) => {
     const owner = requireOwner(req);
     const { t, mine, peer } = threadAccess(owner, req.params.id);
+    // старые сообщения без снимка подписи показываем кличкой собеседника
+    const peerName = (peer && peer.name) || '';
     const after = Number(req.query.after) || 0;
     const before = Number(req.query.before) || 0;
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
@@ -1692,6 +1985,9 @@ function tailRouter(opts) {
     const mapped = rows.map((m) => ({
       id: m.id,
       from_me: m.from_pet === mine.id,
+      // подпись автора снимком: в личной переписке видно, от чьего имени
+      // написал собеседник («Бублик» или «@anya» или «Аня»)
+      author: m.from_pet === mine.id ? undefined : (m.sender_name || peerName),
       text: m.text,
       sticker: !!m.sticker,
       created_at: m.created_at,
@@ -1707,20 +2003,22 @@ function tailRouter(opts) {
     const text = A.cleanText(req.body.text, MAX_MESSAGE);
     if (!text) throw bad('Пустое сообщение');
     if (sticker && !A.STICKERS.includes(text)) throw bad('Неизвестный стикер');
-    const id = Number(q.addMessage.run(t.id, mine.id, text, sticker ? 1 : 0).lastInsertRowid);
+    // «от чьего имени»: кличка, ник или имя — снимок на момент отправки
+    const sender = senderOf(owner, mine);
+    const id = Number(q.addMessage.run(t.id, mine.id, text, sticker ? 1 : 0, sender.as, sender.name).lastInsertRowid);
     q.unhideChat.run(owner.id, 'thread', t.id);
     // пуш собеседнику: придёт, даже если приложение закрыто
     const peerOwnerId = q.petById.get(peer.id).owner_id;
     notifyOwner(peerOwnerId, {
       type: 'tail-message',
-      title: `${mine.avatar || '🐕'} ${mine.name}`,
+      title: `${mine.avatar || '🐕'} ${sender.name}`,
       body: pushBody(text, sticker),
       tag: 'msg-' + t.id,
       url: '/#nearby',
       thread_id: t.id,
     });
     res.status(201).json({
-      message: { id, from_me: true, text, sticker, created_at: new Date().toISOString() },
+      message: { id, from_me: true, author: sender.name, author_as: sender.as, text, sticker, created_at: new Date().toISOString() },
       peer,
     });
   }));
@@ -2077,6 +2375,11 @@ function tailRouter(opts) {
       })),
       account: {
         nick,
+        // своя почта в выгрузке — право на доступ к своим данным (ст. 14):
+        // человек должен видеть всё, что о нём хранится, включая адрес
+        name: owner.name || '',
+        email: owner.email || '',
+        chat_alias: normalizeChatAlias((q.petsOf.all(owner.id)[0] || {}).chat_alias),
         privacy: owner.privacy || 'public',
         friends: q.friendsOf.all({ me: owner.id }).length,
         created_at: owner.created_at,

@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.14';
+  const BUILD = '2026-12-13.15';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -1678,6 +1678,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     lastNearbyAt: 0,
     token: null,          // метка сессии: меняется при входе/выходе
     deleteRequestedAt: null, // запрос на удаление аккаунта (30 дней на отмену)
+    // настроена ли отправка писем на сервере (/me → mail). Без этого кнопку
+    // «прислать ссылку на почту» не показываем: она вела бы в «не удалось»
+    mail: { enabled: false },
     pollTimer: null,
     chatTimer: null,
     inboxTimer: null,     // опрос «есть ли новое» (значок + уведомления)
@@ -1898,6 +1901,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       $('#acc-register-only').classList.toggle('hidden', accTab !== 'register');
       $('#acc-consent-row').classList.toggle('hidden', accTab !== 'register');
       $('#acc-recover-row').classList.toggle('hidden', accTab !== 'login');
+      // «прислать ссылку на почту» — только если сервер умеет отправлять письма
+      const forgotBtn = $('#btn-open-forgot');
+      if (forgotBtn) forgotBtn.classList.toggle('hidden', !(relay.mail && relay.mail.enabled));
       $('#acc-submit-label').textContent = accTab === 'register' ? 'Создать аккаунт' : 'Войти';
       $('#acc-password').setAttribute('autocomplete', accTab === 'register' ? 'new-password' : 'current-password');
       $('#acc-mode-note').innerHTML = API.isDemo
@@ -1911,6 +1917,31 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const admLink = $('#acc-admin');
     if (admLink) admLink.classList.toggle('hidden', relay.owner.role !== 'admin');
     $('#acc-mode').textContent = API.isDemo ? 'демо-режим · данные в браузере' : 'аккаунт на сервере · сообщения доступны с других устройств';
+    /*
+     * Имя и почта: заполняем поля только пока их не трогали.
+     *
+     * Здесь был настоящий баг: окно аккаунта перерисовывается по опросу
+     * состояния (каждые несколько секунд), и это затирало уже введённый, но
+     * ещё не сохранённый адрес — человек вводит почту, жмёт «Сохранить», а
+     * поля уже пустые. Поэтому у поля есть признак «правлено руками»:
+     * пока он стоит, состояние с сервера поле не перезаписывает.
+     */
+    const nameField = $('#acc-name');
+    const mailField = $('#acc-email');
+    if (nameField && !nameField.dataset.dirty) nameField.value = relay.owner.name || '';
+    if (mailField && !mailField.dataset.dirty) mailField.value = relay.owner.email || '';
+    const markDirty = (field) => {
+      if (!field || field.dataset.bound) return;
+      field.dataset.bound = '1';
+      field.addEventListener('input', () => {
+        field.dataset.dirty = '1';
+        // почту меняем только с паролем — поле пароля появляется, когда адрес тронули
+        const pass = $('#acc-email-pass-wrap');
+        if (pass) pass.classList.toggle('hidden', (mailField.value.trim().toLowerCase() || '') === (relay.owner.email || ''));
+      });
+    };
+    markDirty(nameField);
+    markDirty(mailField);
     accPetId = currentAccPetId();
     const active = serverPet(accPetId);
     const ava = $('#acc-avatar');
@@ -1926,6 +1957,26 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       sel.appendChild(opt);
     });
     sel.onchange = () => { accPetId = Number(sel.value); renderAccount(); };
+    // «в чате писать от имени»: выбор хранится на питомце
+    const aliasSel = $('#acc-chat-alias');
+    if (aliasSel && active) {
+      aliasSel.value = active.chat_alias || 'pet';
+      aliasSel.onchange = () => {
+        const value = aliasSel.value;
+        API.savePet(active.id, { chat_alias: value })
+          .then((res) => {
+            relay.pets = (res && res.pets) || relay.pets;
+            const fresh = relay.pets.find(p => p.id === active.id);
+            if (fresh) active.chat_alias = fresh.chat_alias;
+            const label = value === 'nick' ? '@' + relay.owner.nick : value === 'name' ? (relay.owner.name || 'имя не задано — будет ник') : 'кличка питомца';
+            toast('В чате пишем от имени: ' + label, { icon: 'send', kind: 'ok', stack: '#toast-stack-nearby' });
+          })
+          .catch(err => {
+            aliasSel.value = active.chat_alias || 'pet';
+            toast(err.message || 'Не удалось сохранить', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
+          });
+      };
+    }
     const open = !!(active && active.presence && new Date(active.presence.until) > new Date());
     $('#acc-nearby-sub').textContent = open
       ? `открыт до ${timeLabel(new Date(active.presence.until).getTime())} · зона 200 м`
@@ -1948,6 +1999,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       relay.owner = res.owner || null;
       relay.pets = res.pets || [];
       relay.friendsIncoming = Number(res.friends_incoming) || 0;
+      relay.mail = res.mail || { enabled: false };
       relay.token = 's' + Date.now();
       renderAccount();
       // вошли (в т.ч. по сохранённой cookie) — питомцы с сервера заменяют демо-набор
@@ -2145,6 +2197,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     req.then(res => {
       relay.owner = Object.assign({}, res.owner, { consentAt: res.consent_at || null });
       relay.pets = res.pets || [];
+      if (res.mail) relay.mail = res.mail;
       relay.lastNearbyAt = 0;
       relay.deleteRequestedAt = res.delete_requested_at || null;
       relay.token = 's' + Date.now();
@@ -2345,9 +2398,85 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       toast('Код скопирован', { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby' });
     });
     $('#btn-open-recover').addEventListener('click', openRecoverScreen);
+    /* ---------- профиль: имя и почта (шаг 5) ---------- */
+    $('#btn-save-profile').addEventListener('click', () => {
+      if (!relay.owner) return;
+      const name = $('#acc-name').value.trim();
+      const email = $('#acc-email').value.trim().toLowerCase();
+      const password = $('#acc-email-pass').value;
+      const patch = {};
+      if (name !== (relay.owner.name || '')) patch.name = name;
+      if (email !== (relay.owner.email || '')) {
+        if (!email) {
+          // убрать почту — тоже смена адреса, но без пароля: удалить адрес
+          // и так может только владелец сессии, а вреда от этого нет
+          patch.email = '';
+        } else {
+          if (!password) {
+            toast('Чтобы сохранить почту, введите текущий пароль', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 4600 });
+            $('#acc-email-pass').focus();
+            return;
+          }
+          patch.email = email;
+          patch.password = password;
+        }
+      }
+      if (!Object.keys(patch).length) { toast('Всё уже сохранено', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' }); return; }
+      const btn = $('#btn-save-profile');
+      btn.disabled = true;
+      API.saveProfile(patch)
+        .then(res => {
+          relay.owner = Object.assign({}, relay.owner, res.owner || {});
+          $('#acc-email-pass').value = '';
+          $('#acc-email-pass-wrap').classList.add('hidden');
+          // сохранено — поля снова считаются «как на сервере»
+          if ($('#acc-name')) delete $('#acc-name').dataset.dirty;
+          if ($('#acc-email')) delete $('#acc-email').dataset.dirty;
+          renderAccount();
+          const note = $('#acc-profile-note');
+          if (note) {
+            note.textContent = relay.owner.email
+              ? 'Почта сохранена. Если забудете пароль — «Забыли пароль? → Прислать ссылку на почту».'
+              : 'Почта нужна только для письма «сброс пароля». Другие её не видят.';
+          }
+          toast(patch.email !== undefined ? 'Почта для восстановления сохранена' : 'Имя сохранено', { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby' });
+        })
+        .catch(err => toast(err.message || 'Не удалось сохранить', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 }))
+        .finally(() => { btn.disabled = false; });
+    });
+
+    /* ---------- «забыл пароль» → ссылка на почту ---------- */
+    function openForgot() {
+      $('#acc-main-panel').classList.add('hidden');
+      $('#acc-forgot-panel').classList.remove('hidden');
+      const email = $('#forgot-email');
+      if (email) { email.value = ''; email.focus(); }
+    }
+    $('#btn-open-forgot').addEventListener('click', openForgot);
+    $('#btn-forgot-cancel').addEventListener('click', () => {
+      $('#acc-forgot-panel').classList.add('hidden');
+      $('#acc-main-panel').classList.remove('hidden');
+    });
+    $('#btn-forgot-submit').addEventListener('click', () => {
+      const email = $('#forgot-email').value.trim();
+      if (!email) { toast('Введите почту из профиля', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); $('#forgot-email').focus(); return; }
+      const btn = $('#btn-forgot-submit');
+      btn.disabled = true;
+      API.forgot(email)
+        .then(res => {
+          // Ответ не подтверждает, есть ли такой аккаунт: это тоже персональные данные
+          const note = $('#forgot-note');
+          if (note) note.textContent = (res && res.message) || 'Если такой адрес есть в аккаунте, письмо со ссылкой уже отправлено.';
+          toast('Проверьте почту: письмо со ссылкой на смену пароля', { icon: 'send', kind: 'ok', stack: '#toast-stack-nearby', time: 6000 });
+        })
+        .catch(err => toast(err.message || 'Не удалось отправить письмо', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 }))
+        .finally(() => { btn.disabled = false; });
+    });
+    $('#forgot-email').addEventListener('keydown', e => { if (e.key === 'Enter') $('#btn-forgot-submit').click(); });
     $('#btn-recover-submit').addEventListener('click', submitRecover);
     $('#btn-recover-cancel').addEventListener('click', () => {
       $('#acc-recover-panel').classList.add('hidden');
+      $('#acc-forgot-panel').classList.add('hidden');
       $('#acc-main-panel').classList.remove('hidden');
     });
     $('#acc-password').addEventListener('keydown', e => { if (e.key === 'Enter') submitAccount(); });
@@ -2374,15 +2503,17 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     consent: {
       title: 'Согласие на обработку ПДн',
       html: `
-        <p class="doc-meta">Редакция от 10.12.2026 · версия ${(API.CONSENT_VERSION || '2026-12-10')}</p>
+        <p class="doc-meta">Редакция от 13.12.2026 · версия ${(API.CONSENT_VERSION || '2026-12-13')}</p>
         <p>Отмечая галочку при регистрации, я свободно, своей волей и в своём интересе даю согласие на обработку моих персональных данных оператору приложения «Хвост Рядом» (${location.host}).</p>
         <h3>Состав данных</h3>
-        <p>Ник, пароль (в виде хеша), кличка и витрина питомца, приблизительная зона ~200 м, текст сообщений, жалобы и блокировки. Почта, телефон и иные контактные данные не запрашиваются.</p>
+        <p>Ник, пароль (в виде хеша), кличка и витрина питомца, приблизительная зона ~200 м, текст сообщений, жалобы и блокировки.</p>
+        <p><b>По желанию:</b> имя (как к вам обращаться и как подписывать сообщения) и адрес электронной почты — только для восстановления пароля. Почта не публикуется, другим владельцам не показывается, для рассылок и рекламы не используется. Телефон и точный адрес не запрашиваются.</p>
         <h3>Цели</h3>
-        <p>Создание аккаунта, вход, показ владельцев рядом, переписка между владельцами, модерация и защита от злоупотреблений.</p>
+        <p>Создание аккаунта, вход, показ владельцев рядом, переписка между владельцами, восстановление доступа к аккаунту (по коду или по ссылке на указанную вами почту), модерация и защита от злоупотреблений.</p>
         <h3>Действия</h3>
         <p>Сбор, запись, систематизация, накопление, хранение, уточнение, извлечение, использование, удаление. Обработка автоматизированная, базы — на территории РФ.</p>
         <h3>Срок и отзыв</h3>
+        <p>Имя и почту можно удалить в профиле в любой момент — тогда восстановление остаётся только по коду из регистрации. Ссылка для смены пароля живёт час и хранится в виде хеша.</p>
         <p>Согласие действует до удаления аккаунта. Отозвать можно в любой момент: «Мои данные и приватность» → «Удалить аккаунт и данные». После отзыва обработка прекращается, данные стираются через 30 дней.</p>
         <p>Дата и версия согласия сохраняются в аккаунте и видны при выгрузке данных.</p>`
     },
@@ -3052,15 +3183,60 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   $('#btn-chat-members').addEventListener('click', openGroupMembers);
   $('#group-add-btn').addEventListener('click', addGroupMembersFromModal);
   $('#group-invite').addEventListener('click', createGroupInvite);
-  $('#group-rename').addEventListener('click', () => {
+  /*
+   * Переименование группы (шаг 5).
+   *
+   * Форма прямо в окне состава группы, а не window.prompt: prompt блокирует
+   * интерфейс, в PWA его часто нет вовсе, и на телефоне он выглядит как
+   * системное «введите текст», из которого непонятно, что это про чат.
+   *
+   * Два права: создатель меняет название для всех, участник — только своё
+   * (personal). Чужое название не перезаписывается, сервер это проверяет.
+   */
+  function applyGroupTitle(title, shared) {
+    const ct = chatState().chatThread;
+    if (ct) { ct.peer.name = title; }
+    if ($('#chat-name')) $('#chat-name').textContent = title;
+    if ($('#group-title-h')) $('#group-title-h').textContent = title;
+    if ($('#group-rename-input')) $('#group-rename-input').value = title;
+    const resetBtn = $('#group-rename-reset');
+    if (resetBtn) resetBtn.classList.toggle('hidden', !(shared && shared !== title));
+  }
+
+  $('#group-rename-save').addEventListener('click', () => {
     const ct = chatState().chatThread;
     if (!ct || !ct.groupId) return;
-    const cur = $('#group-title-h').textContent;
-    const title = (window.prompt('Новое название группы', cur) || '').trim();
-    if (!title || title === cur) return;
-    API.renameGroup(ct.groupId, title)
-      .then(() => { $('#group-title-h').textContent = title; ct.peer.name = title; $('#chat-name').textContent = title; fetchThreads(); toast('Название обновлено', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' }); })
-      .catch(err => toast(err.message || 'Не удалось переименовать', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+    const title = $('#group-rename-input').value.trim();
+    if (!title) { toast('Введите название группы', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); $('#group-rename-input').focus(); return; }
+    const g = relay.groups.find(x => Number(x.id) === Number(ct.groupId));
+    const isOwner = !!(g && g.owner);
+    const btn = $('#group-rename-save');
+    btn.disabled = true;
+    API.renameGroup(ct.groupId, title, { personal: !isOwner })
+      .then((res) => {
+        // у создателя меняется общее название, у участника — личное
+        const shared = isOwner ? title : (g && g.title_shared) || (res && res.title_shared) || '';
+        applyGroupTitle(title, shared);
+        fetchThreads();
+        toast(isOwner ? 'Название группы обновлено у всех' : 'Своё название сохранено — его видите только вы', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' });
+      })
+      .catch(err => toast(err.message || 'Не удалось переименовать', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }))
+      .finally(() => { btn.disabled = false; });
+  });
+
+  $('#group-rename-reset').addEventListener('click', () => {
+    const ct = chatState().chatThread;
+    if (!ct || !ct.groupId) return;
+    const g = relay.groups.find(x => Number(x.id) === Number(ct.groupId));
+    const shared = (g && g.title_shared) || '';
+    if (!shared) return;
+    API.renameGroup(ct.groupId, shared, { personal: true })
+      .then(() => {
+        applyGroupTitle(shared, shared);
+        fetchThreads();
+        toast('Снова общее название группы', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' });
+      })
+      .catch(err => toast(err.message || 'Не удалось вернуть название', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
   });
   /** «Не беспокоить»: тишина на 8 часов — самый частый случай (вечер, работа). */
   $('#group-mute').addEventListener('click', () => {
@@ -4208,6 +4384,22 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
      * Как и у уведомлений, сначала ждём ответа «кто мы», иначе человек увидит
      * форму входа вместо переписки. Параметры из адреса убираем.
      */
+    /*
+     * Ссылка из письма «сброс пароля»: ?reset=<token>.
+     *
+     * Токен одноразовый и живёт час. Параметр из адреса сразу убираем: ссылка
+     * из письма не должна остаться в истории браузера, в закладках и в
+     * заголовке Referer при переходе наружу.
+     */
+    const resetToken = new URLSearchParams(location.search).get('reset');
+    if (resetToken) {
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('reset');
+        history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+      } catch (e) {}
+      setTimeout(() => openResetScreen(resetToken), 300);
+    }
     // ссылка-приглашение: экран вступления показываем в любом случае —
     // человек должен видеть, куда его зовут, даже до входа
     const joinToken = new URLSearchParams(location.search).get('join');
@@ -4232,6 +4424,72 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       waitForOwner().then(() => openAlerts());
     }
   }
+  /*
+   * Экран сброса пароля по ссылке из письма.
+   *
+   * Что важно для безопасности и неочевидно:
+   *   - проверка ссылки идёт ДО показа формы: мёртвую ссылку человек должен
+   *     увидеть сразу, а не после ввода пароля;
+   *   - пароль не отправляется, пока не подтверждена валидность токена;
+   *   - после смены пароля сервер закрывает все сессии, поэтому здесь же
+   *     предлагаем войти — а не делаем вид, что человек уже вошёл.
+   */
+  function openResetScreen(token) {
+    const note = $('#reset-note');
+    const who = $('#reset-who');
+    const form = $('#reset-form');
+    const submit = $('#btn-reset-submit');
+    const loginBtn = $('#btn-reset-login');
+    if (!note || !who || !form || !submit) return;
+    form.classList.add('hidden');
+    submit.classList.add('hidden');
+    if (loginBtn) loginBtn.classList.add('hidden');
+    who.textContent = 'Проверяем ссылку…';
+    note.textContent = 'Ссылка действует час и работает один раз.';
+    openModal('modal-reset');
+    let nick = '';
+    API.resetInfo(token).then(res => {
+      if (!res || !res.valid) {
+        who.textContent = 'Ссылка недействительна или уже использована';
+        note.textContent = 'Запросите новую ссылку: «Забыли пароль? → Прислать ссылку на почту».';
+        return;
+      }
+      nick = res.nick || '';
+      who.textContent = nick ? `Аккаунт @${nick}. Придумайте новый пароль.` : 'Придумайте новый пароль.';
+      form.classList.remove('hidden');
+      submit.classList.remove('hidden');
+      note.textContent = 'Ссылка одноразовая. После смены пароля все устройства выйдут из аккаунта.';
+      $('#reset-password').focus();
+      submit.onclick = () => {
+        const password = $('#reset-password').value;
+        if (password.length < 8) { toast('Пароль короче 8 символов', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); $('#reset-password').focus(); return; }
+        submit.disabled = true;
+        API.resetPassword(token, password)
+          .then(() => {
+            $('#reset-password').value = '';
+            form.classList.add('hidden');
+            submit.classList.add('hidden');
+            who.textContent = nick ? `Пароль для @${nick} изменён` : 'Пароль изменён';
+            note.textContent = 'Войдите с новым паролем. Все прежние устройства уже вышли из аккаунта.';
+            if (loginBtn) {
+              loginBtn.classList.remove('hidden');
+              loginBtn.onclick = () => { closeModal('modal-reset'); openAccount(); };
+            }
+            toast('Пароль изменён — войдите заново', { icon: 'lock', kind: 'ok', stack: '#toast-stack-nearby', time: 6000 });
+          })
+          .catch(err => {
+            const msg = err.message || 'Не удалось сменить пароль';
+            note.textContent = msg;
+            toast(msg, { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+          })
+          .finally(() => { submit.disabled = false; });
+      };
+    }).catch(() => {
+      who.textContent = 'Не удалось проверить ссылку';
+      note.textContent = 'Проверьте связь и попробуйте открыть ссылку из письма ещё раз.';
+    });
+  }
+
   function SERVICE_USER() { return { lat: USER.lat, lng: USER.lng }; }
 
   // клик по уведомлению из service worker: открыть нужный диалог
@@ -4281,6 +4539,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     openAccount, openChatPanel, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, openInvite, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
     // модалки и экраны
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
+    // экран сброса пароля: нужен и тестам, и вызову по ?reset=
+    openResetScreen,
     // утилиты
     $, $$, escapeHTML, dayLabel, timeLabel, plural: walksWord, regionOsmPlaces, cityName,
     // вход/выход и питомцы

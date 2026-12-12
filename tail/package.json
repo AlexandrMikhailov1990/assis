@@ -10,12 +10,15 @@
     "test:ui": "node scripts/test-admin-ui.js",
     "test:push": "node scripts/test-push-banner.js",
     "test:groups": "node scripts/test-groups-ui.js",
+    "test:profile": "node scripts/test-profile-ui.js",
+    "test:mail": "node scripts/test-mail-reset.js",
     "test:toast": "node scripts/test-toast.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "nodemailer": "^10.6.1",
     "web-push": "^4.0.0"
   },
   "engines": {

@@ -48,13 +48,19 @@ db.pragma('foreign_keys = ON');
 db.exec(`
 -- Аккаунт владельца. Пароль — только хеш (scrypt), token — для cookie-сессии.
 --
--- Персональных данных минимум: вместо email — придуманный ник (логин), вместо
--- телефона — ничего. Восстановление пароля — через код восстановления, который
--- показывается один раз при регистрации и хранится только как хеш.
+-- Ник — придуманный логин, без почты и телефона при регистрации. Дополнительно
+-- владелец может указать имя (как к нему обращаться и как он подписывается в
+-- чате) и почту — только для восстановления пароля. Почта не проверяется на
+-- существование при регистрации и нигде не публикуется: она нужна ровно
+-- для одного письма «сброс пароля».
+--
+-- Восстановление остаётся и по коду, который выдаётся один раз при регистрации.
 CREATE TABLE IF NOT EXISTS owners (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   nick          TEXT UNIQUE COLLATE NOCASE,
   recovery_hash TEXT,
+  name          TEXT,
+  email         TEXT,
   password_hash TEXT NOT NULL,
   created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   last_seen_at  TEXT,
@@ -337,6 +343,73 @@ ensureColumn('pets', 'age', 'TEXT');
 ensureColumn('pets', 'weight', 'TEXT');
 ensureColumn('pets', 'note_private', 'TEXT');
 ensureColumn('pets', 'health_json', 'TEXT');
+
+/*
+ * Имя и почта владельца (шаг 5).
+ *
+ * Почта хранится в нижнем регистре и только для восстановления пароля.
+ * Уникальный индекс — чтобы один адрес не привязывался к двум аккаунтам:
+ * иначе письмо «сброс пароля» уходило бы за двух человек сразу, а по адресу
+ * можно было бы перебирать, кто где зарегистрирован.
+ */
+ensureColumn('owners', 'name', 'TEXT');
+ensureColumn('owners', 'email', 'TEXT');
+db.exec(`UPDATE owners SET email = lower(trim(email)) WHERE email IS NOT NULL AND email <> lower(trim(email))`);
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS owners_email_uniq ON owners(email) WHERE email IS NOT NULL`);
+
+/*
+ * Псевдоним, от имени которого владелец пишет в чате (шаг 5).
+ *
+ * Хранится на питомце: в личной переписке «голос» — это питомец, и человек
+ * вправе выбрать, как он подписан — кличкой собаки, ником или своим именем.
+ * В сообщении лежит снимок подписи (sender_name) и её вид (sender_as):
+ * человек может потом переименоваться, но старое сообщение не должно
+ * задним числом менять автора.
+ *
+ *   pet   — кличка питомца (по умолчанию, как было до шага 5);
+ *   nick  — ник-логин;
+ *   name  — имя владельца (если указано).
+ */
+ensureColumn('pets', 'chat_alias', "TEXT NOT NULL DEFAULT 'pet'");
+ensureColumn('messages', 'sender_as', 'TEXT');
+ensureColumn('messages', 'sender_name', 'TEXT');
+ensureColumn('chat_group_messages', 'sender_as', 'TEXT');
+ensureColumn('chat_group_messages', 'sender_name', 'TEXT');
+
+/*
+ * Личное название группы (шаг 5): человек может назвать чужой чат по-своему,
+ * не переименовывая его для всех. Официальное название остаётся в
+ * chat_groups.title, личное хранится здесь и видно только этому участнику.
+ */
+db.exec(`
+CREATE TABLE IF NOT EXISTS chat_group_alias (
+  owner_id INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  group_id INTEGER NOT NULL REFERENCES chat_groups(id) ON DELETE CASCADE,
+  title    TEXT NOT NULL,
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (owner_id, group_id)
+);
+`);
+
+/*
+ * Сброс пароля по почте (шаг 5).
+ *
+ * В базе — только sha256 от токена: утечка базы не даёт «сбросить» чужой
+ * пароль по ссылке. used_at нужен, чтобы ссылка работала ровно один раз;
+ * attempts — чтобы нельзя было перебирать токены пачками с одного запроса
+ * (запросы и так лимитированы, но проверка стоит одну строку).
+ */
+db.exec(`
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  expires_at TEXT NOT NULL,
+  used_at    TEXT,
+  attempts   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS password_resets_owner ON password_resets(owner_id);
+`);
 
 // приватность аккаунта: 'public' — находят поиском и видят в «рядом»,
 // 'friends' — видят только друзья, в поиске и «рядом» не показываемся

@@ -586,7 +586,7 @@
       </div>
       <div id="acc-main-panel">
       <div class="field"><label for="acc-nick">Ник <span class="muted">— он же логин</span></label><input id="acc-nick" type="text" inputmode="latin" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="anya_dog"></div>
-      <p class="micro micro-tight">Почту и телефон не спрашиваем: только выдуманный ник. Восстановление пароля — по коду, который выдадим при регистрации.</p>
+      <p class="micro micro-tight">Для входа нужен только выдуманный ник. Почту можно добавить потом в профиле — она нужна лишь для восстановления пароля и нигде не публикуется.</p>
       <div class="field"><label for="acc-password">Пароль <span class="muted">— от 8 символов</span></label><input id="acc-password" type="password" autocomplete="current-password" maxlength="72" placeholder="Введите пароль"></div>
       <div id="acc-register-only">
         <div class="avatar-picker" id="acc-avatars"></div>
@@ -601,6 +601,7 @@
       </label>
       <div id="acc-recover-row" class="hidden">
         <button class="link-btn" id="btn-open-recover" type="button">Забыли пароль? Восстановить по коду</button>
+        <button class="link-btn hidden" id="btn-open-forgot" type="button">Прислать ссылку на почту</button>
       </div>
       <button class="btn-primary wide" id="btn-acc-submit"><svg><use href="#i-check"/></svg> <span id="acc-submit-label">Создать аккаунт</span></button>
       <p class="micro" id="acc-mode-note"></p>
@@ -611,7 +612,7 @@
       </ul>
       </div>
 
-      <!-- восстановление по коду: без почты это единственный путь -->
+      <!-- восстановление: по коду (есть всегда) и по почте (если адрес указан) -->
       <div id="acc-recover-panel" class="hidden">
         <p class="micro">Введите ник, код восстановления из 4 групп и новый пароль. Код выдавался при регистрации.</p>
         <div class="field"><label for="rec-nick">Ник</label><input id="rec-nick" type="text" autocapitalize="none" spellcheck="false" maxlength="20" placeholder="anya_dog"></div>
@@ -619,6 +620,19 @@
         <div class="field"><label for="rec-password">Новый пароль <span class="muted">— от 8 символов</span></label><input id="rec-password" type="password" autocomplete="new-password" maxlength="72"></div>
         <button class="btn-primary wide" id="btn-recover-submit" type="button">Сменить пароль</button>
         <button class="btn-ghost wide" id="btn-recover-cancel" type="button">Назад</button>
+      </div>
+
+      <!--
+        Восстановление по почте: письмо со ссылкой. Показываем только если
+        сервер умеет отправлять письма (mail.enabled в /me) — иначе кнопка
+        вела бы в «не удалось», и человек решил бы, что аккаунт потерян.
+      -->
+      <div id="acc-forgot-panel" class="hidden">
+        <p class="micro">Укажите почту, которую вы добавили в профиле. Пришлём ссылку для смены пароля — она действует час и работает один раз.</p>
+        <div class="field"><label for="forgot-email">Почта из профиля</label><input id="forgot-email" type="email" inputmode="email" autocomplete="email" maxlength="160" placeholder="anya@mail.ru"></div>
+        <button class="btn-primary wide" id="btn-forgot-submit" type="button">Прислать ссылку</button>
+        <p class="micro" id="forgot-note">Ответ одинаковый для любого адреса: подтвердить, есть ли у нас такой аккаунт, нельзя — это тоже персональные данные.</p>
+        <button class="btn-ghost wide" id="btn-forgot-cancel" type="button">Назад</button>
       </div>
     </div>
 
@@ -636,9 +650,29 @@
     <!-- профиль вошедшего -->
     <div id="acc-profile" class="hidden">
       <div class="acc-who"><span id="acc-avatar">🐕</span><div><b id="acc-nick-label"></b><small id="acc-mode"></small></div></div>
+
+      <!--
+        Имя и почта (шаг 5). Почта — только для восстановления пароля: её не
+        видят другие, в поиске и «рядом» она не показывается. Меняем адрес
+        только с паролем: иначе угнанная сессия превращается в угнанный аккаунт.
+      -->
+      <div class="field"><label for="acc-name">Как к вам обращаться <span class="muted">— не обязательно</span></label><input id="acc-name" maxlength="24" placeholder="Аня" autocomplete="given-name"></div>
+      <div class="field"><label for="acc-email">Почта для восстановления пароля <span class="muted">— не обязательно</span></label><input id="acc-email" type="email" inputmode="email" autocomplete="email" maxlength="160" placeholder="anya@mail.ru"></div>
+      <div class="field hidden" id="acc-email-pass-wrap"><label for="acc-email-pass">Пароль — чтобы сохранить почту</label><input id="acc-email-pass" type="password" autocomplete="current-password" maxlength="72" placeholder="Текущий пароль"></div>
+      <button class="btn-primary wide" id="btn-save-profile" type="button">Сохранить имя и почту</button>
+      <p class="micro" id="acc-profile-note">Почта нужна только для письма «сброс пароля». Другие её не видят.</p>
+
       <div class="field"><label for="acc-pet-select">Питомец для «рядом»</label>
         <select id="acc-pet-select"></select>
       </div>
+      <div class="field"><label for="acc-chat-alias">В чате писать от имени</label>
+        <select id="acc-chat-alias">
+          <option value="pet">Клички питомца</option>
+          <option value="nick">Своего ника</option>
+          <option value="name">Своего имени</option>
+        </select>
+      </div>
+      <p class="micro micro-tight">Так вас подписывают ваши сообщения: в личной переписке и в общих чатах. Уже отправленные сообщения не меняются.</p>
       <div class="switch-list">
         <button class="switch-row" id="acc-open-nearby" style="width:100%;text-align:left">
           <div><b>Открыт к компании</b><small id="acc-nearby-sub">видна только зона 200 м</small></div>
@@ -721,6 +755,23 @@
       <button class="icon-btn" data-close="modal-group" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
     </div>
     <p class="micro" id="group-owner-note">Вы создали группу — только вы добавляете и удаляете участников.</p>
+
+    <!--
+      Переименование (шаг 5). Два разных права:
+        - создатель меняет название для всех (в пуш и в списке оно обновится
+          у каждого участника);
+        - любой участник может назвать чат по-своему — это видно только ему,
+          иначе любой переименовывал бы чужие чаты.
+    -->
+    <div class="group-rename" id="group-rename">
+      <div class="field"><label for="group-rename-input" id="group-rename-label">Название группы</label>
+        <input id="group-rename-input" maxlength="40" placeholder="Например: «У площадки на Пресне»">
+      </div>
+      <button class="btn-primary wide" id="group-rename-save" type="button">Сохранить название</button>
+      <p class="micro" id="group-rename-note">Название для всех меняет создатель. Своё название видно только вам.</p>
+      <button class="btn-micro muted-act hidden" id="group-rename-reset" type="button">Вернуть общее название</button>
+    </div>
+
     <div class="group-members" id="group-members"></div>
     <div id="group-add-wrap" class="hidden">
       <div class="group-friends-head"><b>Кого добавить</b></div>
@@ -728,7 +779,6 @@
       <button class="btn-primary wide" id="group-add-btn" style="margin-top:10px">Добавить выбранных</button>
     </div>
     <div id="group-owner-actions" class="hidden" style="margin-top:12px">
-      <button class="btn-ghost wide" id="group-rename">Переименовать</button>
       <button class="btn-ghost wide" id="group-invite" style="margin-top:8px">Пригласить по ссылке</button>
       <p class="micro micro-tight" id="group-invite-note" style="margin-top:6px">
         Ссылка позволяет вступить в группу тому, кто не у вас в друзьях. Состав по-прежнему меняете только вы.
@@ -1118,6 +1168,30 @@
     <p class="micro">Демо-режим: данные хранятся на устройстве</p>
   </div>
 </div>
+
+    <!--
+      Сброс пароля по ссылке из письма (/?reset=...). Открывается сама, без
+      входа: человек пришёл из почты и ещё не авторизован. Токен одноразовый,
+      адрес с ним сразу чистится из строки браузера.
+    -->
+    <div class="modal" id="modal-reset" role="dialog" aria-modal="true" aria-labelledby="reset-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div><span class="eyebrow">Письмо из «Хвоста»</span><h2 id="reset-title">Новый пароль</h2></div>
+          <button class="icon-btn" data-close="modal-reset" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+        </div>
+        <div id="reset-body">
+          <p class="micro" id="reset-who">Проверяем ссылку…</p>
+          <div class="field hidden" id="reset-form">
+            <label for="reset-password">Новый пароль <span class="muted">— от 8 символов</span></label>
+            <input id="reset-password" type="password" autocomplete="new-password" maxlength="72" placeholder="Придумайте пароль">
+          </div>
+          <button class="btn-primary wide hidden" id="btn-reset-submit" type="button">Сохранить пароль</button>
+          <button class="btn-ghost wide hidden" id="btn-reset-login" type="button">Войти с новым паролем</button>
+          <p class="micro" id="reset-note">Ссылка действует час и работает один раз. После смены пароля все устройства выходят из аккаунта.</p>
+        </div>
+      </div>
+    </div>
 
     <!-- отдельное окно для кода после восстановления (пользователь ещё не вошёл) -->
     <div class="modal" id="modal-recovery" data-modal>

@@ -1168,7 +1168,29 @@ async function pushProbe(base, ownerId, cookieClient) {
     r = await a('PATCH', `/groups/${groupId}`, { title: 'Пруд и площадка' });
     ok(r.status === 200 && r.data.title === 'Пруд и площадка', 'создатель переименовывает группу', r.data);
     r = await e('PATCH', `/groups/${groupId}`, { title: 'Взлом' });
-    ok(r.status === 403, 'переименовать может только создатель', r.status);
+    ok(r.status === 403, 'переименовать для всех может только создатель', r.status);
+
+    /*
+     * Своё название группы (шаг 5): участник может назвать чужой чат по-своему,
+     * и это не должно менять название у остальных. Иначе любой участник
+     * переименовывал бы чат всем, а в пуш-заголовке оказывалось бы чужое
+     * название.
+     */
+    r = await e('PATCH', `/groups/${groupId}`, { title: 'Мой пруд', personal: true });
+    ok(r.status === 200 && r.data.personal === true, 'участник задаёт своё название группы', r.data);
+    r = await e('GET', '/groups');
+    const egorView = r.data.groups.find((g) => g.id === groupId);
+    ok(egorView && egorView.title === 'Мой пруд', 'участник видит своё название', egorView && egorView.title);
+    ok(egorView && egorView.title_shared === 'Пруд и площадка', 'общее название при этом не изменилось', egorView && egorView.title_shared);
+    r = await a('GET', '/groups');
+    const anyaView = r.data.groups.find((g) => g.id === groupId);
+    ok(anyaView && anyaView.title === 'Пруд и площадка', 'создатель по-прежнему видит общее название', anyaView && anyaView.title);
+    r = await e('GET', `/groups/${groupId}`);
+    ok(r.data.group.title === 'Мой пруд' && r.data.group.title_shared === 'Пруд и площадка', 'в составе группы тоже своё название', r.data.group);
+    r = await e('PATCH', `/groups/${groupId}`, { title: 'Пруд и площадка', personal: true });
+    ok(r.status === 200, 'вернуть общее название можно тем же запросом', r.data);
+    r = await e('GET', '/groups');
+    ok((r.data.groups.find((g) => g.id === groupId) || {}).title === 'Пруд и площадка', 'после возврата снова общее название');
     r = await a('DELETE', `/groups/${groupId}/members/${egorId2}`);
     ok(r.status === 200 && r.data.removed === egorId2, 'создатель удаляет участника', r.data);
     r = await e('GET', `/groups/${groupId}/messages`);
@@ -1560,6 +1582,103 @@ async function pushProbe(base, ownerId, cookieClient) {
       ok(tiles.length === 0 || tiles.every((u) => /openstreetmap/.test(u)), 'внешние картинки — только тайлы OSM');
       ok(await (await direct('/assets/fonts/manrope-cyrillic-wght-normal.woff2')).status === 200,
         'шрифт отдаётся со своего домена');
+    }
+
+    /*
+     * Профиль, подпись в чате и сброс пароля по почте (шаг 5).
+     *
+     * Проверяем не «эндпоинт отвечает 200», а то, из-за чего такие функции
+     * обычно и становятся дырой:
+     *   - почта не видна другим и меняется только с паролем;
+     *   - подпись автора — снимок, старые сообщения не переписываются;
+     *   - «забыл пароль» не подтверждает, есть ли такой аккаунт;
+     *   - ссылка сброса одноразовая, в базе — только хеш.
+     */
+    console.log('\nПрофиль, подпись в чате, сброс по почте');
+    {
+      const p = client(baseMain); await p('GET', '/me');
+      const q2 = client(baseMain); await q2('GET', '/me');
+      const nick = 'prof' + (Date.now() % 100000);
+      let pr = await p('POST', '/auth/register', { nick, password: 'korgi2026x', consent: true, pet: { name: 'Пёс' } });
+      ok(pr.status === 201, 'аккаунт для проверки профиля создан', pr.status);
+      pr = await q2('POST', '/auth/register', { nick: 'other' + (Date.now() % 100000), password: 'korgi2026x', consent: true, pet: { name: 'Кот' } });
+      ok(pr.status === 201, 'второй аккаунт создан', pr.status);
+
+      // имя — без пароля, почта — только с паролем
+      pr = await p('PATCH', '/profile', { name: 'Аня' });
+      ok(pr.status === 200 && pr.data.owner.name === 'Аня', 'имя сохраняется без пароля', pr.data.owner);
+      pr = await p('PATCH', '/profile', { email: 'prof@mail.ru' });
+      ok(pr.status === 403, 'почта без пароля не меняется (угнанная сессия — не угнанный аккаунт)', pr.status);
+      pr = await p('PATCH', '/profile', { email: 'prof@mail.ru', password: 'неверный' });
+      ok(pr.status === 403, 'неверный пароль не даёт сменить почту', pr.status);
+      pr = await p('PATCH', '/profile', { email: 'не-адрес', password: 'korgi2026x' });
+      ok(pr.status === 400, 'мусор вместо адреса отклонён', pr.status);
+      pr = await p('PATCH', '/profile', { email: 'prof@mail.ru', password: 'korgi2026x' });
+      ok(pr.status === 200 && pr.data.owner.email === 'prof@mail.ru', 'почта сохранена с паролем', pr.data.owner);
+      pr = await q2('PATCH', '/profile', { email: 'PROF@mail.ru', password: 'korgi2026x' });
+      ok(pr.status === 409, 'тот же адрес в другом регистре второму аккаунту не отдаётся', pr.status);
+
+      // чужие почту и имя не видят
+      pr = await q2('GET', '/me');
+      ok(!('email' in (pr.data.owner || {})) || !pr.data.owner.email, 'в своём профиле второго аккаунта почты нет');
+      const nick1 = (await p('GET', '/me')).data.owner.nick;
+      pr = await q2('GET', '/people/' + nick1);
+      ok(!JSON.stringify(pr.data).includes('prof@mail.ru'), 'почта не видна через карточку человека в поиске', Object.keys(pr.data));
+      ok(!JSON.stringify(pr.data).includes('Аня'), 'имя тоже не публикуется в поиске', Object.keys(pr.data));
+
+      // подпись: снимок на момент отправки
+      const pid = (await p('GET', '/me')).data.owner.id;
+      const friendReq = await q2('POST', '/friends', { nick: nick1 });
+      ok(friendReq.status === 200 || friendReq.status === 201, 'заявка отправлена', friendReq.data && friendReq.data.state);
+      await p('POST', `/friends/${(await q2('GET', '/me')).data.owner.id}/accept`);
+      const petId = (await p('GET', '/me')).data.pets[0].id;
+      const otherPet = (await q2('GET', '/me')).data.pets[0].id;
+      const thr = await p('POST', '/threads', { pet_id: petId, peer_pet_id: otherPet });
+      ok(thr.status === 200 || thr.status === 201, 'личная переписка открыта', thr.status);
+
+      let m = await p('POST', `/threads/${thr.data.thread.id}/messages`, { text: 'от клички' });
+      ok(m.status === 201 && m.data.message.author === 'Пёс' && m.data.message.author_as === 'pet', 'по умолчанию подпись — кличка питомца', m.data.message);
+      let alias = await p('PATCH', `/pets/${petId}`, { chat_alias: 'name' });
+      ok(alias.status === 200 && alias.data.pets[0].chat_alias === 'name', 'подпись «от имени» сохраняется', alias.data.pets && alias.data.pets[0].chat_alias);
+      m = await p('POST', `/threads/${thr.data.thread.id}/messages`, { text: 'от имени' });
+      ok(m.data.message.author === 'Аня' && m.data.message.author_as === 'name', 'сообщение подписано именем', m.data.message);
+      alias = await p('PATCH', `/pets/${petId}`, { chat_alias: '<script>x</script>' });
+      ok(alias.data.pets[0].chat_alias === 'pet', 'подпись ограничена списком значений, произвольная строка не проходит', alias.data.pets[0].chat_alias);
+      // снимок: переименовали питомца — старое сообщение не должно «стать» новым автором
+      await p('PATCH', `/pets/${petId}`, { name: 'НовыйПёс' });
+      const feed = await q2('GET', `/threads/${thr.data.thread.id}`);
+      const firstByPet = (feed.data.messages || []).find((x) => x.text === 'от клички');
+      const byName = (feed.data.messages || []).find((x) => x.text === 'от имени');
+      ok(firstByPet && firstByPet.author === 'Пёс', 'старое сообщение осталось за прежней подписью', firstByPet && firstByPet.author);
+      ok(byName && byName.author === 'Аня', 'сообщение, отправленное именем, тоже не переписалось', byName && byName.author);
+      ok(!JSON.stringify(feed.data.messages || []).includes('<script>'), 'подпись не может принести разметку');
+
+      // выгрузка «Мои данные»: своя почта есть, это право на доступ
+      pr = await p('GET', '/my-data');
+      ok(pr.status === 200 && pr.data.account.email === 'prof@mail.ru', 'в выгрузке «Мои данные» есть своя почта', pr.data.account && pr.data.account.email);
+      ok(!JSON.stringify(pr.data).includes('korgi2026x'), 'пароль в выгрузку не попадает');
+
+      // сброс по почте: без SMTP честно 503, а не «письмо отправлено»
+      pr = await fetch(`http://127.0.0.1:${PORT}/api/tail/auth/forgot`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'prof@mail.ru' }),
+      });
+      ok(pr.status === 503, 'без настроенной почты «забыл пароль» честно говорит «недоступно»', pr.status);
+      pr = await fetch(`http://127.0.0.1:${PORT}/api/tail/auth/reset/невозможный-токен`);
+      ok(pr.status === 200 && (await pr.json()).valid === false, 'мертвая ссылка сброса не открывает форму', pr.status);
+      pr = await fetch(`http://127.0.0.1:${PORT}/api/tail/auth/reset`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: 'x', password: 'korgi2026y' }),
+      });
+      ok(pr.status === 401, 'сброс по выдуманному токену невозможен', pr.status);
+      /*
+       * Пароль не сменился. Вход не проверяем: на этом адресе лимит попыток
+       * входа уже выбран другими блоками теста, и 429 означал бы «лимит
+       * работает», а не «пароль прежний». Смотрим на факт: сессия жива и
+       * пароль от неё не отвалился.
+       */
+      pr = await p('GET', '/me');
+      ok(pr.status === 200 && pr.data.owner && pr.data.owner.nick === nick1, 'после неудачных попыток сброса доступ к аккаунту не потерян', pr.status);
     }
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);

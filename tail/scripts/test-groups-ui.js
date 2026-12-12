@@ -222,10 +222,22 @@ async function register(nick, pet) {
     ok(!q('#group-owner-actions').classList.contains('hidden'), 'создателю видны переименование и удаление');
     ok(/только вы добавляете/.test(q('#group-owner-note').textContent), 'подпись объясняет права создателя', q('#group-owner-note').textContent);
 
-    // 5. переименование
-    q('#group-rename').click();
-    await wait(600);
-    ok(/Новое имя/.test(q('#group-title-h').textContent), 'название группы меняется', q('#group-title-h').textContent);
+    /*
+     * 5. переименование (шаг 5).
+     *
+     * Раньше это был window.prompt — его нет в PWA и он блокирует экран.
+     * Теперь форма в окне состава: поле с текущим названием и кнопка.
+     * Создатель меняет название для всех — проверяем это глазами Бориса,
+     * а не только ответом сервера.
+     */
+    ok(q('#group-rename-input').value === 'У площадки', 'в форме переименования — текущее название', q('#group-rename-input').value);
+    q('#group-rename-input').value = 'У площадки у пруда';
+    q('#group-rename-save').click();
+    await wait(900);
+    ok(/У площадки у пруда/.test(q('#group-title-h').textContent), 'название группы меняется формой', q('#group-title-h').textContent);
+    const seenByBoris = (await api('GET', '/groups', undefined, boris.cookie)).data.groups[0];
+    ok(seenByBoris.title === 'У площадки у пруда', 'новое название видно другому участнику', seenByBoris.title);
+    ok(q('#group-rename-reset').classList.contains('hidden'), 'у создателя нет «вернуть общее название» (он его и задаёт)');
 
     // 6. меню чата группы: без адресной жалобы и блокировки
     q('[data-close="modal-group"]').click();
@@ -356,10 +368,28 @@ async function register(nick, pet) {
     }
     await wait(900);
     const B = BW.TailApp;
+    /*
+     * Ждём именно «мы в группе». Раньше здесь стояла фиксированная пауза, и на
+     * медленном прогоне клик по составу приходился на ещё не открытый чат: окно
+     * состава читало состояние предыдущего открытого чата — и Борис «становился
+     * создателем». Пауза — не проверка: ждём состояние, которое нужно.
+     */
+    /*
+     * Сначала ждём «интерфейс знает, кто вошёл». openGroupThread без владельца
+     * не открывает чат, а показывает окно входа — и дальше всё поедет: клик по
+     * составу попадёт в чужое окно, а проверки будут читать состояние
+     * предыдущего пользователя. Это была причина «Борис — создатель».
+     */
+    for (let i = 0; i < 80 && !(B.relay.owner && (B.relay.groups || []).some(g => Number(g.id) === Number(gid))); i += 1) await wait(100);
+    ok(!!(B.relay.owner && B.relay.groups.some(g => Number(g.id) === Number(gid))), 'интерфейс участника знает про эту группу',
+      B.relay.owner && B.relay.groups.map(g => g.id));
     B.openGroupThread(gid);
-    await wait(900);
+    for (let i = 0; i < 60 && !(BW.TailChat && BW.TailChat.state().chatThread && BW.TailChat.state().chatThread.groupId === gid); i += 1) await wait(100);
+    ok(BW.TailChat && BW.TailChat.state().chatThread && BW.TailChat.state().chatThread.groupId === gid, 'у участника открыт именно этот групповой чат',
+      BW.TailChat && BW.TailChat.state().chatThread);
     BW.document.querySelector('#btn-chat-members').click();
-    await wait(700);
+    // состав приходит запросом: ждём, пока окно заполнится, а не «примерно 700 мс»
+    for (let i = 0; i < 60 && /Загружаем состав/.test(BW.document.querySelector('#group-members').textContent); i += 1) await wait(100);
     const body = BW.document.querySelector('#group-members').textContent;
     ok(/Группу создал/.test(BW.document.querySelector('#group-owner-note').textContent), 'участник видит, кто создатель',
       { note: BW.document.querySelector('#group-owner-note').textContent, gid, groups: (await api('GET', '/groups', undefined, boris.cookie)).data.groups.map(g => g.id) });

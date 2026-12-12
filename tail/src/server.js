@@ -249,6 +249,14 @@ app.listen(port, host, () => {
     console.warn('TAIL_SECURE_COOKIE=1 при NODE_ENV != production: cookie Secure не будет выставлена по http');
   }
   startBackups(dbFile);
+  // Состояние почты видно одной строкой в логе: без этого «забыл пароль» молча
+  // не работает, и на хостинге не понять, дошла ли переменная до контейнера.
+  const mailState = require('./mail').state();
+  if (mailState.enabled) {
+    console.log(`Почта для восстановления пароля: включена (${mailState.from})`);
+  } else {
+    console.warn(`Почта для восстановления пароля выключена — не задано: ${mailState.missing.join(', ')}`);
+  }
 });
 
 /*
