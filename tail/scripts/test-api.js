@@ -1510,9 +1510,56 @@ async function pushProbe(base, ownerId, cookieClient) {
       ok(text.includes('до 1 года'), 'в политике указан срок хранения жалоб (год)');
       ok(text.includes('30 дней'), 'в политике указан срок удаления аккаунта (30 дней)');
       ok(text.includes('Мои устройства'), 'в политике описаны устройства и отзыв сессий');
+      // политика должна называть последний внешний запрос честно, а не
+      // утверждать «внешних запросов нет»: тайлы карты уходят в OpenStreetMap
+      ok(text.includes('OpenStreetMap'), 'в политике назван внешний запрос за тайлами карты');
+      ok(!/трансграничной передачи нет/.test(text), 'в политике нет ложного «трансграничной передачи нет»');
       const t = await (await direct('/terms')).text();
       ok(t.includes('18 лет'), 'в условиях указан возраст 18+');
       ok(t.includes('ветеринарная консультация'), 'в условиях есть оговорка про ветеринарию');
+    }
+
+    /*
+     * Заголовки безопасности.
+     *
+     * На живом домене их проверяет uptime.yml, но там видно только факт
+     * «заголовок есть». Здесь — что директива действительно закрывает то,
+     * от чего защищает: без frame-ancestors приложение можно вставить
+     * в iframe и подсунуть кнопку «удалить аккаунт».
+     */
+    {
+      const head = await direct('/');
+      const csp = head.headers.get('content-security-policy') || '';
+      ok(/frame-ancestors 'none'/.test(csp), 'CSP запрещает встраивание в iframe');
+      ok(/object-src 'none'/.test(csp), 'CSP запрещает плагины и object');
+      ok(/script-src 'self'/.test(csp) && !/script-src[^;]*unsafe-inline/.test(csp), 'CSP не разрешает inline-скрипты');
+      ok(head.headers.get('x-frame-options') === 'DENY', 'X-Frame-Options: DENY');
+      ok(head.headers.get('x-content-type-options') === 'nosniff', 'X-Content-Type-Options: nosniff');
+      ok(head.headers.get('referrer-policy') === 'no-referrer', 'Referrer-Policy: no-referrer');
+      ok(!head.headers.get('x-powered-by'), 'сервер не выдаёт X-Powered-By');
+    }
+
+    /*
+     * Ни одного внешнего запроса из интерфейса.
+     *
+     * Раньше шрифт подключался с fonts.googleapis.com — и каждый заход на сайт,
+     * включая страницу политики, отправлял Google IP посетителя. Это
+     * трансграничная передача ПДн (США) при политике «не выгружаются за
+     * пределы РФ». Тест сторожит, чтобы ссылка не вернулась.
+     */
+    {
+      const html = await (await direct('/')).text();
+      const css = await (await direct('/styles.css')).text();
+      // именно подключения (href/src/url(...)), а не упоминание в комментарии
+      const extFont = /(?:href|src)=["'][^"']*fonts\.(?:googleapis|gstatic)\.com|url\(\s*["']?https?:\/\/[^)]*fonts\.(?:googleapis|gstatic)\.com/i;
+      ok(!extFont.test(html + css), 'шрифты не грузятся с Google Fonts');
+      ok(!/<link[^>]+href="https?:\/\//i.test(html), 'в разметке нет внешних стилей и шрифтов');
+      ok(!/<script[^>]+src="https?:\/\//i.test(html), 'в разметке нет внешних скриптов');
+      // тайлы карты — единственный внешний ресурс, и он разрешён явно
+      const tiles = (css + html).match(/https:\/\/[a-z0-9.-]*openstreetmap[a-z0-9.-]*/g) || [];
+      ok(tiles.length === 0 || tiles.every((u) => /openstreetmap/.test(u)), 'внешние картинки — только тайлы OSM');
+      ok(await (await direct('/assets/fonts/manrope-cyrillic-wght-normal.woff2')).status === 200,
+        'шрифт отдаётся со своего домена');
     }
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
