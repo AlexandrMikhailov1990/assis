@@ -599,6 +599,12 @@
         <input type="checkbox" id="acc-consent">
         <span>Мне 18 лет, я даю <a class="link-btn" href="./privacy" data-doc="consent">согласие на обработку ПДн</a> и принимаю <a class="link-btn" href="./privacy" data-doc="privacy">политику обработки</a> и <a class="link-btn" href="./terms" target="_blank" rel="noopener">условия использования</a>.</span>
       </label>
+      <!--
+        Восстановление доступа. Основной путь — код из регистрации: он работает
+        всегда и ничего не требует от владельца сервера. Второй путь (ссылка на
+        почту) появляется только если на сервере настроена отправка писем —
+        показывать кнопку, которая гарантированно не сработает, нельзя.
+      -->
       <div id="acc-recover-row" class="hidden">
         <button class="link-btn" id="btn-open-recover" type="button">Забыли пароль? Восстановить по коду</button>
         <button class="link-btn hidden" id="btn-open-forgot" type="button">Прислать ссылку на почту</button>
@@ -657,10 +663,19 @@
         только с паролем: иначе угнанная сессия превращается в угнанный аккаунт.
       -->
       <div class="field"><label for="acc-name">Как к вам обращаться <span class="muted">— не обязательно</span></label><input id="acc-name" maxlength="24" placeholder="Аня" autocomplete="given-name"></div>
-      <div class="field"><label for="acc-email">Почта для восстановления пароля <span class="muted">— не обязательно</span></label><input id="acc-email" type="email" inputmode="email" autocomplete="email" maxlength="160" placeholder="anya@mail.ru"></div>
+      <!--
+        Почта — только если на сервере настроена отправка писем (relay.mail.enabled).
+        Без неё поле было бы обещанием, которое сервис не выполнит: человек
+        вводит адрес, а письмо со ссылкой прийти не может. Восстановление в этом
+        случае — по коду из регистрации (см. «Забыли пароль?» на вкладке входа).
+      -->
+      <div class="field hidden" id="acc-email-field"><label for="acc-email">Почта для восстановления пароля <span class="muted">— не обязательно</span></label><input id="acc-email" type="email" inputmode="email" autocomplete="email" maxlength="160" placeholder="anya@mail.ru"></div>
       <div class="field hidden" id="acc-email-pass-wrap"><label for="acc-email-pass">Пароль — чтобы сохранить почту</label><input id="acc-email-pass" type="password" autocomplete="current-password" maxlength="72" placeholder="Текущий пароль"></div>
-      <button class="btn-primary wide" id="btn-save-profile" type="button">Сохранить имя и почту</button>
-      <p class="micro" id="acc-profile-note">Почта нужна только для письма «сброс пароля». Другие её не видят.</p>
+      <!-- id отличается от кнопки в окне питомца (#btn-save-profile): одно имя на
+           две кнопки — обработчик доставался первой, и сохранение имени/почты
+           молча не работало -->
+      <button class="btn-primary wide" id="btn-save-acc-profile" type="button">Сохранить имя</button>
+      <p class="micro" id="acc-profile-note">Имя видят только те, кому вы пишете в чате. Если забудете пароль — восстановление по коду из регистрации.</p>
 
       <div class="field"><label for="acc-pet-select">Питомец для «рядом»</label>
         <select id="acc-pet-select"></select>

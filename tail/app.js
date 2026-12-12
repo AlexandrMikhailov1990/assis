@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.15';
+  const BUILD = '2026-12-13.16';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -1928,6 +1928,29 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
      */
     const nameField = $('#acc-name');
     const mailField = $('#acc-email');
+    /*
+     * Поле почты показываем только когда сервер умеет отправлять письма.
+     * Смысл адреса — ссылка «сброс пароля»; без почтового сервера он никуда не
+     * ведёт, и предлагать его — значит обещать то, чего не будет. Тот же
+     * признак (relay.mail.enabled) управляет кнопкой «Прислать ссылку» на
+     * вкладке входа, поэтому они не расходятся.
+     */
+    const mailOn = !!(relay.mail && relay.mail.enabled);
+    const mailWrap = $('#acc-email-field');
+    if (mailWrap) mailWrap.classList.toggle('hidden', !mailOn);
+    if (!mailOn) {
+      const passWrap = $('#acc-email-pass-wrap');
+      if (passWrap) passWrap.classList.add('hidden');
+    }
+    const profileNote = $('#acc-profile-note');
+    if (profileNote) {
+      const hasMail = mailOn && !!relay.owner.email;
+      profileNote.textContent = hasMail
+        ? 'Почта нужна только для письма «сброс пароля», другие её не видят. Имя видят те, кому вы пишете.'
+        : (mailOn
+          ? 'Почта — для восстановления пароля, другие её не видят. Имя видят те, кому вы пишете.'
+          : 'Имя видят те, кому вы пишете. Пароль восстанавливается по коду из регистрации — на вкладке «Вход» есть «Забыли пароль?».');
+    }
     if (nameField && !nameField.dataset.dirty) nameField.value = relay.owner.name || '';
     if (mailField && !mailField.dataset.dirty) mailField.value = relay.owner.email || '';
     const markDirty = (field) => {
@@ -2399,10 +2422,18 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     });
     $('#btn-open-recover').addEventListener('click', openRecoverScreen);
     /* ---------- профиль: имя и почта (шаг 5) ---------- */
-    $('#btn-save-profile').addEventListener('click', () => {
+    /*
+     * Кнопка — #btn-save-acc-profile. Раньше здесь стоял #btn-save-profile,
+     * и это был баг: такой же id есть у кнопки в окне питомца выше по разметке,
+     * поэтому querySelector возвращал её — обработчик вешался на неё, а
+     * «Сохранить имя» в профиле аккаунта не работало вовсе.
+     */
+    $('#btn-save-acc-profile').addEventListener('click', () => {
       if (!relay.owner) return;
       const name = $('#acc-name').value.trim();
-      const email = $('#acc-email').value.trim().toLowerCase();
+      // без настроенной почты адрес не трогаем: поля нет, и менять нечего
+      const mailOn = !!(relay.mail && relay.mail.enabled);
+      const email = mailOn ? $('#acc-email').value.trim().toLowerCase() : (relay.owner.email || '');
       const password = $('#acc-email-pass').value;
       const patch = {};
       if (name !== (relay.owner.name || '')) patch.name = name;
@@ -2422,7 +2453,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         }
       }
       if (!Object.keys(patch).length) { toast('Всё уже сохранено', { icon: 'ok', kind: 'ok', stack: '#toast-stack-nearby' }); return; }
-      const btn = $('#btn-save-profile');
+      const btn = $('#btn-save-acc-profile');
       btn.disabled = true;
       API.saveProfile(patch)
         .then(res => {
@@ -2433,13 +2464,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
           if ($('#acc-name')) delete $('#acc-name').dataset.dirty;
           if ($('#acc-email')) delete $('#acc-email').dataset.dirty;
           renderAccount();
-          const note = $('#acc-profile-note');
-          if (note) {
-            note.textContent = relay.owner.email
-              ? 'Почта сохранена. Если забудете пароль — «Забыли пароль? → Прислать ссылку на почту».'
-              : 'Почта нужна только для письма «сброс пароля». Другие её не видят.';
-          }
           toast(patch.email !== undefined ? 'Почта для восстановления сохранена' : 'Имя сохранено', { icon: 'shield', kind: 'ok', stack: '#toast-stack-nearby' });
+          // renderAccount уже выше обновил подпись под полями (в т.ч. про почту)
         })
         .catch(err => toast(err.message || 'Не удалось сохранить', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 }))
         .finally(() => { btn.disabled = false; });
@@ -2507,7 +2533,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
         <p>Отмечая галочку при регистрации, я свободно, своей волей и в своём интересе даю согласие на обработку моих персональных данных оператору приложения «Хвост Рядом» (${location.host}).</p>
         <h3>Состав данных</h3>
         <p>Ник, пароль (в виде хеша), кличка и витрина питомца, приблизительная зона ~200 м, текст сообщений, жалобы и блокировки.</p>
-        <p><b>По желанию:</b> имя (как к вам обращаться и как подписывать сообщения) и адрес электронной почты — только для восстановления пароля. Почта не публикуется, другим владельцам не показывается, для рассылок и рекламы не используется. Телефон и точный адрес не запрашиваются.</p>
+        <p><b>По желанию:</b> имя (как к вам обращаться и как подписывать сообщения). Адрес электронной почты — только если сервис отправляет письма: он нужен исключительно для восстановления пароля, не публикуется, другим владельцам не показывается, для рассылок и рекламы не используется. Телефон и точный адрес не запрашиваются.</p>
         <h3>Цели</h3>
         <p>Создание аккаунта, вход, показ владельцев рядом, переписка между владельцами, восстановление доступа к аккаунту (по коду или по ссылке на указанную вами почту), модерация и защита от злоупотреблений.</p>
         <h3>Действия</h3>
