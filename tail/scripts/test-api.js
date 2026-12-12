@@ -1367,7 +1367,69 @@ async function pushProbe(base, ownerId, cookieClient) {
       ok(g.status === 200, `интерфейс отдаётся: ${path}`, g.status);
     }
 
-    // Лимит входа не обходится подменой X-Forwarded-For: 20 попыток на окно.
+    /*
+     * Мои устройства (W9 из аудита): сессия живёт 90 дней, и до сих пор
+     * владелец не мог увидеть, где он вошёл, и закрыть забытый вход.
+     */
+    const devA = client(baseMain);
+    const devB = client(baseMain);
+    const devC = client(baseMain);
+    // пароль менялся в блоке восстановления выше — вход только с текущим
+    const NICK = 'devices1';
+    const PW = 'devices2026';
+    const reg0 = await client(baseMain)('POST', '/auth/register', { nick: NICK, password: PW, consent: true, pet: { name: 'Три' } });
+    ok(reg0.status === 201, 'аккаунт для проверки устройств создан', reg0.status);
+    let dr = await devA('POST', '/auth/login', { nick: NICK, password: PW });
+    ok(dr.status === 200, 'вход с первого устройства', dr.status);
+    dr = await devB('POST', '/auth/login', { nick: NICK, password: PW });
+    ok(dr.status === 200, 'вход со второго устройства', dr.status);
+    dr = await devC('POST', '/auth/login', { nick: NICK, password: PW });
+    ok(dr.status === 200, 'вход с третьего устройства', dr.status);
+
+    dr = await devA('GET', '/sessions');
+    ok(dr.status === 200 && dr.data.sessions.length >= 3, 'список устройств: три входа', dr.data.sessions && dr.data.sessions.length);
+    ok(dr.data.sessions.filter((x) => x.current).length === 1, 'текущее устройство помечено одно',
+      dr.data.sessions && dr.data.sessions.filter((x) => x.current).length);
+    ok(!JSON.stringify(dr.data).includes('tail_sid') && !dr.data.sessions.some((x) => x.token),
+      'в списке устройств нет токенов — по нему нельзя войти');
+
+    const victim = dr.data.sessions.find((x) => !x.current);
+    dr = await devA('DELETE', `/sessions/${victim.id}`);
+    ok(dr.status === 200, 'устройство отозвано', dr.status);
+    dr = await devB('GET', '/me');
+    const devBAlive = dr.status === 200 && dr.data.owner;
+    dr = await devC('GET', '/me');
+    const devCAlive = dr.status === 200 && dr.data.owner;
+    // отозвали одно из двух «не текущих» — второе должно остаться живым
+    ok(!(devBAlive && devCAlive), 'отозванная сессия действительно не работает');
+    ok(devBAlive || devCAlive, 'вторая сессия продолжает работать');
+
+    dr = await devA('POST', '/sessions/revoke-others');
+    ok(dr.status === 200 && dr.data.left === 1, '«выйти на остальных» оставляет только текущую',
+      dr.data && dr.data.left);
+    dr = await devA('GET', '/me');
+    ok(dr.status === 200 && dr.data.owner && dr.data.owner.nick === NICK, 'текущая сессия после отзыва жива');
+
+    // чужую сессию отозвать нельзя ни по какому id
+    const otherDev = client(baseMain);
+    await otherDev('POST', '/auth/register', { nick: 'stranger2', password: 'korgi2026', consent: true, pet: { name: 'Чужой' } });
+    dr = await otherDev('GET', '/sessions');
+    const anyId = dr.data.sessions[0].id;
+    dr = await devA('DELETE', `/sessions/${anyId}`);
+    ok(dr.status === 404, 'чужое устройство не отзывается', dr.status);
+
+    // выгрузка данных ограничена по частоте и содержит список устройств
+    dr = await devA('GET', '/my-data');
+    ok(dr.status === 200 && Array.isArray(dr.data.devices) && dr.data.devices.length >= 1,
+      'в выгрузке «мои данные» есть устройства', dr.data && dr.data.devices && dr.data.devices.length);
+    let mydataHits = 0;
+    for (let i = 0; i < 12; i += 1) {
+      const g = await devA('GET', '/my-data');
+      if (g.status === 429) { mydataHits = i; break; }
+    }
+    ok(mydataHits > 0, 'выгрузка данных упирается в лимит частоты', mydataHits);
+
+        // Лимит входа не обходится подменой X-Forwarded-For: 20 попыток на окно.
     let blocked = 0;
     for (let i = 0; i < 30; i += 1) {
       const g = await fetch(`http://127.0.0.1:${PORT}/api/tail/auth/login`, {

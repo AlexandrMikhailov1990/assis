@@ -1,0 +1,44 @@
+# Сайт жив и отвечает 200? Каждый час.
+#
+# Зачем: GitHub — единственный мониторинг, который у проекта уже есть и не
+# требует оплаты и настройки. Пока проверки не было, о падении домена узнавали
+# от пользователей. Красный крестик здесь — повод смотреть «Логи» в Amvera.
+#
+# Проверяем два адреса:
+#   /api/health — база и диск (503 означает «работает, но скоро упадёт»)
+#   /           — сборка интерфейса на месте
+#
+# Если домен переедет — поменяйте URL здесь и в scripts/check-live-build.js.
+name: Сайт отвечает
+
+on:
+  schedule:
+    - cron: '17 * * * *'   # раз в час, не в круглое время: меньше нагрузок на пике
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: /api/health
+        run: |
+          set -e
+          body=$(curl -sS --max-time 15 -w '\n%{http_code}' https://hvost-ryadom.ru/api/health)
+          code=$(printf '%s' "$body" | tail -n1)
+          json=$(printf '%s' "$body" | sed '$d')
+          echo "HTTP $code"
+          echo "$json"
+          if [ "$code" != "200" ]; then
+            echo "::error::health вернул $code — сервис или база недоступны"
+            exit 1
+          fi
+          # 503 отдаём отдельной строкой: мониторинг должен разбудить раньше,
+          # чем кончится место на диске и перестанут сниматься копии
+          if printf '%s' "$json" | grep -q '"ok":false'; then
+            echo "::warning::health отвечает 200, но ok=false — смотрите диск и базу"
+          fi
+      - name: главная страница
+        run: |
+          code=$(curl -sS -o /dev/null --max-time 15 -w '%{http_code}' https://hvost-ryadom.ru/)
+          echo "HTTP $code"
+          [ "$code" = "200" ] || { echo "::error::главная отдаёт $code"; exit 1; }

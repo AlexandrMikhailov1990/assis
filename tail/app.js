@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.11';
+  const BUILD = '2026-12-12.12';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -2460,11 +2460,58 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }
   }
 
+  /*
+   * «Мои устройства»: список сессий аккаунта. Токенов сервер не отдаёт, поэтому
+   * по списку нельзя войти. Отозвать текущее устройство нельзя кнопкой в списке
+   * (для этого есть «Выйти»), иначе человек выкинул бы себя случайным нажатием
+   * — на сервере такая попытка разрешена и просто закрывает сессию.
+   */
+  function deviceLabel(row) {
+    const when = dayLabel(new Date(row.last_seen_at || row.created_at).getTime());
+    const created = dayLabel(new Date(row.created_at).getTime());
+    if (row.current) return { title: 'Это устройство', sub: `вход ${created} · активно ${when}` };
+    return { title: 'Другое устройство', sub: `вход ${created} · последняя активность ${when}` };
+  }
+  function renderDevices() {
+    const box = $('#devices-list');
+    if (!box) return;
+    if (!relay.owner) { box.textContent = ''; return; }
+    API.sessions().then(res => {
+      const list = (res && res.sessions) || [];
+      const others = list.filter(x => !x.current).length;
+      const btn = $('#btn-revoke-others');
+      if (btn) btn.classList.toggle('hidden', others === 0);
+      if (!list.length) {
+        box.innerHTML = '<p class="micro">Устройств не найдено.</p>';
+        return;
+      }
+      box.innerHTML = list.map(row => {
+        const l = deviceLabel(row);
+        return `<div class="device-row" data-device="${Number(row.id)}">
+          <div class="device-main"><b>${escapeHTML(l.title)}</b><small>${escapeHTML(l.sub)}</small></div>
+          ${row.current
+            ? '<span class="device-now">сейчас</span>'
+            : '<button class="device-out" type="button" data-revoke="' + Number(row.id) + '">Отозвать</button>'}
+        </div>`;
+      }).join('');
+      $$('#devices-list [data-revoke]').forEach(b => b.addEventListener('click', () => {
+        const id = Number(b.dataset.revoke);
+        b.disabled = true;
+        API.revokeSession(id)
+          .then(() => { toast('Вход на этом устройстве закрыт', { icon: 'lock', kind: 'ok', stack: '#toast-stack-nearby' }); renderDevices(); })
+          .catch(err => { b.disabled = false; toast(err.message || 'Не удалось отозвать', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }); });
+      }));
+    }).catch(() => {
+      box.innerHTML = '<p class="micro">Список устройств сейчас недоступен.</p>';
+    });
+  }
+
   function openDataScreen() {
     if (!relay.owner) { openAccount(); return; }
     closeAllModals();
     $('#data-password').value = '';
     renderDataState();
+    renderDevices();
     openModal('modal-data');
   }
 
@@ -2517,6 +2564,18 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     });
     $('#acc-data').addEventListener('click', openDataScreen);
     $('#btn-export-data').addEventListener('click', exportData);
+    const revokeOthers = $('#btn-revoke-others');
+    if (revokeOthers) revokeOthers.addEventListener('click', () => {
+      if (!window.confirm('Выйти на всех устройствах, кроме этого? Остальные сессии закроются сразу.')) return;
+      revokeOthers.disabled = true;
+      API.revokeOtherSessions()
+        .then(res => {
+          toast(`Закрыто устройств: ${Number(res && res.revoked) || 0}`, { icon: 'lock', kind: 'ok', stack: '#toast-stack-nearby' });
+          renderDevices();
+        })
+        .catch(err => toast(err.message || 'Не удалось', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }))
+        .finally(() => { revokeOthers.disabled = false; });
+    });
     $('#btn-delete-account').addEventListener('click', deleteAccount);
     $('#btn-cancel-delete').addEventListener('click', cancelDelete);
     $('#btn-doc-privacy').addEventListener('click', () => openDoc('privacy'));
@@ -4259,5 +4318,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     // уведомления и непрочитанные
     pollInbox, renderThreadBadge, pushPermission, enableBackgroundChecks, notifyMessage,
     openAlerts, fetchAlerts, alerts,
+    // «Мои данные»: выгрузка, устройства и отзыв сессий
+    openDataScreen, renderDevices, exportData,
   };
 })();

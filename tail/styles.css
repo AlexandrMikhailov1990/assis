@@ -741,6 +741,21 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 2px; border-bottom: 1px solid var(--line); }
 .switch-row b { font-size: 13px; font-weight: 800; display: block; }
 .switch-row small { font-size: 11px; color: var(--muted); font-weight: 600; }
+/*
+ * «Мои устройства» в окне «Мои данные».
+ * Строка списка — три уровня: что это за устройство, когда его видели,
+ * и кнопка отзыва. Текущее устройство не отзывается (для него есть «Выйти»
+ * в кабинете), поэтому его кнопка скрыта, а строка помечена.
+ */
+.devices-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 16px 0 6px; }
+.devices-head b { font-size: 13px; font-weight: 800; }
+.devices-list { border-top: 1px solid var(--line); }
+.device-row { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-bottom: 1px solid var(--line); }
+.device-main { flex: 1; min-width: 0; }
+.device-main b { display: block; font-size: 12.5px; font-weight: 800; }
+.device-main small { display: block; font-size: 10.5px; color: var(--muted); font-weight: 600; margin-top: 2px; }
+.device-now { font-size: 9.5px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--green); background: #E8F1EC; border-radius: 999px; padding: 3px 8px; flex: 0 0 auto; }
+.device-out { border: 0; background: none; color: #A6473C; font-size: 11px; font-weight: 800; padding: 6px 2px; flex: 0 0 auto; }
 .switch-row { position: relative; }
 .switch-row input { position: absolute; opacity: 0; pointer-events: none; }
 .switch-row i { position: relative; width: 44px; height: 26px; border-radius: 999px; background: #DAD5C9; flex: 0 0 auto; transition: background .2s; }
