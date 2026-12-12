@@ -864,8 +864,14 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 200 && r.data.ok, 'согласие можно дать позже');
     r = await a('GET', '/me');
     ok(!!r.data.consent_at, '/me отдаёт дату согласия');
+    /*
+     * Выгрузка «Мои данные» — здесь проверяются аккаунт и питомцы. Свои метки
+     * опасностей выгружаются отдельно (раздел «Опасности на карте»), но и тут
+     * проверяем, что раздел на месте: интерфейс обещает выгрузить всё.
+     */
     r = await a('GET', '/my-data');
     ok(r.status === 200 && r.data.account.nick === 'anya', 'выгрузка своих данных: аккаунт', r.status);
+    ok(Array.isArray(r.data.hazards), 'в выгрузке есть раздел меток опасностей (может быть пустым)', r.data.hazards);
     ok(Array.isArray(r.data.pets) && r.data.pets.some((p) => p.name === 'Бублик'), 'в выгрузке есть свои питомцы');
     ok(!JSON.stringify(r.data).includes('password_hash'), 'хеш пароля в выгрузку не попадает');
     ok(Array.isArray(r.data.threads) && r.data.threads.length >= 1, 'в выгрузке есть переписка', r.data.threads && r.data.threads.length);
@@ -1195,6 +1201,25 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.status === 200, 'вернуть общее название можно тем же запросом', r.data);
     r = await e('GET', '/groups');
     ok((r.data.groups.find((g) => g.id === groupId) || {}).title === 'Пруд и площадка', 'после возврата снова общее название');
+    /*
+     * Личное название и переименование для всех.
+     *
+     * Жалоба владельца: «переименованная группа видна только у того, кто
+     * переименовал». Причина — личный ярлык участника: он оставался поверх
+     * общего названия, и после переименования создателем участник видел
+     * СТАРОЕ имя. Проверяем, что переименование для всех снимает ярлыки.
+     */
+    r = await e('PATCH', `/groups/${groupId}`, { title: 'Мой пруд', personal: true });
+    ok(r.status === 200, 'участник снова задаёт своё название', r.data);
+    r = await a('PATCH', `/groups/${groupId}`, { title: 'Пруд у дома' });
+    ok(r.status === 200, 'создатель переименовывает группу для всех', r.data);
+    r = await e('GET', '/groups');
+    const egorAfterRename = r.data.groups.find((g) => g.id === groupId);
+    ok(egorAfterRename && egorAfterRename.title === 'Пруд у дома', 'участник видит новое название, а не своё старое', egorAfterRename && egorAfterRename.title);
+    ok(egorAfterRename && !egorAfterRename.my_title, 'личное название снято: общее и личное больше не расходятся', egorAfterRename && egorAfterRename.my_title);
+    r = await e('GET', `/groups/${groupId}`);
+    ok(r.data.group.title === 'Пруд у дома' && r.data.group.title_shared === 'Пруд у дома', 'в составе группы тоже новое название', r.data.group);
+
     r = await a('DELETE', `/groups/${groupId}/members/${egorId2}`);
     ok(r.status === 200 && r.data.removed === egorId2, 'создатель удаляет участника', r.data);
     r = await e('GET', `/groups/${groupId}/messages`);
@@ -1254,6 +1279,96 @@ async function pushProbe(base, ownerId, cookieClient) {
     r = await e('POST', '/chats/unknown/1/hide');
     ok(r.status === 400, 'неизвестный тип переписки отклоняется', r.status);
 
+    /*
+     * Опасности на карте (метки сообщества).
+     *
+     * Было: метка жила в localStorage автора, другие её не видели. Теперь она
+     * общая — и здесь проверяются правила, которые не дают этому превратиться
+     * в утечку или свалку: нет автора в ответе, место — зона ~240 м, нельзя
+     * накручивать подтверждения, дубли и лимит частоты.
+     */
+    console.log('\nОпасности на карте');
+    const LAT = 55.7352, LNG = 37.5843;
+    r = await a('GET', `/hazards?lat=${LAT}&lng=${LNG}`);
+    ok(r.status === 200 && Array.isArray(r.data.hazards) && !r.data.hazards.length, 'меток пока нет', r.data.hazards);
+    r = await a('POST', '/hazards', { type: 'glass', lat: LAT, lng: LNG, comment: 'Осколки у лап, подробности на https://spam.example/x' });
+    ok(r.status === 201 && r.data.hazard && r.data.hazard.mine === true, 'метка создаётся и помечена как своя', { status: r.status, data: r.data });
+    const hzId = r.data.hazard.id;
+    ok(!/https?:|spam\.example/.test(r.data.hazard.comment || ''), 'ссылка из комментария вырезана (спам и фишинг)', r.data.hazard.comment);
+    // место округлено до зоны ~240 м: точный адрес автора не сохраняется
+    ok(Math.abs(r.data.hazard.lat - LAT) < 0.0022 && Math.abs(r.data.hazard.lng - LNG) < 0.0022
+      && r.data.hazard.lat !== LAT, 'место хранится центром зоны, а не точной точкой', { lat: r.data.hazard.lat, lng: r.data.hazard.lng });
+    ok(r.data.hazard.owner_id === undefined && r.data.hazard.owner === undefined, 'автор метки не отдаётся', Object.keys(r.data.hazard));
+    r = await a('POST', '/hazards', { type: 'bait', lat: LAT, lng: LNG, comment: 'вторая' });
+    ok(r.status === 201, 'другая опасность в той же зоне разрешена', r.status);
+    r = await a('POST', '/hazards', { type: 'glass', lat: LAT, lng: LNG });
+    ok(r.status === 409, 'такую же опасность в той же зоне второй раз не ставят', { status: r.status, error: r.data.error });
+    r = await a('POST', '/hazards', { type: 'unknown', lat: LAT, lng: LNG });
+    ok(r.status === 400, 'неизвестный тип опасности отклоняется', r.status);
+    r = await a('POST', '/hazards', { type: 'glass', lat: 999, lng: LNG });
+    ok(r.status === 400, 'координаты вне диапазона отклоняются', r.status);
+
+    // чужой видит метку и не видит, кто её поставил
+    r = await b('GET', `/hazards?lat=${LAT}&lng=${LNG}`);
+    const hzSeen = (r.data.hazards || []).find((h) => h.id === hzId);
+    ok(!!hzSeen && hzSeen.mine === false, 'метка видна другому человеку', hzSeen);
+    ok(!!hzSeen && /Осколки/.test(hzSeen.comment || ''), 'комментарий виден (уже очищенный)', hzSeen && hzSeen.comment);
+    const far = await b('GET', '/hazards?lat=59.9&lng=30.3');
+    ok(!(far.data.hazards || []).some((h) => h.id === hzId), 'далеко от метки её не отдают (радиус ~1.5 км)', far.data.hazards);
+
+    // подтверждения: чужую — можно, свою и повторно — нельзя
+    r = await a('POST', `/hazards/${hzId}/confirm`);
+    ok(r.status === 409, 'свою метку подтвердить нельзя', r.data.error);
+    r = await b('POST', `/hazards/${hzId}/confirm`);
+    ok(r.status === 200 && r.data.hazard.confirms === 1 && r.data.hazard.confirmed_by_me === true, 'чужую метку подтверждают', r.data);
+    r = await b('POST', `/hazards/${hzId}/confirm`);
+    ok(r.status === 409, 'одну метку нельзя подтвердить дважды', r.data.error);
+    r = await a('GET', `/hazards?lat=${LAT}&lng=${LNG}`);
+    ok((r.data.hazards.find((h) => h.id === hzId) || {}).confirms === 1, 'счётчик подтверждений общий для всех', r.data.hazards);
+
+    // жалоба на метку
+    r = await b('POST', `/hazards/${hzId}/report`, { reason: 'spam' });
+    ok(r.status === 201 && /модератор/i.test(r.data.text || ''), 'жалоба на метку принимается', r.data);
+    r = await b('POST', '/hazards/999999/report', { reason: 'spam' });
+    ok(r.status === 404, 'жалоба на несуществующую метку отклоняется', r.status);
+
+    /*
+     * Жалоба на метку должна доходить до модератора, иначе она уходит в никуда:
+     * человек нажимает «Жалоба», видит тост «отправлено», а в панели пусто.
+     * Метки живут отдельной таблицей, поэтому и список в панели отдельный.
+     */
+    r = await b('GET', '/admin/hazard-reports');
+    ok(r.status === 403, 'жалобы на метки не отдаются обычному пользователю', r.status);
+    const hazDb = new Database(DB);
+    hazDb.prepare("UPDATE owners SET role = 'admin' WHERE nick = 'anya'").run();
+    hazDb.close();
+    r = await a('GET', '/admin/hazard-reports');
+    ok(r.status === 200 && Array.isArray(r.data.reports) && r.data.reports.length >= 1, 'панель: жалобы на метки видны модератору', r.data && r.data.reports);
+    const hzRep = (r.data.reports || []).find((x) => x.hazard_id === hzId);
+    ok(!!hzRep && hzRep.reason === 'spam' && hzRep.type === 'glass', 'в жалобе есть причина и тип метки', hzRep);
+    ok(!!hzRep && hzRep.reporter_nick === 'boris', 'видно, кто пожаловался', hzRep && hzRep.reporter_nick);
+    ok(!!hzRep && hzRep.zone_lat > 0 && !('owner_id' in hzRep), 'место жалобы — зона, без автора метки', hzRep && Object.keys(hzRep));
+
+    // без входа меток нет вовсе: иначе район выгула виден любому
+    const anonHz = client(baseMain);
+    await anonHz('GET', '/me');
+    r = await anonHz('GET', `/hazards?lat=${LAT}&lng=${LNG}`);
+    ok(r.status === 401, 'без входа метки не отдаются', r.status);
+    r = await anonHz('POST', '/hazards', { type: 'glass', lat: LAT, lng: LNG });
+    ok(r.status === 401, 'без входа метку не поставить', r.status);
+
+    // лимит: пять меток в час с одного аккаунта
+    let limitHit = 0;
+    for (let i = 0; i < 8 && !limitHit; i += 1) {
+      const res = await a('POST', '/hazards', { type: 'manhole', lat: LAT + 0.004 * (i + 1), lng: LNG + 0.004 * (i + 1) });
+      if (res.status === 429) limitHit = i + 1;
+    }
+    ok(limitHit > 0, 'метки ограничены по частоте (5 в час на аккаунт)', limitHit);
+
+    // выгрузка «Мои данные»: свои метки человек должен видеть (ст. 14 152-ФЗ)
+    r = await b('GET', '/my-data');
+    ok(r.status === 200 && Array.isArray(r.data.hazards), 'в выгрузке есть раздел своих меток', r.status);
+
     // выход участника: кнопка в интерфейсе опирается на это правило
     r = await e('DELETE', `/groups/${groupId}/members/${egorId2}`);
     ok(r.status === 200 && r.data.left === true, 'участник выходит из группы сам', r.data);
@@ -1286,7 +1401,7 @@ async function pushProbe(base, ownerId, cookieClient) {
     ok(r.data.invite.link.indexOf('?join=' + invTok) > 0, 'ссылка содержит токен', r.data.invite.link);
     // смотрим, что за группа, без входа — так ссылку открывает новый человек
     const peek = await fetch(`http://127.0.0.1:${PORT}/api/tail/invites/${invTok}`).then((x) => x.json());
-    ok(peek.group && peek.group.title === 'Пруд и площадка' && peek.usable === true, 'по ссылке видно, куда зовут, ещё до входа', peek);
+    ok(peek.group && peek.group.title === 'Пруд у дома' && peek.usable === true, 'по ссылке видно, куда зовут, ещё до входа', peek);
     // Борис — не друг Ани на этом шаге: он и есть «сосед по ссылке»
     const anyaIdForInvite = (await a('GET', '/me')).data.owner.id;
     const bInvite = await b('GET', '/me');

@@ -39,6 +39,9 @@ const { createOsm } = require('./osm');
 const mail = require('./mail');
 
 const MAX_MESSAGE = 200;
+/* Сколько часов живёт метка опасности: интерфейс обещает 72 («скрывается
+   через 72 ч»), и purge() должен убирать её ровно тогда же. */
+const HAZARD_TTL_H = 72;
 const CONSENT_VERSION = process.env.TAIL_CONSENT_VERSION || '2026-12-13';
 
 /* Рассылка владельца: пауза между отправками и предел длины текста.
@@ -68,6 +71,32 @@ const q = {
   dropGroupAlias: db.prepare('DELETE FROM chat_group_alias WHERE owner_id = ? AND group_id = ?'),
   groupAliasOf: db.prepare('SELECT title FROM chat_group_alias WHERE owner_id = ? AND group_id = ?'),
   groupAliases: db.prepare('SELECT group_id, title FROM chat_group_alias WHERE owner_id = ?'),
+  // создатель переименовал группу для всех: личные названия участников устарели
+  dropGroupAliasesOf: db.prepare('DELETE FROM chat_group_alias WHERE group_id = ?'),
+  // опасности: место хранится центром зоны, автор — только для правил
+  hazardsInZones: db.prepare(`SELECT * FROM hazards
+    WHERE zone_lat BETWEEN ? AND ? AND zone_lng BETWEEN ? AND ?
+      AND created_at > ? ORDER BY confirms DESC, id DESC LIMIT 200`),
+  hazardById: db.prepare('SELECT * FROM hazards WHERE id = ?'),
+  hazardSame: db.prepare(`SELECT * FROM hazards
+    WHERE type = ? AND zone_lat = ? AND zone_lng = ? AND created_at > ?
+    ORDER BY id DESC LIMIT 1`),
+  addHazard: db.prepare('INSERT INTO hazards (type, zone_lat, zone_lng, comment, owner_id) VALUES (?, ?, ?, ?, ?)'),
+  confirmHazard: db.prepare('UPDATE hazards SET confirms = confirms + 1 WHERE id = ?'),
+  hazardConfirmOf: db.prepare('SELECT 1 FROM hazard_confirms WHERE hazard_id = ? AND owner_id = ?'),
+  addHazardConfirm: db.prepare('INSERT OR IGNORE INTO hazard_confirms (hazard_id, owner_id) VALUES (?, ?)'),
+  addHazardReport: db.prepare('INSERT INTO hazard_reports (hazard_id, owner_id, reason) VALUES (?, ?, ?)'),
+  purgeHazards: db.prepare('DELETE FROM hazards WHERE created_at < ?'),
+  myHazards: db.prepare('SELECT * FROM hazards WHERE owner_id = ? ORDER BY id DESC'),
+  adminHazardReports: db.prepare(`SELECT hr.id, hr.reason, hr.created_at, hr.hazard_id,
+      o.nick AS reporter_nick,
+      h.type, h.zone_lat, h.zone_lng, h.comment, h.created_at AS hazard_at, h.confirms,
+      (SELECT COUNT(*) FROM hazard_reports x WHERE x.hazard_id = hr.hazard_id) AS same_hazard
+    FROM hazard_reports hr
+    JOIN owners o ON o.id = hr.owner_id
+    JOIN hazards h ON h.id = hr.hazard_id
+    ORDER BY hr.id DESC LIMIT :limit`),
+  purgeHazardReports: db.prepare('DELETE FROM hazard_reports WHERE created_at < ?'),
   createOwner: db.prepare('INSERT INTO owners (nick, password_hash, recovery_hash, consent_at) VALUES (?, ?, ?, CASE WHEN ? = 1 THEN strftime(\'%Y-%m-%dT%H:%M:%fZ\',\'now\') END)'),
   touchOwner: db.prepare("UPDATE owners SET last_seen_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?"),
 
@@ -838,6 +867,10 @@ function tailRouter(opts) {
       q.purgeReports.run(new Date(Date.now() - REPORT_TTL_MS).toISOString());
       // ссылки сброса пароля живут час; просроченные в базе не нужны
       q.purgeResets.run();
+      // метки опасностей: 72 часа, как обещает интерфейс. Жалобы на метки —
+      // год, как жалобы на переписку
+      q.purgeHazards.run(new Date(Date.now() - HAZARD_TTL_H * 3600e3).toISOString());
+      q.purgeHazardReports.run(new Date(Date.now() - REPORT_TTL_MS).toISOString());
     } catch (e) { console.error('[tail] purge', e.message); }
   };
   purge();
@@ -1247,6 +1280,140 @@ function tailRouter(opts) {
     res.json({ ok: true });
   }));
 
+  /* ================= опасности на карте (метки сообщества) =================
+   *
+   * Зачем серверная часть. Метка опасности была «личной»: она лежала в
+   * localStorage автора, соседи её не видели, и весь смысл («помогите другим
+   * собачникам») не работал. Теперь метка общая.
+   *
+   * Приватность и злоупотребления — по каждому пункту:
+   *   - точные координаты не сохраняются: в базу уходит центр зоны ~240 м
+   *     (A.toZone), как у «кто рядом». Восстановить адрес автора нельзя;
+   *   - автор никогда не отдаётся другим (в ответе нет owner_id и ника);
+   *   - комментарий видят другие люди, поэтому: управляющие символы и переводы
+   *     строк вычищаются (A.cleanText), длина до 90, ссылки (http/www) и
+   *     «собаки» заменяются на «(ссылка убрана)» — иначе карта превращается в
+   *     канал спама и фишинга;
+   *   - лимиты: 5 новых меток в час и 30 подтверждений в час с одного
+   *     аккаунта; одна метка на тип в одной зоне (иначе одна лужа = 20 точек);
+   *   - свою метку подтвердить нельзя, одну метку — один раз (таблица
+   *     hazard_confirms), иначе счётчик «подтверждений» ничего не значит;
+   *   - метка живёт 72 часа, как обещает интерфейс; purge() её убирает;
+   *   - чужую метку нельзя «продлить» бесконечно: подтверждение добавляет
+   *     счётчик, но срок считается от создания.
+   *
+   * Без входа метки не отдаются: иначе координаты меток были бы открыты
+   * любому, кто просто открыл сайт, а вместе с ними — район, где гуляют
+   * владельцы.
+   */
+
+  /** Комментарий к метке: чистый текст, без ссылок, не длиннее 90 символов. */
+  function cleanHazardComment(value) {
+    const text = A.cleanText(value, 90);
+    return text
+      .replace(/\b(?:https?:\/\/|www\.)\S+/gi, ' ')
+      .replace(/\b\S+@\S+\.\S+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 90);
+  }
+
+  const HAZARD_TYPES = ['bait', 'glass', 'dog', 'manhole', 'construction'];
+
+  /** Метка в том виде, в каком её видят другие: без автора и без точного места. */
+  function hazardCard(h, owner) {
+    const ageH = Math.max(0, (Date.now() - new Date(h.created_at).getTime()) / 3600e3);
+    return {
+      id: h.id,
+      type: h.type,
+      // центр зоны, а не место автора: того же порядка точности, что «кто рядом»
+      lat: h.zone_lat,
+      lng: h.zone_lng,
+      comment: h.comment || '',
+      created_at: h.created_at,
+      confirms: h.confirms || 0,
+      // свои метки клиент подписывает «моя», чужие — «анонимная метка»;
+      // ник автора не отдаём даже ему: он и так знает
+      mine: !!owner && h.owner_id === owner.id,
+      confirmed_by_me: !!owner && !!q.hazardConfirmOf.get(h.id, owner.id),
+      expires_in_h: Math.max(0, Math.round((HAZARD_TTL_H - ageH) * 10) / 10),
+    };
+  }
+
+  /*
+   * Список меток вокруг точки. Требуем только вход, а не «открыт к компании»
+   * (как для соседей): метка опасности — про место, а не про человека, и
+   * скрывать её от тех, кто не открыл статус, значит прятать опасность.
+   * Радиус фиксированный (~1.5 км), произвольный «дай всю карту» не принимаем:
+   * иначе одним запросом снимается весь город.
+   */
+  r.get('/hazards', h((req, res) => {
+    const owner = requireOwner(req);
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw bad('Координаты вне диапазона');
+    if (!A.rateLimit('hazards:' + owner.id, 120, 60e3)) throw bad('Слишком часто, подождите минуту', 429);
+    const z = A.toZone(lat, lng);
+    const span = A.ZONE_DEG * 6;                 // ~1.5 км
+    const fresh = new Date(Date.now() - HAZARD_TTL_H * 3600e3).toISOString();
+    const rows = q.hazardsInZones.all(z.lat - span, z.lat + span, z.lng - span, z.lng + span, fresh);
+    res.json({ hazards: rows.map((h) => hazardCard(h, owner)) });
+  }));
+
+  /* Новая метка. Место округляется до зоны, автор не разглашается. */
+  r.post('/hazards', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.rateLimit('hazard-add:' + owner.id, 5, 3600e3)) throw bad('Слишком много меток за час, подождите', 429);
+    const type = String(req.body.type || '');
+    if (!HAZARD_TYPES.includes(type)) throw bad('Неизвестный тип опасности');
+    const lat = Number(req.body.lat);
+    const lng = Number(req.body.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw bad('Нужны координаты');
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) throw bad('Координаты вне диапазона');
+    const zone = A.toZone(lat, lng);
+    // та же опасность в той же зоне уже отмечена: не плодим точки, а говорим
+    // «уже есть» — человек сможет подтвердить её, а не ставить двадцатую
+    const dup = q.hazardSame.get(type, zone.lat, zone.lng, new Date(Date.now() - 24 * 3600e3).toISOString());
+    if (dup) {
+      const err = bad('Такую опасность здесь уже отметили — подтвердите её на карте', 409);
+      err.code = 'duplicate';
+      err.hazard = hazardCard(dup, owner);
+      throw err;
+    }
+    const id = Number(q.addHazard.run(type, zone.lat, zone.lng, cleanHazardComment(req.body.comment) || null, owner.id).lastInsertRowid);
+    const hz = q.hazardById.get(id);
+    res.status(201).json({ hazard: hazardCard(hz, owner) });
+  }));
+
+  /*
+   * «Всё ещё актуально»: подтверждение чужой метки. Свою подтверждать нельзя,
+   * повторно — тоже; счётчик нужен именно для того, чтобы отличить свежую
+   * метку от той, которую видели десять человек.
+   */
+  r.post('/hazards/:id/confirm', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.rateLimit('hazard-confirm:' + owner.id, 30, 3600e3)) throw bad('Слишком много подтверждений за час', 429);
+    const hz = q.hazardById.get(Number(req.params.id));
+    if (!hz) throw bad('Метка не найдена или уже исчезла', 404);
+    if (hz.owner_id === owner.id) throw bad('Свою метку подтверждать не нужно — она и так ваша', 409);
+    if (q.hazardConfirmOf.get(hz.id, owner.id)) throw bad('Вы уже подтвердили эту метку', 409);
+    q.addHazardConfirm.run(hz.id, owner.id);
+    q.confirmHazard.run(hz.id);
+    res.json({ hazard: hazardCard(q.hazardById.get(hz.id), owner) });
+  }));
+
+  /* Жалоба на метку: причина та же, что у переписок, модерация — в панели. */
+  r.post('/hazards/:id/report', h((req, res) => {
+    const owner = requireOwner(req);
+    if (!A.rateLimit('hazard-report:' + owner.id, 20, 3600e3)) throw bad('Слишком много жалоб за час', 429);
+    const hz = q.hazardById.get(Number(req.params.id));
+    if (!hz) throw bad('Метка не найдена или уже исчезла', 404);
+    const reason = ['spam', 'rude', 'wrong', 'other'].includes(req.body.reason) ? req.body.reason : 'wrong';
+    q.addHazardReport.run(hz.id, owner.id, reason);
+    res.status(201).json({ ok: true, text: 'Жалоба отправлена модератору' });
+  }));
+
   /* Кто рядом: соседи по ячейкам ~200 м, без точных адресов и без своих.
      Смотреть соседей можно только тому, кто сам открыт к компании: иначе
      список превращается в «кто где гуляет» для любого, кто зарегистрировался.
@@ -1546,7 +1713,22 @@ function tailRouter(opts) {
       return res.json({ ok: true, title, personal: true });
     }
     if (g.owner_id !== owner.id) throw bad('Название для всех меняет только создатель. Можно задать своё название — оно видно только вам', 403);
+    /*
+     * Личные названия участников устарели — убираем их.
+     *
+     * «Своё название» вводилось как ярлык поверх общего («Дачный чат» вместо
+     * «Группа 2»). Но если создатель потом переименовал группу, у участника
+     * с ярлыком оставалось СТАРОЕ название, и выглядело это ровно как баг:
+     * «у меня группа называется по-новому, а у соседа — по-старому».
+     * Пользователь ждёт, что переименование для всех видно всем, поэтому
+     * ярлык, привязанный к прежнему названию, снимаем. Кто захочет — задаст
+     * своё название снова, уже от нового.
+     */
+    q.dropGroupAliasesOf.run(g.id);
     q.renameGroup.run(title, g.id);
+    // локальный g пришёл из groupAccess до правки: иначе в ответе и в дальше
+    // идущем коде (пуш, тело ответа) осталось бы старое название
+    g.title = title;
     // пуш участникам: название изменилось у всех, и в списке чатов оно должно
     // обновиться, а не остаться старым до перезагрузки
     for (const m of q.groupMembers.all(g.id)) {
@@ -2425,7 +2607,19 @@ function tailRouter(opts) {
       pets,
       threads,
       reports: q.myReports.all(owner.id),
-      note: 'Точные координаты не хранятся: только приблизительная зона ~200 м. Пароль хранится как хеш и не выгружается.',
+      // свои метки опасностей: право на доступ к своим данным — выгружаем всё,
+      // что о человеке хранится, включая поставленные им метки
+      hazards: q.myHazards.all(owner.id).map((h) => ({
+        id: h.id,
+        type: h.type,
+        // своего автора человек и так знает, а место у него сохранено зоной
+        lat: h.zone_lat,
+        lng: h.zone_lng,
+        comment: h.comment || '',
+        confirms: h.confirms || 0,
+        created_at: h.created_at,
+      })),
+      note: 'Точные координаты не хранятся: только приблизительная зона ~200 м (у меток опасностей — ~240 м). Пароль хранится как хеш и не выгружается.',
     });
   }));
 
@@ -2697,6 +2891,29 @@ function tailRouter(opts) {
     audit(admin, open ? 'report.reopen' : 'report.resolve', 'report#' + id, note);
     res.json({ ok: true, resolved_at: open ? null : (q.adminReportById.get(id).resolved_at || null) });
   }));
+
+  /*
+   * Жалобы на метки опасностей.
+   *
+   * Хранятся в hazard_reports (не в reports: у метки нет диалога и питомца, и
+   * смешивать их в одной очереди — значит показывать модератору пустые поля).
+   * В панели это отдельная строка «Жалоб на метки»: причина, кто пожаловался,
+   * сама метка (тип, зона, комментарий) и время.
+   *
+   * Отдельного «разобрать» здесь нет намеренно: метку за 10 секунд снимает
+   * владелец строкой в базе, а кнопка «удалить метку по жалобе» — это уже
+   * инструмент модерации, который должен быть с журналом. Пока метка живёт
+   * 72 часа и исчезает сама.
+   */
+  r.get('/admin/hazard-reports', h((req, res) => {
+    requireAdmin(req);
+    res.json({
+      reports: q.adminHazardReports.all({ limit: 50 }),
+      note: 'Метку можно снять удалением строки: DELETE FROM hazards WHERE id = <id>. '
+        + 'Через 72 часа она исчезает сама.',
+    });
+  }));
+
 
   /*
    * Безопасные операции с аккаунтом. Намеренно узкий список:

@@ -49,7 +49,7 @@
       // старый формат (один аккаунт прямо в состоянии) — переносим в accounts
       if (!Array.isArray(this.state.accounts)) this.state.accounts = [];
       // новые коллекции (друзья, блокировки людей, пуши) — для старых демо-данных
-      ['friends', 'blockedOwners', 'pushSubs', 'groups', 'groupMembers', 'groupMessages'].forEach((k) => { if (!Array.isArray(this.state[k])) this.state[k] = []; });
+      ['friends', 'blockedOwners', 'pushSubs', 'groups', 'groupMembers', 'groupMessages', 'hazards'].forEach((k) => { if (!Array.isArray(this.state[k])) this.state[k] = []; });
       if (!this.state.groupReads || typeof this.state.groupReads !== 'object') this.state.groupReads = {};
       if (!this.state.seq.group) this.state.seq.group = 10;
       this.state.accounts.forEach((a) => { if (!a.privacy) a.privacy = 'public'; });
@@ -326,7 +326,77 @@
     return out;
   }
 
+  /*
+   * Демо-«сервер» опасностей (без аккаунта/без сети). Метки живут в
+   * localStorage и видны только на этом устройстве — так же, как раньше жили
+   * все метки. Честно помечаем demo: интерфейс говорит «видно только вам».
+   */
+  function demoHazardCall(method, path, body) {
+    const s = demo.load();
+    if (!Array.isArray(s.hazards)) s.hazards = [];
+    if (method === 'GET' && path.startsWith('/hazards')) {
+      // срок жизни 72 часа соблюдаем и в демо: иначе на карте копились бы
+      // вечные метки, а интерфейс обещает, что они «скрываются через 72 ч»
+      const ttl = 72 * 3600e3;
+      const alive = s.hazards.filter(h => Date.now() - new Date(h.created_at || 0).getTime() < ttl);
+      if (alive.length !== s.hazards.length) { s.hazards = alive; demo.save(); }
+      const qs = new URLSearchParams(path.split('?')[1] || '');
+      const lat = Number(qs.get('lat'));
+      const lng = Number(qs.get('lng'));
+      const near = s.hazards
+        .filter(h => !Number.isFinite(lat) || !Number.isFinite(lng) || zoneDistanceM(lat, lng, h.lat, h.lng) <= 1600)
+        .slice(-200);
+      return { hazards: near, demo: true };
+    }
+    let m = path.match(/^\/hazards\/(\d+)\/confirm$/);
+    if (m && method === 'POST') {
+      const h = s.hazards.find(x => String(x.id) === m[1]);
+      if (!h) throw bad('Метка не найдена', 404);
+      if (h.mine) throw bad('Свою метку подтверждать не нужно', 409);
+      if (h.confirmed_by_me) throw bad('Вы уже подтвердили эту метку', 409);
+      h.confirms = (h.confirms || 0) + 1;
+      h.confirmed_by_me = true;
+      demo.save();
+      return { hazard: h, demo: true };
+    }
+    m = path.match(/^\/hazards\/(\d+)\/report$/);
+    if (m && method === 'POST') {
+      const h = s.hazards.find(x => String(x.id) === m[1]);
+      if (!h) throw bad('Метка не найдена', 404);
+      h.reported = true;
+      demo.save();
+      return { ok: true, text: 'Жалоба отправлена модератору', demo: true };
+    }
+    if (path === '/hazards' && method === 'POST') {
+      if (!s.seq.hazard) s.seq.hazard = 100;
+      const z = toZone(Number(body.lat), Number(body.lng));
+      /*
+       * Одна и та же беда в одной зоне: сервер отвечает 409 «уже отметили,
+       * подтвердите» — демо обязано вести себя так же, иначе человек в демо
+       * заваливает карту одинаковыми точками и удивляется, что в аккаунте так
+       * нельзя.
+       */
+      const same = s.hazards.find(h => h.type === body.type
+        && Math.abs(Number(h.lat) - z.lat) < 1e-6 && Math.abs(Number(h.lng) - z.lng) < 1e-6
+        && Date.now() - new Date(h.created_at).getTime() < 24 * 3600e3);
+      if (same) throw bad('Здесь уже есть такая метка — подтвердите её, если опасность на месте', 409);
+      const id = (s.seq.hazard = (s.seq.hazard || 100) + 1);
+      const h = {
+        id, type: body.type, lat: z.lat, lng: z.lng, comment: clean(body.comment, 90),
+        created_at: new Date().toISOString(), confirms: 0, mine: true, confirmed_by_me: false,
+        // срок жизни — как у сервера: интерфейс обещает 72 часа
+        expires_at: new Date(Date.now() + 72 * 3600e3).toISOString(),
+      };
+      s.hazards.push(h);
+      demo.save();
+      return { hazard: h, demo: true };
+    }
+    throw bad('Неизвестный запрос', 404);
+  }
+
   function demoApi(method, path, body) {
+    // опасности — до входа: их помечают и в демо без аккаунта
+    if (path.startsWith('/hazards')) return demoHazardCall(method, path, body);
     const s = demo.load();
     const qs = path.includes('?') ? new URLSearchParams(path.slice(path.indexOf('?') + 1)) : new URLSearchParams();
     const route = path.split('?')[0];
@@ -519,6 +589,9 @@
       }
       if (g.owner_id !== (s.ownerId || 'me')) throw bad('Название для всех меняет только создатель. Можно задать своё название — оно видно только вам', 403);
       g.title = title;
+      // как на сервере: личные названия участников устарели вместе со старым
+      // общим — иначе у соседа остаётся прежнее имя и выглядит это как баг
+      if (s.groupAliases) Object.keys(s.groupAliases).forEach((who) => { delete s.groupAliases[who][g.id]; });
       demo.save();
       return { ok: true, title: g.title, demo: true };
     }
@@ -1406,6 +1479,7 @@
     },
     adminBroadcastSend: (payload) => call('POST', '/admin/broadcast', payload),
     adminAudit: (limit) => call('GET', '/admin/audit' + (limit ? '?limit=' + limit : '')),
+    adminHazardReports: () => call('GET', '/admin/hazard-reports'),
     register: (nick, password, pet, consent) => call('POST', '/auth/register', { nick, password, pet, consent: !!consent }),
     login: (nick, password) => call('POST', '/auth/login', { nick, password }),
     recover: (nick, recovery_code, password) => call('POST', '/auth/recover', { nick, recovery_code, password }),
@@ -1421,6 +1495,11 @@
     openNearby: (petId, lat, lng, minutes) => call('POST', '/presence', { pet_id: petId, lat, lng, minutes }),
     closeNearby: petId => call('DELETE', '/presence?pet_id=' + encodeURIComponent(petId)),
     nearby: (lat, lng) => call('GET', `/nearby?lat=${lat}&lng=${lng}`),
+    /* метки опасностей: общие для всех, место — центр зоны ~240 м */
+    hazards: (lat, lng) => call('GET', `/hazards?lat=${lat}&lng=${lng}`),
+    addHazard: (type, lat, lng, comment) => call('POST', '/hazards', { type, lat, lng, comment: comment || '' }),
+    confirmHazard: id => call('POST', '/hazards/' + id + '/confirm', {}),
+    reportHazard: (id, reason) => call('POST', '/hazards/' + id + '/report', { reason }),
     threads: () => call('GET', '/threads'),
     startThread: (petId, peerPetId) => call('POST', '/threads', { pet_id: petId, peer_pet_id: peerPetId }),
     thread: (id, after, opts) => {

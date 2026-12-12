@@ -493,6 +493,59 @@ CREATE INDEX IF NOT EXISTS owner_alerts_owner ON owner_alerts(owner_id, id);
 `);
 
 /*
+ * Опасности на карте (метки сообщества).
+ *
+ * Раньше метка жила только в localStorage автора: другие люди её не видели
+ * вовсе — при том, что интерфейс обещает «помогайте соседям». Теперь метка
+ * общая, но с жёсткой экономией данных:
+ *
+ *   - конкретное место округляется до зоны ~240 м (как «кто рядом»): точный
+ *     адрес автора не сохраняется и восстановить его нельзя;
+ *   - автор хранится, но только для внутренних правил («одна отметка на тип
+ *     в зоне», «подтвердить свою метку нельзя») и никогда не отдаётся другим:
+ *     в ответах API автора нет, есть только «анонимная метка»;
+ *   - текст комментария — свободный текст, который увидят другие люди:
+ *     чистим, режем до 90 символов, убираем ссылки (спам и фишинг);
+ *   - срок жизни — 72 часа (как обещает интерфейс), дальше метка сама
+ *     исчезает: purge() чистит просроченные.
+ */
+db.exec(`
+CREATE TABLE IF NOT EXISTS hazards (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  type       TEXT NOT NULL,
+  zone_lat   REAL NOT NULL,
+  zone_lng   REAL NOT NULL,
+  comment    TEXT,
+  owner_id   INTEGER REFERENCES owners(id) ON DELETE SET NULL,
+  confirms   INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS hazards_zone ON hazards(zone_lat, zone_lng);
+CREATE INDEX IF NOT EXISTS hazards_created ON hazards(created_at);
+
+-- Жалобы на метки: тот же смысл, что reports у переписок (год хранения).
+-- Комментарий человека виден другим людям, поэтому у жалобы есть автор и
+-- причина, а модератор видит их в панели отдельным блоком.
+CREATE TABLE IF NOT EXISTS hazard_reports (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  hazard_id  INTEGER NOT NULL REFERENCES hazards(id) ON DELETE CASCADE,
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  reason     TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  UNIQUE (hazard_id, owner_id)
+);
+
+-- Кто подтвердил метку: чтобы один человек не накручивал «подтверждений» и
+-- не подтверждал свою же метку (свою сервер отклоняет отдельно, 409).
+CREATE TABLE IF NOT EXISTS hazard_confirms (
+  hazard_id  INTEGER NOT NULL REFERENCES hazards(id) ON DELETE CASCADE,
+  owner_id   INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (hazard_id, owner_id)
+);
+`);
+
+/*
  * Миграция старых баз: раньше логином была почта (NOT NULL), теперь — ник.
  * SQLite не умеет менять ограничения ALTER'ом, поэтому, если колонка email
  * ещё обязательная, пересобираем таблицу: email -> ник (часть до @),

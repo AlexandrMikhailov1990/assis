@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.19';
+  const BUILD = '2026-12-13.20';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -290,6 +290,9 @@
       }
       fetchNearby(true);
     }
+    // переехали в другую ячейку — метки опасностей вокруг другие: подтягиваем.
+    // Без этого радиус поиска оставался привязан к точке первого запроса.
+    if (moved && relay.owner) loadHazards(true);
     // сначала координаты (мгновенно), затем район с сервера — как только придёт
     refreshPlace(lat, lng);
     const acc = GEO.accuracy ? ` ±${GEO.accuracy} м` : '';
@@ -536,13 +539,63 @@
   function uid(p) { return (p || 'x') + Math.random().toString(36).slice(2, 8); }
   // демо-метки сообщества: показываем и в панели, но в реальной точке помечаем как демо
   const DEMO_HAZARD_IDS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hQ1'];
+  /*
+   * Метки опасностей: сервер — источник правды.
+   *
+   * Раньше здесь был только localStorage: отметка жила в браузере автора,
+   * соседи её не видели, хотя интерфейс обещает «помогайте друг другу». Теперь
+   * метки приходят с /hazards (общие для всех) и складываются в relay.hazards.
+   *
+   * Демо-примеры (h1…h6) в аккаунте не показываем: это выдуманные точки
+   * района, и в реальном городе человек принял бы их за настоящие отметки
+   * соседей. Без входа (демо-режим, «просто посмотреть») они остаются.
+   */
+  function serverHazards() {
+    return (relay.owner && Array.isArray(relay.hazards)) ? relay.hazards : [];
+  }
+  function isDemoHazard(h) {
+    return !relay.owner || DEMO_HAZARD_IDS.includes(h.id);
+  }
+  /*
+   * Живые метки = локальные (свои, в т.ч. из офлайн-очереди) + серверные
+   * (общие). Свои остаются в S.hazards, чтобы работали офлайн и очередь:
+   * отметить опасность без сети по-прежнему можно, она отправится позже.
+   *
+   * Формат серверной метки приводим к тому же виду, что локальная (createdAt
+   * вместо created_at, mine/счётчики), — иначе интерфейс пришлось бы
+   * раздваивать по всему коду.
+   */
+  function fromServerHazard(h) {
+    return {
+      id: 's' + h.id,
+      serverId: h.id,
+      type: h.type,
+      lat: Number(h.lat),
+      lng: Number(h.lng),
+      // место у сервера — центр зоны ~240 м; на карте это нормально, но честно
+      // помечаем, чтобы не выдавать за точный адрес
+      zoned: true,
+      createdAt: new Date(h.created_at).getTime(),
+      confirms: Number(h.confirms) || 0,
+      comment: h.comment || '',
+      mine: !!h.mine,
+      confirmedByMe: !!h.confirmed_by_me,
+    };
+  }
   function liveHazards() {
     const now = Date.now();
-    return S.hazards.filter(h => {
+    const own = S.hazards.filter(h => {
+      if (relay.owner && DEMO_HAZARD_IDS.includes(h.id)) return false;
       if (h.queued) return false;
       const ttl = (D.HAZARD_TYPES[h.type] || D.HAZARD_TYPES.bait).ttl;
       return now - h.createdAt < ttl * HOUR;
     });
+    if (!relay.owner) return own;
+    const mine = new Set(serverHazards().filter(h => h.mine).map(h => h.id));
+    const shared = serverHazards()
+      .filter(h => !mine.has(h.id))
+      .map(fromServerHazard);
+    return own.concat(shared);
   }
   /* Офлайн — это реальное отсутствие сети, а не ручной переключатель. */
   function isOffline() { return !navigator.onLine; }
@@ -1261,11 +1314,96 @@
       toast(`Метка «${type.short}» поставлена. Спасибо!`, { icon: type.icon, kind: 'ok' });
     }
     S.hazards.unshift(hz);
+    // то же самое уходит на сервер: иначе метку видит только автор, а соседи —
+    // нет (ровно на это и была жалоба владельца)
+    if (!hz.queued) sendHazard(hz);
     store.save();
     closeModal('modal-hazard');
     syncMap(); renderQueueChip();
     if (navigator.vibrate) navigator.vibrate(40);
   });
+
+  /*
+   * Отправка метки на сервер.
+   *
+   * Метка сразу появляется на карте (её видит автор), а запрос уходит следом.
+   * Возможные исходы разбираем честно:
+   *   - 201 — метка стала общей, координаты подменяем центром зоны с сервера;
+   *   - 409 duplicate — такую опасность здесь уже отметили; не молчим, а
+   *     говорим человеку: пусть подтвердит существующую;
+   *   - 401 — не вошёл: метка остаётся локальной (видно только вам) и об этом
+   *     сказано прямо, иначе выглядит как «сервер сломался»;
+   *   - 429 — лимит: 5 меток в час на аккаунт, чтобы карта не превращалась
+   *     в спам-поле;
+   *   - нет сети/сервер недоступен — метка уходит в очередь и отправится
+   *     при восстановлении связи (flushQueue).
+   *
+   * Промис возвращает true, только если сервер метку принял: по нему
+   * flushQueue считает, сколько действительно ушло, а не сколько попробовали.
+   */
+  function sendHazard(hz) {
+    if (!API || !API.addHazard) return Promise.resolve(false);
+    return API.addHazard(hz.type, hz.lat, hz.lng, hz.comment || '')
+      .then(res => {
+        const srv = res && res.hazard;
+        if (!srv) return false;
+        hz.serverId = srv.id;
+        // карта с сервера точнее по смыслу: там центр зоны, а не «место
+        // автора + случайный сдвиг». Свою копию подменяем, чтобы точка
+        // не прыгала после перезагрузки
+        hz.lat = Number(srv.lat);
+        hz.lng = Number(srv.lng);
+        hz.createdAt = new Date(srv.created_at).getTime();
+        hz.confirms = Number(srv.confirms) || 0;
+        store.save();
+        loadHazards();
+        return true;
+      })
+      .catch(err => {
+        const status = err && err.status;
+        if (status === 401) {
+          toast('Метка видна только вам: войдите в аккаунт, чтобы её увидели соседи', { icon: 'lock', kind: 'warn', stack: '#toast-stack', time: 4200 });
+          return false;
+        }
+        if (status === 409) {
+          toast('Такую опасность здесь уже отметили — подтвердите её на карте', { icon: 'warn', kind: 'warn', stack: '#toast-stack' });
+          // своей копии не нужно: ниже она удаляется, чтобы не было двух точек
+          S.hazards = S.hazards.filter(x => x !== hz);
+          store.save(); syncMap(); loadHazards();
+          return false;
+        }
+        if (status === 429) {
+          toast('Слишком много меток за час — подождите', { icon: 'warn', kind: 'warn', stack: '#toast-stack', time: 4200 });
+          S.hazards = S.hazards.filter(x => x !== hz);
+          store.save(); syncMap(); loadHazards();
+          return false;
+        }
+        // сеть или сервер: в очередь, отправим при связи
+        if (!hz.queued) { hz.queued = true; S.queue = (S.queue || 0) + 1; store.save(); renderQueueChip(); }
+        return false;
+      });
+  }
+
+  /*
+   * Общие метки вокруг меня. Без координат запрос не имеет смысла (сервер
+   * отвечает «нужны координаты»), поэтому до геолокации просто нет вызова:
+   * свои метки и демо-режим при этом работают как раньше.
+   */
+  function loadHazards(force) {
+    if (!relay.owner) return Promise.resolve();
+    if (!API || !API.hazards) return Promise.resolve();
+    if (!Number.isFinite(USER.lat) || !Number.isFinite(USER.lng)) return Promise.resolve();
+    const now = Date.now();
+    if (!force && relay.lastHazardsAt && now - relay.lastHazardsAt < 15000) return Promise.resolve();
+    relay.lastHazardsAt = now;
+    return API.hazards(USER.lat, USER.lng)
+      .then(res => {
+        relay.hazards = (res && res.hazards) || [];
+        syncMap();
+        return relay.hazards;
+      })
+      .catch(() => { /* сети нет — остаются локальные метки */ });
+  }
 
   function openHazardDetail(hz) {
     const t = D.HAZARD_TYPES[hz.type];
@@ -1273,7 +1411,10 @@
     const left = Math.max(0, t.ttl - ageH);
     $('#hd-top').innerHTML = `<span class="d-ico" style="background:${t.bg}">${t.icon}</span><span class="d-badge">анонимная метка</span>`;
     $('#hd-name').textContent = t.label;
-    $('#hd-meta').textContent = `Поставлена ${Math.floor(ageH)} ч назад · ${hz.confirms} подтверждений`;
+    // у серверной метки место — центр зоны ~240 м: пишем «рядом», а не «здесь»,
+    // чтобы не выдавать приблизительную точку за адрес
+    $('#hd-meta').textContent = `Поставлена ${Math.floor(ageH)} ч назад · ${Number(hz.confirms) || 0} подтверждений`
+      + (hz.zoned ? ' · место — зона ~240 м' : '');
     $('#hd-hint').textContent = t.hint + (hz.comment ? ` · «${hz.comment}»` : '');
     $('#hd-ttl-label').textContent = left > 1 ? `Скрыть автоматически через ${Math.round(left)} ч` : 'Срок жизни истекает — продлите, если опасно';
     $('#hd-ttl-fill').style.width = Math.max(4, (left / t.ttl) * 100) + '%';
@@ -1286,13 +1427,56 @@
       closeModal('modal-hazard-detail');
       hz.hiddenForModeration = true;
       store.save(); syncMap();
+      // на сервер: модерация видит, на какую метку жалуются и почему
+      if (hz.serverId && API && API.reportHazard) {
+        const reason = { 'Не актуально': 'wrong', 'Не по теме': 'other', 'Спам': 'spam', 'Опасно для сообщества': 'rude' }[b.dataset.r] || 'other';
+        API.reportHazard(hz.serverId, reason).catch(() => { /* жалоба не должна ломать интерфейс */ });
+      }
     }));
-    $('#hd-confirm').onclick = () => {
-      hz.confirms++; hz.createdAt = Math.max(hz.createdAt, Date.now() - 20 * HOUR);
-      store.save(); syncMap();
-      toast('Спасибо! Метка продлена на 72 часа', { icon: 'ok', kind: 'ok' });
-      closeModal('modal-hazard-detail');
-    };
+    /*
+     * «Всё ещё актуально» у чужой метки — это подтверждение на сервере, а не
+     * продление срока: продлевать чужую метку бесконечно нельзя, иначе карта
+     * зарастает точками, которых давно нет. Свою метку подтверждать не надо —
+     * кнопка так и говорит.
+     */
+    const confirmBtn = $('#hd-confirm');
+    if (hz.mine && hz.serverId) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Это ваша метка';
+      confirmBtn.onclick = null;
+    } else if (hz.confirmedByMe) {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = 'Вы уже подтвердили';
+      confirmBtn.onclick = null;
+    } else {
+      confirmBtn.disabled = false;
+      confirmBtn.innerHTML = '<svg><use href="#i-check"/></svg> Всё ещё актуально';
+      confirmBtn.onclick = () => {
+        confirmBtn.disabled = true;
+        const doneLocal = () => {
+          hz.confirms = (hz.confirms || 0) + 1;
+          hz.confirmedByMe = true;
+          hz.createdAt = Math.max(hz.createdAt, Date.now() - 20 * HOUR);
+          store.save(); syncMap();
+          toast('Спасибо! Подтверждение записано', { icon: 'ok', kind: 'ok' });
+          closeModal('modal-hazard-detail');
+        };
+        if (!hz.serverId || !API || !API.confirmHazard) { doneLocal(); return; }
+        API.confirmHazard(hz.serverId)
+          .then(doneLocal)
+          .catch(err => {
+            const status = err && err.status;
+            if (status === 409) {
+              // уже подтверждено (или это своя метка) — говорим как есть
+              toast(err.message || 'Вы уже подтвердили эту метку', { icon: 'warn', kind: 'warn' });
+              closeModal('modal-hazard-detail');
+              return;
+            }
+            toast('Подтверждение не ушло — попробуйте ещё раз', { icon: 'warn', kind: 'warn' });
+            confirmBtn.disabled = false;
+          });
+      };
+    }
     $('#hd-report').onclick = () => $('#hd-report-box').classList.toggle('hidden');
     $('#modal-hazard-detail').onclose = () => {};
     openModal('modal-hazard-detail');
@@ -1674,6 +1858,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     nearby: [],           // кто гуляет рядом
     threads: [],          // список диалогов
     groups: [],           // групповые чаты, где я состою
+    hazards: [],          // общие метки опасностей (с сервера)
+    lastHazardsAt: 0,
     unread: 0,
     lastNearbyAt: 0,
     token: null,          // метка сессии: меняется при входе/выходе
@@ -2040,6 +2226,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (relay.owner) {
         fetchNearby();
         fetchThreads();
+        // общие метки опасностей: после входа соседские отметки должны быть
+        // на карте сразу, а не после первой перезагрузки
+        loadHazards(true);
         startRelayPolling();
         // друзья и подписка на пуши — после входа (в т.ч. по сохранённой cookie)
         if (window.TailUi) window.TailUi.onLogin();
@@ -2241,6 +2430,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       updateAccountHint();
       renderAccount();
       fetchThreads();
+      loadHazards(true);
       startRelayPolling();
       // питомцы с сервера становятся питомцами приложения: демо-Бублик
       // (или собака с прошлого входа) больше не висит в профиле
@@ -3195,6 +3385,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     relay.pollTimer = setInterval(() => {
       if (!relay.owner || document.hidden) return;
       if (currentScreen === 'nearby') fetchNearby();
+      // метки опасностей: чужая отметка должна появиться сама, без перезагрузки
+      loadHazards();
       fetchThreads();
     }, 12000);
     startInboxPolling();
@@ -4257,12 +4449,24 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#offline-queue').textContent = q ? `${q} в очереди` : '';
     if (!q && isOffline()) $('#offline-queue').textContent = 'всё синхронизировано';
   }
+  /*
+   * Отправка накопленных меток. Тост говорит только о том, что сервер
+   * действительно принял: раньше он обещал «синхронизировано N» сразу после
+   * попытки, и человек думал, что соседи уже видят метку.
+   */
   function flushQueue() {
     const q = S.hazards.filter(h => h.queued);
-    if (!q.length) return;
-    q.forEach(h => delete h.queued);
-    store.save(); syncMap();
-    toast(`Синхронизировано меток: ${q.length}`, { icon: 'cloud', kind: 'ok', stack: '#toast-stack', time: 3400 });
+    if (!q.length) return Promise.resolve(0);
+    q.forEach(h => { delete h.queued; });
+    store.save();
+    return Promise.all(q.map(h => sendHazard(h))).then(results => {
+      const sent = results.filter(Boolean).length;
+      const left = q.length - sent;
+      if (sent) toast(`Отправлено меток: ${sent}`, { icon: 'cloud', kind: 'ok', stack: '#toast-stack', time: 3400 });
+      if (left) toast('Часть меток осталась в очереди — отправим, когда появится связь', { icon: 'off', kind: 'warn', stack: '#toast-stack', time: 4000 });
+      syncMap();
+      return sent;
+    });
   }
   /* Кнопку уведомлений ведёт tail/js/push.js (там же подписка и текст состояния):
      второй обработчик здесь приводил к двойному запросу разрешения. */
@@ -4770,6 +4974,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     // пересчёт видимой высоты (--vvh/--kb-extra): нужен чату при клавиатуре
     __syncViewport: () => syncViewportHeight(),
     __revealField: revealField,
+    // опасности: окно карточки, набор точек и загрузка общих меток — для тестов
+    // и для случаев, когда их нужно открыть из другого модуля
+    openHazardDetail, openHazardModal, liveHazards, loadHazards, syncMap, flushQueue, S,
+    // координаты, от которых считается «вокруг меня»: нужны тестам и фиксам
+    get user() { return USER; },
     // «Позвать друзей»: одно окно для кабинета и пустого списка переписок
     openInviteApp,
     // экран сброса пароля: нужен и тестам, и вызову по ?reset=

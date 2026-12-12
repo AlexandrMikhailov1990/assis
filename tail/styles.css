@@ -718,6 +718,11 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .detail-top { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .detail-top .d-ico { width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center; font-size: 24px; }
 .detail-top .d-badge { font-size: 10px; font-weight: 800; color: var(--muted); background: #EFECE4; padding: 4px 8px; border-radius: 7px; }
+/* Шапка окна опасности: только крестик. Кнопки «актуально» и «жалоба» внизу
+   ничего не меняют в самом окне, поэтому без крестика его было не закрыть,
+   ничего не подтвердив. */
+.detail-head { margin-bottom: 2px; align-items: center; }
+.detail-head .eyebrow { color: var(--muted); }
 #modal-hazard-detail h2 { font-size: 23px; font-weight: 800; letter-spacing: -.03em; }
 .detail-hint { font-size: 12.5px; line-height: 1.5; color: var(--ink-2); margin-top: 10px; font-weight: 600; background: var(--card); border: 1px solid var(--line); padding: 12px; border-radius: 13px; }
 .ttl-bar { margin-top: 14px; }
