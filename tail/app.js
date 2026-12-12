@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.22';
+  const BUILD = '2026-12-13.23';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -1383,6 +1383,12 @@
     // карта уже стоит на человеке; если человек указал точку — показываем её
     closeModal('modal-hazard');
     $('#pin-pick').classList.remove('hidden');
+    // кнопка честно говорит, что произойдёт: с выбранным типом это «Поставить
+    // метку здесь», без типа — «Здесь» и возврат к выбору типа
+    const ok = $('#pin-pick-ok');
+    ok.innerHTML = pendingType
+      ? '<svg><use href="#i-check"/></svg> Поставить метку здесь'
+      : '<svg><use href="#i-check"/></svg> Здесь';
     const from = placePick || pinPickFrom;
     if (Number.isFinite(from.lat) && Number.isFinite(from.lng)) {
       // 17 — масштаб, на котором видно дворы и подъезды: именно на нём ставят
@@ -1410,6 +1416,17 @@
     $('#pin-pick-coords').textContent = `${geoFmt(p.lat)}, ${geoFmt(p.lng)} · точное место`;
   }
 
+  /*
+   * Закрыть выбор точки.
+   *
+   * «Здесь» (apply = true) при уже выбранном типе СРАЗУ ставит метку. Раньше
+   * оно просто возвращало в окно «Что случилось?», хотя тип и комментарий уже
+   * были выбраны, — и выглядело это как «нажал "Здесь", а мне снова открыли
+   * меню опасности». Лишний круг убран: место выбрано → метка поставлена.
+   *
+   * Если тип ещё не выбран (человек открыл карту сразу), возвращаемся в форму:
+   * там место уже подписано, остаётся выбрать тип.
+   */
   function closePinPicker(apply) {
     const box = $('#pin-pick');
     if (box.classList.contains('hidden')) return;
@@ -1418,8 +1435,9 @@
       placePick = { lat: Math.round(p.lat * 1e5) / 1e5, lng: Math.round(p.lng * 1e5) / 1e5 };
     }
     box.classList.add('hidden');
-    // возвращаемся в окно новой метки: тип и комментарий не должны потеряться
     $('#hazard-coords').textContent = hazardPlaceText();
+    if (apply && pendingType) { submitHazard(); return; }
+    // возвращаемся в окно новой метки: тип и комментарий не должны потеряться
     openModal('modal-hazard');
   }
 
@@ -1438,7 +1456,11 @@
 
   $('#btn-add-hazard').addEventListener('click', openHazardModal);
   $('#btn-walk-hazard').addEventListener('click', openHazardModal);
-  $('#hazard-submit').addEventListener('click', () => {
+  /*
+   * Поставить метку. Вынесено из обработчика кнопки: тот же путь нужен
+   * экрану выбора точки, где «Здесь» ставит метку сразу (см. closePinPicker).
+   */
+  function submitHazard() {
     if (!pendingType) { toast('Выберите тип опасности', { icon: 'warn' }); return; }
     const type = D.HAZARD_TYPES[pendingType];
     /*
@@ -1470,7 +1492,8 @@
     closeModal('modal-hazard');
     syncMap(); renderQueueChip();
     if (navigator.vibrate) navigator.vibrate(40);
-  });
+  }
+  $('#hazard-submit').addEventListener('click', submitHazard);
 
   /*
    * Отправка метки на сервер.
