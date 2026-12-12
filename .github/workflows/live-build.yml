@@ -1,0 +1,43 @@
+# Сайт показывает ту же сборку, что лежит в main?
+#
+# Зачем: отправка кода в Amvera (deploy-amvera.yml) завершается успешно, даже
+# если контейнер не пересобрался, — и тогда домен неделями отдаёт старую
+# версию, а все остальные проверки зелёные. Именно так «уведомления в
+# кабинете» выглядели готовыми в репозитории и отсутствующими на сайте.
+#
+# Проверка идёт через несколько минут после деплоя (сборка образа в Amvera
+# занимает 3–6 минут) и сравнивает версию service worker на домене с той,
+# что лежит в репозитории. Красный крестик здесь означает «сайт старый»:
+# Amvera → проект → «Собрать», затем «Логи сборки».
+name: Домен отдаёт свежую сборку
+
+on:
+  workflow_run:
+    workflows: ['Деплой в Amvera']
+    types: [completed]
+  # запасной вариант: домен всё равно пожинает старую сборку, даже если деплой
+  # не запускался (руками в Amvera, упавший workflow) — раз в сутки сверяем
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: live-build-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # сборка в Amvera не мгновенная: ждём, а не мигаем красным сразу
+      - name: Дождаться пересборки
+        run: sleep 240
+      - name: Сверить версию на домене с репозиторием
+        run: node scripts/check-live-build.js https://hvost-ryadom.ru
