@@ -184,8 +184,8 @@ async function register(nick, pet) {
     ok(!!(A.relay && A.relay.owner), 'Аня вошла в аккаунт в интерфейсе', A.relay && A.relay.owner && A.relay.owner.nick);
 
     // 1. кнопка группового чата на экране «Рядом»
-    ok(!!q('#btn-group-new') && !!q('#btn-chats-new'), 'кнопка новой группы есть на «Рядом» и на экране чатов');
-    q('#btn-group-new').click();
+    ok(!!q('#btn-chats-new'), 'кнопка новой группы есть в шапке «Общения»');
+    q('#btn-chats-new').click();
     await wait(700);
     ok(q('#modal-group-new').classList.contains('on'), 'окно создания группы открылось');
     ok(qq('#group-friends [data-gf-box]').length === 1, 'в списке галочек — друзья (Борис)', qq('#group-friends [data-gf-box]').length);
@@ -288,19 +288,39 @@ async function register(nick, pet) {
     await wait(600);
     ok(q('#screen-chats').classList.contains('active'), 'вкладка «Чаты» открывает экран переписок');
     ok(!!q('#thread-list [data-group]'), 'список переписок виден на экране чатов');
-    ok(qq('.tabbar .tab').length === 6, 'в нижнем меню шесть вкладок (с «Чатами»)', qq('.tabbar .tab').length);
+    ok(qq('.tabbar .tab').length === 5, 'в нижнем меню пять вкладок', qq('.tabbar .tab').length);
+    ok(!q('.tab[data-tab="nearby"]'), 'вкладки «Рядом» больше нет');
+    ok(qq('.tabbar .tab')[2].dataset.tab === 'chats', '«Общение» стоит в центре меню',
+      qq('.tabbar .tab')[2].dataset.tab);
     ok(!q('#modal-threads'), 'отдельной модалки переписок больше нет');
-    // сегменты «Все / Личные / Группы»
-    q('#chats-tabs [data-ctab="private"]').click();
+    ok(/Общение/.test(q('#chats-title').textContent), 'экран называется «Общение»');
+
+    // панели: «Переписки / Кто рядом / Друзья»
+    q('#chats-tabs [data-ctab="people"]').click();
+    await wait(300);
+    ok(!q('#panel-people').classList.contains('hidden'), 'панель «Кто рядом» открывается');
+    ok(q('#panel-threads').classList.contains('hidden'), 'переписки при этом скрыты');
+    ok(!!q('#nearby-status') && !!q('#nearby-title'), 'статус «Открыт к компании» на месте');
+    ok(!!q('#nearby-list') && !!q('#nearby-durations'), 'список соседей и сроки на месте');
+    ok(!!q('#nearby-map'), 'мини-карта зоны на месте');
+    q('#chats-tabs [data-ctab="friends"]').click();
+    await wait(300);
+    ok(!q('#panel-friends').classList.contains('hidden'), 'панель «Друзья» открывается');
+    ok(!!q('#friends-strip'), 'полоска друзей на месте');
+    q('#chats-tabs [data-ctab="threads"]').click();
+    await wait(300);
+
+    // фильтр внутри переписок: «Все / Личные / Группы»
+    q('#threads-filter [data-ctf="private"]').click();
     await wait(300);
     ok(qq('#thread-list [data-group]').length === 0, 'фильтр «Личные» скрывает группы');
     ok(/Личных переписок пока нет/.test(q('#thread-list').textContent), 'фильтр «Личные» объясняет пустоту');
-    q('#chats-tabs [data-ctab="groups"]').click();
+    q('#threads-filter [data-ctf="groups"]').click();
     await wait(300);
     ok(qq('#thread-list [data-group]').length === 1, 'фильтр «Группы» показывает группу');
-    q('#chats-tabs [data-ctab="all"]').click();
+    q('#threads-filter [data-ctf="all"]').click();
     await wait(200);
-    ok(q('#chats-tabs [data-ctab="all"]').classList.contains('active'), 'возврат в «Все»');
+    ok(q('#threads-filter [data-ctf="all"]').classList.contains('active'), 'возврат в «Все»');
 
 
     // 7. список переписок показывает группу

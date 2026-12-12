@@ -218,66 +218,6 @@
   </section>
 
   <!-- ================== РЯДОМ ================== -->
-  <section class="screen screen-nearby" id="screen-nearby" data-screen="nearby">
-    <header class="page-head">
-      <div><span class="eyebrow">Социализация</span><h1>Рядом гуляют</h1></div>
-      <div class="nearby-head-right">
-        <button class="alert-btn hidden" id="btn-alerts-nearby" aria-label="Уведомления" aria-haspopup="dialog">
-          <svg><use href="#i-bell"/></svg><i class="alert-badge hidden" id="alert-badge-nearby">1</i>
-        </button>
-        <button class="account-chip" id="nearby-account" aria-label="Мой аккаунт">
-          <span class="account-chip-ava" id="nearby-account-ava">🐕</span>
-          <span class="account-chip-nick" id="nearby-account-nick">Войти</span>
-        </button>
-        <button class="icon-btn" id="btn-group-new" aria-label="Создать групповой чат"><svg><use href="#i-group"/></svg></button>
-        <span class="privacy-chip" title="Точное местоположение не показывается другим"><svg><use href="#i-eyeoff"/></svg> только зона ~200 м</span>
-      </div>
-    </header>
-
-    <button class="people-search" id="btn-people-search">
-      <svg><use href="#i-search"/></svg>
-      <span>Найти человека по нику — и написать, даже если он не рядом</span>
-      <svg class="ps-chev"><use href="#i-chevron"/></svg>
-    </button>
-
-    <div class="nearby-status" id="nearby-status">
-      <div class="ns-copy">
-        <strong id="nearby-title">Статус выключен</strong>
-        <p id="nearby-text">Включите «Открыт к компании», чтобы увидеть собак поблизости. Точный адрес не виден никому.</p>
-      </div>
-      <div class="ns-timer hidden" id="nearby-timer">59:00</div>
-    </div>
-
-    <div class="seg-row" id="nearby-durations">
-      <button class="seg active" data-min="30">30 минут</button>
-      <button class="seg" data-min="60">60 минут</button>
-      <button class="seg" data-min="0">Выключено</button>
-    </div>
-
-    <div class="mini-map-wrap">
-      <canvas id="nearby-map" class="mini-map"></canvas>
-      <div class="mini-map-note"><svg><use href="#i-eyeoff"/></svg> аватары без точных адресов</div>
-    </div>
-
-    <div class="block tight">
-      <div class="block-head"><h2>Кто рядом</h2><span class="muted">~500 м вокруг</span></div>
-      <div class="nearby-list" id="nearby-list"></div>
-    </div>
-
-    <div class="block" id="friends-block">
-      <div class="block-head">
-        <h2>Друзья</h2>
-        <button class="link-btn" id="btn-friends-all">все <svg><use href="#i-chevron"/></svg></button>
-      </div>
-      <div class="friends-strip" id="friends-strip"></div>
-    </div>
-
-    <div class="privacy-card">
-      <svg><use href="#i-shield"/></svg>
-      <p><b>Приватность.</b> Другие видят только приблизительную зону радиусом 200 м и аватар собаки. Метки опасностей анонимны, точное местоположение не передаётся.</p>
-    </div>
-    <div class="toast-stack" id="toast-stack-nearby"></div>
-  </section>
 
   <!-- ================== ЗДОРОВЬЕ ================== -->
   <section class="screen screen-health" id="screen-health" data-screen="health">
@@ -389,40 +329,104 @@
     <div class="toast-stack" id="toast-stack-guide"></div>
   </section>
 
-  <!-- ================== ЧАТЫ ================== -->
-  <!-- Личные и групповые переписки одним экраном: это отдельный пункт меню,
-       а не модалка из шапки «Рядом». Список тот же, что был в окне, —
-       рендерит его js/chat.js (renderThreadList). -->
+  <!-- ================== ОБЩЕНИЕ (было «Рядом» + «Чаты») ================== -->
+  <!-- Соседи и переписки — один экран: это про одно и то же. Статус
+       «Открыт к компании» с таймером и сроками стоит сверху всегда, ниже —
+       сегменты «Переписки | Кто рядом | Друзья». Отдельного экрана и
+       вкладки «Рядом» больше нет. -->
   <section class="screen screen-chats" id="screen-chats" data-screen="chats">
     <header class="page-head">
-      <div><span class="eyebrow">Личные и групповые</span><h1>Чаты</h1></div>
+      <div><span class="eyebrow">Соседи и переписки</span><h1 id="chats-title">Общение</h1></div>
       <div class="chats-head-right">
+        <button class="alert-btn hidden" id="btn-alerts-nearby" aria-label="Уведомления" aria-haspopup="dialog">
+          <svg><use href="#i-bell"/></svg><i class="alert-badge hidden" id="alert-badge-nearby">1</i>
+        </button>
+        <button class="account-chip" id="nearby-account" aria-label="Мой аккаунт">
+          <span class="account-chip-ava" id="nearby-account-ava">🐕</span>
+          <span class="account-chip-nick" id="nearby-account-nick">Войти</span>
+        </button>
         <button class="icon-btn" id="btn-chats-new" aria-label="Новая группа"><svg><use href="#i-group"/></svg></button>
       </div>
     </header>
 
     <div class="seg-row tabs" id="chats-tabs">
-      <button class="seg active" data-ctab="all">Все</button>
-      <button class="seg" data-ctab="private">Личные</button>
-      <button class="seg" data-ctab="groups">Группы</button>
+      <button class="seg active" data-ctab="threads">Переписки</button>
+      <button class="seg" data-ctab="people">Кто рядом</button>
+      <button class="seg" data-ctab="friends">Друзья</button>
     </div>
 
-    <div class="block chats-block">
-      <div class="thread-list" id="thread-list"></div>
-      <p class="chats-note" id="chats-note">В переписках видны только те, с кем вы сами начали диалог или гуляете рядом. Точный адрес не передаётся.</p>
+    <!-- Переписки -->
+    <div class="chats-panel" id="panel-threads">
+      <div class="seg-row small chats-subtabs" id="threads-filter">
+        <button class="seg active" data-ctf="all">Все</button>
+        <button class="seg" data-ctf="private">Личные</button>
+        <button class="seg" data-ctf="groups">Группы</button>
+      </div>
+      <div class="block chats-block">
+        <div class="thread-list" id="thread-list"></div>
+        <p class="chats-note">В переписках видны только те, с кем вы сами начали диалог или гуляете рядом. Точный адрес не передаётся.</p>
+      </div>
     </div>
 
-    <div class="toast-stack" id="toast-stack-chats"></div>
+    <!-- Кто рядом: статус присутствия, зона на мини-карте, список соседей -->
+    <div class="chats-panel hidden" id="panel-people">
+    <div class="nearby-status" id="nearby-status">
+      <div class="ns-copy">
+        <strong id="nearby-title">Статус выключен</strong>
+        <p id="nearby-text">Включите «Открыт к компании», чтобы увидеть собак поблизости. Точный адрес не виден никому.</p>
+      </div>
+      <div class="ns-timer hidden" id="nearby-timer">59:00</div>
+    </div>
+
+    <div class="seg-row" id="nearby-durations">
+      <button class="seg active" data-min="30">30 минут</button>
+      <button class="seg" data-min="60">60 минут</button>
+      <button class="seg" data-min="0">Выключено</button>
+    </div>
+
+      <button class="people-search" id="btn-people-search">
+        <svg><use href="#i-search"/></svg>
+        <span>Найти человека по нику — и написать, даже если он не рядом</span>
+        <svg class="ps-chev"><use href="#i-chevron"/></svg>
+      </button>
+
+    <div class="mini-map-wrap">
+      <canvas id="nearby-map" class="mini-map"></canvas>
+      <div class="mini-map-note"><svg><use href="#i-eyeoff"/></svg> аватары без точных адресов</div>
+    </div>
+
+    <div class="block tight">
+      <div class="block-head"><h2>Кто рядом</h2><span class="muted">~500 м вокруг</span></div>
+      <div class="nearby-list" id="nearby-list"></div>
+    </div>
+
+    <div class="privacy-card">
+      <svg><use href="#i-shield"/></svg>
+      <p><b>Приватность.</b> Другие видят только приблизительную зону радиусом 200 м и аватар собаки. Метки опасностей анонимны, точное местоположение не передаётся.</p>
+    </div>
+    </div>
+
+    <!-- Друзья -->
+    <div class="chats-panel hidden" id="panel-friends">
+      <div class="block" id="friends-block">
+        <div class="block-head">
+          <h2>Друзья</h2>
+          <button class="link-btn" id="btn-friends-all">все <svg><use href="#i-chevron"/></svg></button>
+        </div>
+        <div class="friends-strip" id="friends-strip"></div>
+      </div>
+    </div>
+
+    <div class="toast-stack" id="toast-stack-nearby"></div>
   </section>
 
   <!-- ================== НИЖНЯЯ НАВИГАЦИЯ ================== -->
   <nav class="tabbar" id="tabbar" aria-label="Основная навигация">
     <button class="tab active" data-tab="map"><svg><use href="#i-map"/></svg><span class="tab-label">Карта</span></button>
     <button class="tab" data-tab="walk"><svg><use href="#i-route"/></svg><span class="tab-label">Прогулка</span><i class="tab-live hidden" id="tab-walk-live"></i></button>
-    <button class="tab" data-tab="nearby"><svg><use href="#i-nearby"/></svg><span class="tab-label">Рядом</span><i class="tab-badge count hidden" id="tab-nearby-badge"></i></button>
+    <button class="tab" data-tab="chats"><svg><use href="#i-nearby"/></svg><span class="tab-label">Общение</span><i class="tab-badge count hidden" id="tab-chats-badge"></i></button>
     <button class="tab" data-tab="health"><svg><use href="#i-health"/></svg><span class="tab-label">Здоровье</span><i class="tab-badge hidden" id="tab-health-badge"></i></button>
     <button class="tab" data-tab="guide"><svg><use href="#i-book"/></svg><span class="tab-label">Справочник</span></button>
-    <button class="tab" data-tab="chats"><svg><use href="#i-send"/></svg><span class="tab-label">Чаты</span><i class="tab-badge count hidden" id="tab-chats-badge"></i></button>
   </nav>
 
   <!-- Плашки-уведомления лежат внутри .app: на широком экране они не

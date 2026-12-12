@@ -265,14 +265,14 @@ async function login(nick, pass) {
     ok(/html:has\(\.admin-body\)[\s\S]{0,200}?overflow-y:\s*auto/.test(css), 'в CSS панели скролл документа включён');
     ok(/\.adm-sheet\s*\{[^}]*position:\s*fixed/.test(css), 'экран деталей лежит поверх страницы');
 
-    // шапка «Рядом»: заголовок не должен рваться по буквам, а правая группа —
+    // шапка «Общения»: заголовок не должен рваться по буквам, а правая группа —
     // выдавливать его в столбик (на скриншоте «Рядом гуляют» стояло по букве)
-    ok(/#screen-nearby \.page-head > div:first-child \{[^}]*min-width:\s*min-content/.test(css),
-      'заголовок шапки «Рядом» не сжимается уже самого длинного слова');
+    ok(/#screen-chats \.page-head > div:first-child \{[^}]*min-width:\s*min-content/.test(css),
+      'заголовок шапки «Общения» не сжимается уже самого длинного слова');
     ok(!/\.page-head h1[^{]*\{[^}]*overflow-wrap:\s*anywhere/.test(css),
       'в шапках нет переноса по буквам (overflow-wrap: anywhere)');
-    ok(/\.nearby-head-right \.privacy-chip \{[^}]*font-size:\s*0/.test(css),
-      'чип приватности в шапке «Рядом» — компактная иконка');
+    ok(/\.chats-head-right \{[^}]*display:\s*flex/.test(css),
+      'правая группа шапки «Общения» — flex-строка из кнопок');
   } catch (e) {
     console.error('\nОшибка выполнения:', e.message);
     failures += 1;
