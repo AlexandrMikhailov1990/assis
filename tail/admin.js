@@ -19,7 +19,18 @@
     spam: 'Спам или реклама',
     rude: 'Грубость и оскорбления',
     adult: 'Неприемлемый контент',
+    // причины жалоб на метки опасностей (сервер: wrong / spam / rude / other)
+    wrong: 'Метки здесь нет или опасность уже убрали',
     other: 'Другое',
+  };
+
+  // Названия типов меток — те же, что в интерфейсе (data.js, HAZARD_TYPES).
+  const HAZARD_LABELS = {
+    bait: 'Приманка или отрава',
+    glass: 'Стекло и острые предметы',
+    dog: 'Агрессивная собака',
+    hole: 'Люк или яма',
+    works: 'Стройка и техника',
   };
 
   let range = 14;
@@ -530,6 +541,39 @@
     } catch { /* журнал не критичен для остальных блоков */ }
   }
 
+  /*
+   * Жалобы на метки опасностей. Отдельный блок, потому что это другой объект:
+   * у метки нет диалога и питомца, зато есть тип, зона и комментарий. Метка
+   * исчезает сама через 72 часа, поэтому кнопки «разобрать» нет — есть только
+   * подсказка, как снять её раньше, и счётчик жалоб на ту же метку.
+   */
+  async function loadHazardReports() {
+    const box = $('#adm-hazard-reports');
+    if (!box) return;
+    try {
+      const { reports } = await API.adminHazardReports();
+      $('#adm-hazard-reports-count').textContent = reports.length ? String(reports.length) : '';
+      box.innerHTML = reports.length
+        ? reports.map((r) => `
+          <div class="adm-row compact">
+            <div class="adm-row-top">
+              <b>${esc(HAZARD_LABELS[r.type] || r.type)}</b>
+              <time>${esc(when(r.created_at))}</time>
+            </div>
+            <p class="adm-sub">
+              ${esc(REASONS[r.reason] || r.reason)}
+              · пожаловался <b>${esc(r.reporter_nick || '—')}</b>
+              · метка #${Number(r.hazard_id) || '—'}
+              · ${Number(r.confirms) || 0} ${plural(r.confirms || 0, 'подтверждение', 'подтверждения', 'подтверждений')}
+              ${r.same_hazard > 1 ? ` · <span class="adm-warn">${r.same_hazard} жалобы на эту метку</span>` : ''}
+            </p>
+            ${r.comment ? `<p class="adm-sub">«${esc(r.comment)}»</p>` : ''}
+            <p class="adm-hint">Снять метку: <code>DELETE FROM hazards WHERE id = ${Number(r.hazard_id) || 0}</code></p>
+          </div>`).join('')
+        : '<p class="empty-note">Жалоб на метки нет.</p>';
+    } catch { /* блок не должен ронять остальную панель */ }
+  }
+
   /* ---------- рассылка ---------- */
 
   let bcState = null;
@@ -754,7 +798,7 @@
       renderBlocks(data.blocks);
       $('#adm-updated').textContent = 'обновлено ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
       // новые блоки не должны ронять основные цифры, если один из них отвалится
-      await Promise.all([refreshExtras(), loadPeople({ append: false }), loadBroadcast(), loadAudit()]);
+      await Promise.all([refreshExtras(), loadPeople({ append: false }), loadBroadcast(), loadAudit(), loadHazardReports()]);
       // прямая ссылка на карточку: #owner=12 — удобно, когда разбираешь случай
       // в другой вкладке или пересылаешь коллеге конкретного человека
       const deep = /^#owner=(\d+)$/.exec(location.hash || '');

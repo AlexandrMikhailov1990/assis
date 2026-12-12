@@ -458,8 +458,19 @@
   </div>
 </div>
 
-<div class="modal sheet-modal" id="modal-hazard-detail" role="dialog" aria-modal="true">
+<div class="modal sheet-modal" id="modal-hazard-detail" role="dialog" aria-modal="true" aria-labelledby="hd-name">
   <div class="modal-card">
+    <!--
+      Крестик закрытия. Раньше у окна опасности его не было: единственными
+      кнопками оставались «Всё ещё актуально» и «Жалоба», и посмотреть метку,
+      ничего не подтвердив, было нельзя — человек либо продлевал чужую метку,
+      либо жаловался, либо жал на затемнение. Крестик закрывает окно и ничего
+      не меняет.
+    -->
+    <div class="modal-head detail-head">
+      <div><span class="eyebrow">Метка на карте</span></div>
+      <button class="icon-btn" data-close="modal-hazard-detail" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button>
+    </div>
     <div class="detail-top" id="hd-top"></div>
     <h2 id="hd-name">Метка</h2>
     <p class="muted" id="hd-meta"></p>

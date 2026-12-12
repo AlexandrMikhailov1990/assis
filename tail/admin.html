@@ -158,6 +158,20 @@
         <p class="micro">Панель показывает причину, диалог и время. Тексты сообщений не выгружаются — открывайте их в базе, когда нужно решение.</p>
       </section>
 
+      <!--
+        Жалобы на метки опасностей — отдельный список, а не та же очередь:
+        у метки нет диалога и питомца, и в общей таблице половина полей была
+        бы «—». Здесь видно, на какую метку и сколько раз жалуются: одна и та
+        же зона с десятью жалобами — повод снять точку руками.
+      -->
+      <section class="adm-card">
+        <div class="adm-card-head">
+          <h2>Жалобы на метки <span class="adm-count" id="adm-hazard-reports-count"></span></h2>
+        </div>
+        <div class="adm-list" id="adm-hazard-reports"></div>
+        <p class="micro">Метки живут 72 часа и исчезают сами. Снять раньше: <code>DELETE FROM hazards WHERE id = &lt;id&gt;</code>.</p>
+      </section>
+
       <section class="adm-card">
         <div class="adm-card-head">
           <h2>Переписки</h2>
