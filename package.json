@@ -11,6 +11,7 @@
     "tail:standalone": "node tail/src/server.js",
     "deploy:amvera": "node scripts/deploy-amvera.js",
     "icons:tail": "node scripts/gen-tail-icons.js",
+    "check:live": "node scripts/check-live-build.js https://hvost-ryadom.ru",
     "build:pages": "node scripts/build-pages.js"
   },
   "repository": {

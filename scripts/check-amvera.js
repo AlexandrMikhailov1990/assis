@@ -7,6 +7,9 @@
  * Основная задача — убедиться, что API живой, cookie защищённые,
  * статика отдаётся, а база действительно пишется на постоянный диск.
  */
+const fs = require('fs');
+const path = require('path');
+
 const base = (process.argv[2] || '').replace(/\/+$/, '');
 
 if (!base) {
@@ -49,10 +52,18 @@ function client() {
   let r = await anon('GET', '/api/health');
   ok(r.status === 200 && r.data.ok === true, '/api/health отвечает', r.status);
 
-  r = await anon('GET', '/tail/');
-  ok(r.status === 200 && /Хвост Рядом|Рядом гуляют/.test(r.text), '/tail/ отдаётся', r.status);
+  // Интерфейс лежит либо в корне (отдельный проект), либо в /tail/
+  // (режим «оба приложения в одном»): проверяем то, что есть.
+  let web = '';
+  r = await anon('GET', '/index.html');
+  if (r.status === 200 && /Рядом гуляют/.test(r.text)) web = '';
+  else {
+    const alt = await anon('GET', '/tail/index.html');
+    if (alt.status === 200 && /Рядом гуляют/.test(alt.text)) { web = '/tail'; r = alt; }
+  }
+  ok(r.status === 200 && /Рядом гуляют/.test(r.text), 'интерфейс приложения отдаётся', { root: web || '/', status: r.status });
 
-  r = await anon('GET', '/tail/api.js');
+  r = await anon('GET', web + '/api.js');
   ok(r.status === 200, 'клиентский api.js на месте', r.status);
 
   // /stats закрыт для гостя — «API живо» проверяем по /me (гость = owner: null)
@@ -60,12 +71,46 @@ function client() {
   ok(r.status === 200 && 'owner' in r.data, 'API «Рядом» подключён', r.status);
   r = await anon('GET', '/api/tail/stats');
   ok(r.status === 403, 'служебные счётчики закрыты для гостя', r.status);
+  r = await anon('GET', '/api/tail/notifications');
+  ok(r.status === 401, 'уведомления кабинета закрыты для гостя', r.status);
   // Проверяем именно содержимое: однажды admin.html не попал в образ, и
   // SPA-обработчик вместо 404 отдавал index.html — «панель» открывала карту.
-  r = await anon('GET', '/admin.html');
+  r = await anon('GET', web + '/admin.html');
   ok(r.status === 200 && /Панель владельца/.test(r.text), 'страница панели владельца отдаётся', r.status);
-  r = await anon('GET', '/admin.js');
+  r = await anon('GET', web + '/admin.js');
   ok(r.status === 200 && !/<html/i.test(r.text), 'admin.js отдаётся скриптом, а не index.html', r.status);
+
+  /*
+   * Живой домен отдаёт ту же сборку, что лежит в репозитории.
+   *
+   * Однажды деплой «прошёл успешно», а контейнер в Amvera остался старым:
+   * деплой в git Amvera не гарантирует пересборку, и полчаса уходит на
+   * догадки «кэш браузера? CDN?». Версия service worker — единственный
+   * надёжный маркер сборки: она меняется с каждой правкой интерфейса.
+   */
+  console.log('\nСборка на домене');
+  const local = (f) => fs.readFileSync(path.join(__dirname, '..', 'tail', f), 'utf8');
+  // Статика лежит либо в корне (отдельный проект Amvera), либо в /tail/
+  // (режим «оба приложения в одном»). Определяем один раз по sw.js.
+  const sroot = web;
+  const liveSw = await anon('GET', sroot + '/sw.js');
+  const liveCache = (liveSw.text.match(/CACHE\s*=\s*'([^']+)'/) || [])[1] || '';
+  const localCache = (local('sw.js').match(/CACHE\s*=\s*'([^']+)'/) || [])[1] || '';
+  ok(liveCache === localCache, 'sw.js — та же версия кэша, что в репозитории', { live: liveCache, repo: localCache });
+  if (liveCache && localCache && liveCache !== localCache) {
+    console.log('     → в Amvera запущен старый образ: проект → «Собрать» (или «Пересобрать»),');
+    console.log('       затем сверить «Логи сборки» — там должен быть свежий коммит Deploy …');
+  }
+
+  r = await anon('GET', sroot + '/index.html');
+  ok(/id="btn-alerts"/.test(r.text), 'в разметке есть значок уведомлений (id="btn-alerts")');
+  ok(/id="modal-alerts"/.test(r.text) && /id="me-alerts"/.test(r.text), 'в разметке есть окно уведомлений и пункт «Моё → Уведомления»');
+
+  r = await anon('GET', sroot + '/app.js');
+  ok(/tail-open-alerts/.test(r.text) && /open=alerts/.test(r.text), 'app.js умеет открывать уведомления из пуша');
+
+  r = await anon('GET', sroot + '/styles.css');
+  ok(/\.alert-btn/.test(r.text), 'стили уведомлений в styles.css');
 
   console.log('\nАккаунт и безопасность');
   const tag = Date.now().toString(36);
