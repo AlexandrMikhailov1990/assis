@@ -399,6 +399,10 @@
     <button class="tab" data-tab="guide"><svg><use href="#i-book"/></svg><span class="tab-label">Справочник</span></button>
   </nav>
 
+  <!-- Плашки-уведомления лежат внутри .app: на широком экране они не
+       растягиваются на весь монитор, а держатся ширины приложения. -->
+  <div class="toast-stack toast-global" id="toast-global"></div>
+
   <!-- ================== ОБЩИЕ ОВЕРЛЕИ ================== -->
   <div class="scrim" id="scrim"></div>
 </div>
@@ -1084,8 +1088,6 @@
     <p class="micro">Демо-режим: данные хранятся на устройстве</p>
   </div>
 </div>
-
-<div class="toast-stack toast-global" id="toast-global"></div>
 
     <!-- отдельное окно для кода после восстановления (пользователь ещё не вошёл) -->
     <div class="modal" id="modal-recovery" data-modal>

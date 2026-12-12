@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.7';
+  const BUILD = '2026-12-12.8';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -80,7 +80,7 @@
     renderCityChip();
     loadOsmPlaces({ force: true });
     if (!(opts && opts.silent)) {
-      toast(`Город: ${city.name}. Расстояния считаются от центра города — включите геолокацию, чтобы видеть «рядом»`, { icon: 'pin', stack: '#toast-stack-guide', time: 3800 });
+      toast(`Город: ${city.name} — расстояния от его центра`, { icon: 'pin', stack: '#toast-stack-guide', time: 3200 });
     }
   }
   function renderCityChip() {
@@ -334,7 +334,7 @@
     PLACE.district = ''; PLACE.cell = '';
     if (err && err.code === 1 && !S.settings.geoAsked) {
       S.settings.geoAsked = true; store.save();
-      toast(`Геолокация запрещена — карта и расстояния от города «${cityName()}». Город можно сменить в справочнике`, { icon: 'warn', kind: 'warn' });
+      toast(`Геолокация запрещена — считаем от города «${cityName()}»`, { icon: 'warn', kind: 'warn' });
     }
     renderCityChip();
   }
@@ -552,33 +552,44 @@
     const name = { layers: 'i-layers', ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-lock', plus: 'i-plus', send: 'i-send' }[kind] || 'i-paw';
     return `<svg><use href="#${name}"/></svg>`;
   }
+  /* Плашка-уведомление: одна за раз, тонкой светлой строкой сверху.
+     Сообщения теперь короткие (≤ 2 строк), поэтому старая плашка убирается
+     сразу, как пришла новая, — стопка больше не наезжает на карту. */
+  function hideToast(el) {
+    if (!el || !el.isConnected || el.classList.contains('out')) return;
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 220);
+  }
   function toast(msg, opts) {
     opts = opts || {};
     const onMap = currentScreen === 'map';
     const stack = document.querySelector(onMap ? '#toast-global' : (opts.stack || '#toast-global'));
     if (!stack) return;
+    stack.querySelectorAll('.toast').forEach(hideToast);
     const el = document.createElement('div');
     el.className = 'toast ' + (opts.kind || '');
     if (onMap) stack.classList.add('map-toasts');
-    el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span>${msg}</span>`;
+    // role=status: плашку прочитает экранный диктор, но фокус она не забирает
+    el.setAttribute('role', 'status');
+    el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span class="t-msg">${msg}</span>`;
     // кнопка действия у тоста (например, «Открыть» переписку с новым сообщением)
     if (opts.action && opts.action.run) {
       const btn = document.createElement('button');
       btn.className = 'toast-action';
       btn.type = 'button';
       btn.textContent = opts.action.label || 'Открыть';
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         try { opts.action.run(); } finally { el.remove(); }
       });
       el.appendChild(btn);
     }
+    // тап по самой плашке убирает её — не нужно ждать, пока сама уйдёт
+    el.addEventListener('click', () => hideToast(el));
     stack.appendChild(el);
-    // на карте держим максимум 2 сообщения, иначе они закрывают карту на телефоне
-    if (onMap) {
-      const all = [...stack.querySelectorAll('.toast')];
-      if (all.length > 2) all.slice(0, all.length - 2).forEach(t => t.remove());
-    }
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 260); }, opts.time || 3200);
+    // Подтверждения живут недолго, предупреждения — чуть дольше: их читают.
+    const fallback = opts.kind === 'warn' || opts.kind === 'alert' ? 4200 : 2600;
+    setTimeout(() => hideToast(el), opts.time || fallback);
   }
   let bannerTimer = null;
   function hazardBanner(hz, dist) {
@@ -1667,7 +1678,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       // без GPS координаты — центр города: публиковать чужой адрес нельзя,
       // поэтому сначала просим геолокацию
       if (askGeoForNearby()) return syncAfterGeoOnFix();
-      toast('Не удалось определить местоположение — включите геолокацию, чтобы соседи видели вашу зону', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+      toast('Без GPS соседи не увидят вашу зону', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
       S.nearbyUntil = 0; store.save(); renderNearby();
       return Promise.resolve(false);
     }
@@ -1704,7 +1715,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       if (Date.now() - started > 12000) {
         clearInterval(tick);
         S.nearbyUntil = 0; store.save(); renderNearby();
-        toast('Геолокация не отвечает — статус не включён. Точный адрес без GPS отправить нельзя', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby', time: 5200 });
+        toast('GPS не отвечает — статус не включён', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' });
       }
     }, 400);
     return Promise.resolve(false);
@@ -1736,7 +1747,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     store.save();
     syncPresenceOnServer(min);
     renderNearby(); syncMap();
-    if (min) toast(`Открыт к компании на ${min} минут · соседи видят только зону ~200 м`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-nearby' });
+    if (min) toast(`Открыт к компании на ${min} минут`, { icon: 'paw', kind: 'ok', stack: '#toast-stack-nearby' });
     else toast('Статус скрыт', { icon: 'eyeoff', stack: '#toast-stack-nearby' });
   }
 

@@ -787,30 +787,53 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .onboard-list small { font-size: 11px; color: var(--muted); font-weight: 600; }
 .onboard .btn-primary { margin-top: 20px; }
 
-/* ---------- ТОСТЫ ---------- */
-.toast-stack { position: absolute; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px); z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
-.screen-map .toast-stack { top: calc(var(--safe-top) + 166px); bottom: auto; z-index: 30; }
+/* ---------- ТОСТЫ (плашки-уведомления) ----------
+   Тонкая светлая строка сверху экрана: не закрывает карту и не спорит
+   с шапкой. Показывается по одной, живёт ~2.5 с и убирается тапом. */
+/* Внутри экранов плашки идут снизу над таббаром — там они не закрывают
+   шапку с заголовком. На карте и в общем слое (кабинет, аккаунт) —
+   тонкой строкой сверху, под шапкой. */
+.toast-stack {
+  position: absolute; left: 12px; right: 12px; bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px);
+  z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+/* на карте — сразу под рядом чипов «Опасности / Места / Собаки» */
+.screen-map .toast-stack { top: calc(var(--safe-top) + 126px); bottom: auto; z-index: 30; }
 .toast-global {
-  /* Ниже модальных карточек (50): тост не закрывает настройки и меню профиля.
-     Выше затемнения (40), чтобы оставаться читаемым над подложкой. */
-  position: absolute; top: calc(var(--safe-top) + 154px); bottom: auto; z-index: 45;
-  left: 12px; right: 66px; max-width: calc(100% - 90px);
+  /* Живёт внутри .app (а не поверх всей страницы): на широком экране плашка
+     не растягивается на весь монитор, остаётся шириной с приложение.
+     Ниже модальных карточек (50) и выше затемнения (40). */
+  position: absolute; left: 12px; right: 12px; top: calc(var(--safe-top) + 96px); bottom: auto;
+  z-index: 45;
 }
-.toast-global .toast { padding: 10px 12px; font-size: 12px; border-radius: 14px; }
+.toast-global.map-toasts { top: calc(var(--safe-top) + 126px); }
 .toast {
-  display: flex; align-items: center; gap: 9px; padding: 12px 14px; border-radius: 15px;
-  background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 700; line-height: 1.35;
-  box-shadow: var(--shadow-lg); animation: toast-in .28s cubic-bezier(.2,.8,.25,1);
+  display: flex; align-items: center; gap: 9px; padding: 9px 12px; border-radius: 14px;
+  background: rgba(255,255,255,.97); color: var(--ink);
+  border: 1px solid rgba(21,36,29,.07);
+  box-shadow: 0 2px 6px rgba(21,36,29,.07), 0 16px 34px -18px rgba(21,36,29,.5);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  font-size: 12px; font-weight: 700; line-height: 1.35;
+  pointer-events: auto; cursor: pointer;
+  animation: toast-in .26s cubic-bezier(.2,.8,.25,1);
 }
-.toast.out { animation: toast-out .25s forwards; }
-.toast .t-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: rgba(255,255,255,.14); flex: 0 0 auto; }
-.toast .t-ico svg { width: 15px; height: 15px; stroke-width: 2.2; }
-.toast.ok .t-ico { background: rgba(120,220,160,.22); }
-.toast.warn .t-ico, .toast.alert .t-ico { background: rgba(255,180,120,.2); }
-.toast.warn { background: #40210F; }
-.toast.warn .t-ico { background: rgba(255,255,255,.16); }
-.toast.ok { background: var(--green-deep); }
-.toast.alert { background: #4A110D; }
+.toast.out { animation: toast-out .2s forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-7px); } to { opacity: 1; transform: none; } }
+@keyframes toast-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-5px); } }
+.toast .t-ico {
+  width: 24px; height: 24px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--green-soft); color: var(--green); flex: 0 0 auto;
+}
+.toast .t-ico svg { width: 14px; height: 14px; stroke-width: 2.2; }
+.toast.ok .t-ico { background: var(--green-soft); color: var(--green); }
+.toast.warn .t-ico { background: var(--amber-soft); color: #8A5A12; }
+.toast.alert .t-ico { background: var(--red-soft); color: var(--red); }
+/* Подпись — не больше двух строк: длинные предупреждения не превращают
+   строку в «плиту» поверх карты. */
+.toast .t-msg {
+  flex: 1 1 auto; min-width: 0; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
 @media (max-height: 780px) {
   :root { --tabbar-h: 56px; }
   .chip { padding: 8px 11px; font-size: 12.5px; }
@@ -838,17 +861,23 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
   .safety-banner p { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
   .walk-stage { min-height: 300px; }
 }
+/* Срочное предупреждение об опасности (выпадает сверху и вибрирует).
+   Светлая карточка с красной полосой слева: это единственная плашка,
+   которую нельзя пропустить, поэтому она заметнее обычных уведомлений,
+   но больше не «чёрная плита» посреди карты. */
 .toast-float {
-  position: fixed; top: 0; left: 50%; transform: translate(-50%, -120%); z-index: 90;
-  max-width: 420px; width: calc(100% - 28px); padding: 13px 15px; border-radius: 16px;
-  background: #4A110D; color: #fff; font-size: 12.5px; font-weight: 700; line-height: 1.4;
-  box-shadow: var(--shadow-lg); display: flex; gap: 9px; align-items: center;
+  position: fixed; top: 0; left: 50%; transform: translate(-50%, -130%); z-index: 90;
+  max-width: 420px; width: calc(100% - 28px); padding: 11px 14px; border-radius: 16px;
+  background: var(--card); color: var(--ink); font-size: 12px; font-weight: 700; line-height: 1.4;
+  border: 1px solid rgba(179,38,30,.18); border-left: 4px solid var(--red);
+  box-shadow: 0 3px 8px rgba(21,36,29,.08), 0 20px 44px -20px rgba(21,36,29,.55);
+  display: flex; gap: 10px; align-items: center;
   transition: transform .3s cubic-bezier(.2,.8,.25,1);
 }
 .toast-float.on { transform: translate(-50%, calc(var(--safe-top) + 12px)); }
-.toast-float b { display: block; font-size: 12px; }
-.toast-float .t-ico { flex: 0 0 auto; display: grid; place-items: center; }
-.toast-float .t-ico svg { width: 20px; height: 20px; stroke-width: 2.2; }
+.toast-float b { display: block; font-size: 12.5px; letter-spacing: -.01em; }
+.toast-float .t-ico { flex: 0 0 auto; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 9px; background: var(--red-soft); color: var(--red); }
+.toast-float .t-ico svg { width: 15px; height: 15px; stroke-width: 2.2; }
 
 /* маркеры карты */
 .map-pin-label {
@@ -943,9 +972,8 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .tab-badge.count.hidden { display: none; }
 .tab.has-unread svg { color: var(--green); }
 .tab.has-unread span { color: var(--green); font-weight: 700; }
-.toast .toast-action { margin-left: auto; flex: 0 0 auto; border: 0; border-radius: 999px; padding: 6px 12px; background: var(--green); color: #fff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; touch-action: manipulation; }
+.toast .toast-action { margin-left: 4px; flex: 0 0 auto; border: 0; border-radius: 999px; padding: 6px 12px; background: var(--green); color: #fff; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; pointer-events: auto; touch-action: manipulation; }
 .toast .toast-action:active { transform: scale(.97); }
-.toast { align-items: center; }
 .thread-badge { position: absolute; top: -3px; right: -3px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: var(--red); color: #fff; font-size: 10px; font-weight: 800; font-style: normal; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--bg); }
 
 .acc-who { display: flex; align-items: center; gap: 11px; padding: 12px; border-radius: 16px; background: var(--green-soft); margin-bottom: 12px; }
