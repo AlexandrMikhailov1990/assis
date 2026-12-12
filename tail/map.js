@@ -588,34 +588,101 @@
     _pin(x, y) { if (x < -30 || y < -30 || x > this.w + 30 || y > this.h + 30) return false; return true; }
 
     _drawHazards() {
+      /*
+       * Метки опасностей стоят кучками.
+       *
+       * Сервер отдаёт не точное место, а центр зоны ~240 м (приватность), поэтому
+       * разные опасности в одной зоне приходят с ОДИНАКОВЫМИ координатами. Раньше
+       * они рисовались ровно одна поверх другой: подпись обещала три метки, а на
+       * карте была одна — ровно на это и была жалоба «пишет 3, но вижу 1».
+       *
+       * Теперь метки в одной точке разводим по кругу, а в центре ставим число:
+       * видно и сколько их, и какие они (у каждой свой значок и свой тип).
+       */
       const { ctx } = this;
-      const now = Date.now();
+      const groups = new Map();
       this.hazards.forEach(hz => {
         const p = this.project(hz.lat, hz.lng);
         if (!this._pin(p.x, p.y)) return;
-        const type = D.HAZARD_TYPES[hz.type] || D.HAZARD_TYPES.bait;
-        const fresh = now - hz.createdAt < 2 * 3600e3;
-        const sel = this.selectedId === hz.id;
-        const r = sel ? 16 : 13.5;
-        if (fresh) {
-          const ph = ((this._t / 1400) + (hz.id.length % 5) / 5) % 1;
-          ctx.beginPath(); ctx.arc(p.x, p.y, r + ph * 20, 0, Math.PI * 2);
-          ctx.fillStyle = hexA(type.color, 0.16 * (1 - ph)); ctx.fill();
-        }
-        ctx.save();
-        ctx.shadowColor = 'rgba(20,30,20,.3)'; ctx.shadowBlur = 9; ctx.shadowOffsetY = 3;
-        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = '#fff'; ctx.fill();
-        ctx.restore();
-        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.lineWidth = 2.6; ctx.strokeStyle = type.color; ctx.stroke();
-        if (sel) {
-          ctx.beginPath(); ctx.arc(p.x, p.y, r + 6, 0, Math.PI * 2);
-          ctx.lineWidth = 2; ctx.strokeStyle = hexA(type.color, .55); ctx.stroke();
-        }
-        drawGlyph(ctx, hz.type, p.x, p.y, r * 0.92, type.color);
-        this.markers.push({ x: p.x, y: p.y, r: r + 6, kind: 'hazard', ref: hz });
+        // соседние пиксели считаем одной точкой: иначе дрожание тайлов
+        // разваливало бы кучку на «отдельные» метки
+        const key = Math.round(p.x / 10) + ':' + Math.round(p.y / 10);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(hz);
       });
+
+      const taken = [];
+      const isFree = (x, y, gap) => !taken.some(t => Math.hypot(t.x - x, t.y - y) < gap);
+
+      groups.forEach(list => {
+        // свои и свежие — первыми: если точка занята, важнее показать их
+        list.sort((a, b) => (Number(!!b.mine) - Number(!!a.mine)) || (b.createdAt - a.createdAt));
+        const base = this.project(list[0].lat, list[0].lng);
+
+        if (list.length === 1) {
+          const hz = list[0];
+          let x = base.x, y = base.y;
+          // рядом могла встать другая кучка — отодвигаем по кругу, но не больше 8 попыток
+          for (let i = 0; i < 8 && !isFree(x, y, 27); i += 1) {
+            const a = i * Math.PI / 4;
+            x = base.x + Math.cos(a) * 26;
+            y = base.y + Math.sin(a) * 26;
+          }
+          this._drawHazardPin(hz, x, y, this.selectedId === hz.id ? 16 : 13.5);
+          taken.push({ x, y });
+          return;
+        }
+
+        // несколько меток в одной зоне: по кругу, чтобы ни одна не пропала
+        const ring = 15 + Math.min(9, list.length) * 2.4;
+        const rr = list.length > 6 ? 9.5 : 10.5;
+        list.forEach((hz, i) => {
+          const a = (i / list.length) * Math.PI * 2 - Math.PI / 2;
+          const x = base.x + Math.cos(a) * ring;
+          const y = base.y + Math.sin(a) * ring;
+          this._drawHazardPin(hz, x, y, rr);
+          taken.push({ x, y });
+        });
+        // число в центре кучки: «здесь их несколько»
+        ctx.save();
+        ctx.beginPath(); ctx.arc(base.x, base.y, 9, 0, Math.PI * 2);
+        ctx.fillStyle = '#1E2420'; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.font = '700 10px ui-sans-serif, system-ui, -apple-system, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(list.length), base.x, base.y + 0.5);
+        ctx.restore();
+        this.markers.push({ x: base.x, y: base.y, r: ring + 9, kind: 'hazardGroup', ref: list.slice() });
+      });
+    }
+
+    /* одна метка: пульс свежей, белый кружок, цвет и глиф типа */
+    _drawHazardPin(hz, x, y, r) {
+      const { ctx } = this;
+      const now = Date.now();
+      const type = D.HAZARD_TYPES[hz.type] || D.HAZARD_TYPES.bait;
+      const fresh = now - hz.createdAt < 2 * 3600e3;
+      const sel = this.selectedId === hz.id;
+      if (fresh) {
+        const seed = (String(hz.id).length + Number(hz.serverId || 0)) % 5;
+        const ph = ((this._t / 1400) + seed / 5) % 1;
+        ctx.beginPath(); ctx.arc(x, y, r + ph * 20, 0, Math.PI * 2);
+        ctx.fillStyle = hexA(type.color, 0.16 * (1 - ph)); ctx.fill();
+      }
+      ctx.save();
+      ctx.shadowColor = 'rgba(20,30,20,.3)'; ctx.shadowBlur = 9; ctx.shadowOffsetY = 3;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff'; ctx.fill();
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.lineWidth = 2.6; ctx.strokeStyle = type.color; ctx.stroke();
+      if (sel) {
+        ctx.beginPath(); ctx.arc(x, y, r + 6, 0, Math.PI * 2);
+        ctx.lineWidth = 2; ctx.strokeStyle = hexA(type.color, .55); ctx.stroke();
+      }
+      drawGlyph(ctx, hz.type, x, y, r * 0.92, type.color);
+      this.markers.push({ x, y, r: r + 6, kind: 'hazard', ref: hz });
     }
 
     _drawPlaces() {
