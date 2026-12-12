@@ -34,8 +34,10 @@ function ok(cond, label, extra) {
   console.log('  ✗', label, extra === undefined ? '' : JSON.stringify(extra).slice(0, 300));
 }
 
-// забираем из app.js функции плашек as-is: так тест ловит реальное поведение
-const start = appJs.indexOf('  function toastIcon(kind) {');
+// забираем из app.js функции плашек as-is: так тест ловит реальное поведение.
+// Начало — с escapeHTML: toast() экранирует текст (аудит релиза, блокер B1),
+// и без помощника песочница падала бы на «escapeHTML is not defined».
+const start = appJs.indexOf('  function escapeHTML(v) {');
 const end = appJs.indexOf('  let bannerTimer = null;');
 ok(start > 0 && end > start, 'в app.js найдены toastIcon/toast/hideToast');
 

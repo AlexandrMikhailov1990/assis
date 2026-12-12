@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-12.10';
+  const BUILD = '2026-12-12.11';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -548,6 +548,23 @@
   function isOffline() { return !navigator.onLine; }
 
   /* ---------------- тосты ---------------- */
+  /*
+   * Экранирование стоит здесь, а не в escapeHTML ниже, потому что тосты
+   * вызываются раньше — из загрузчика и из обработчиков событий. Правило
+   * простое: строка из данных попадает в разметку только экранированной.
+   * Ник и имя собаки приходят от других людей, и именно через них раньше
+   * проходил исполняемый HTML (аудит релиза, блокер B1).
+   */
+  function escapeHTML(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  /* Для мест, где разметка своя и нужна намеренно: сначала экранируем всё,
+     потом возвращаем небольшой белый список тегов. Так нельзя протащить
+     атрибуты и обработчики, даже если строка пришла извне. */
+  function escapeKeepBold(v) {
+    return escapeHTML(v)
+      .replace(/&lt;(\/?)(b|strong|i|em|br)&gt;/g, '<$1$2>');
+  }
   function toastIcon(kind) {
     const name = { layers: 'i-layers', ok: 'i-check', warn: 'i-warn', alert: 'i-warn', off: 'i-wifi-off', doc: 'i-doc', paw: 'i-paw', shield: 'i-shield', star: 'i-star', cloud: 'i-share', pill: 'i-pill', eyeoff: 'i-eyeoff', cross: 'i-cross', tree: 'i-tree', battery: 'i-battery', flag: 'i-flag', camera: 'i-camera', route: 'i-route', loc: 'i-pin', bell: 'i-bell', lock: 'i-lock', plus: 'i-plus', send: 'i-send' }[kind] || 'i-paw';
     return `<svg><use href="#${name}"/></svg>`;
@@ -571,7 +588,10 @@
     if (onMap) stack.classList.add('map-toasts');
     // role=status: плашку прочитает экранный диктор, но фокус она не забирает
     el.setAttribute('role', 'status');
-    el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span class="t-msg">${msg}</span>`;
+    // По умолчанию текст экранируется: в сообщения тоста попадают ники и
+    // имена собак из чужих данных. Своя разметка — только opts.html = true.
+    const safe = opts.html ? escapeKeepBold(msg) : escapeHTML(msg);
+    el.innerHTML = `<span class="t-ico">${toastIcon(opts.icon || opts.kind)}</span><span class="t-msg">${safe}</span>`;
     // кнопка действия у тоста (например, «Открыть» переписку с новым сообщением)
     if (opts.action && opts.action.run) {
       const btn = document.createElement('button');
@@ -595,7 +615,7 @@
   function hazardBanner(hz, dist) {
     const box = $('#toast-float');
     const type = D.HAZARD_TYPES[hz.type];
-    box.innerHTML = `<span class="t-ico">${toastIcon('warn')}</span><div><b>Опасность в ${Math.round(dist)} м</b>${type.label}${hz.comment ? ' · ' + hz.comment : ''}</div>`;
+    box.innerHTML = `<span class="t-ico">${toastIcon('warn')}</span><div><b>Опасность в ${Math.round(dist)} м</b>${escapeHTML(type.label)}${hz.comment ? ' · ' + escapeHTML(hz.comment) : ''}</div>`;
     box.classList.add('on');
     clearTimeout(bannerTimer);
     bannerTimer = setTimeout(() => box.classList.remove('on'), 5200);
@@ -1444,8 +1464,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       <button class="route-card" data-route="${r.id}">
         <span class="route-thumb"><canvas data-thumb="${r.id}"></canvas></span>
         <span class="route-info">
-          <b>${r.name}</b>
-          <small>${r.author} · ${dayLabel(r.savedAt)}</small>
+          <b>${escapeHTML(r.name)}</b>
+          <small>${escapeHTML(r.author)} · ${dayLabel(r.savedAt)}</small>
           <span class="route-meta">
             <span><svg><use href="#i-route"/></svg>${fmt(r.distance)} км</span>
             <span><svg><use href="#i-clock"/></svg>${dur(r.duration)}</span>
@@ -1496,7 +1516,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       <div class="route-modal-item">
         <span class="rundeck"><svg><use href="#i-route"/></svg></span>
         <div style="flex:1;min-width:0">
-          <b style="font-size:13px;font-weight:800;display:block">${r.name}</b>
+          <b style="font-size:13px;font-weight:800;display:block">${escapeHTML(r.name)}</b>
           <small style="font-size:11px;color:var(--muted);font-weight:600">${fmt(r.distance)} км · ${dur(r.duration)} · ${r.hazards} метки</small>
         </div>
         <button class="link-btn" data-show="${r.id}">На карте</button>
@@ -1533,7 +1553,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       <div><b>${fmt(km)}</b><small>км всего</small></div>
       <div><b>${dur(secs)}</b><small>всего в пути</small></div>
       <div><b>${week}</b><small>за неделю</small></div>
-      <div class="wide2"><svg><use href="#i-paw"/></svg> гул${pet.gender === 'Девочка' ? 'яла' : 'ял'} ${pet.name} · ${pet.breed}</div>` : '';
+      <div class="wide2"><svg><use href="#i-paw"/></svg> гул${pet.gender === 'Девочка' ? 'яла' : 'ял'} ${escapeHTML(pet.name)} · ${escapeHTML(pet.breed)}</div>` : '';
   }
   function renderDiary() {
     const box = $('#diary-list');
@@ -1812,8 +1832,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       } else {
         list.innerHTML = dogs.map(n => `
           <div class="dog-row${n.is_friend ? ' is-friend' : ''}">
-            <span class="dog-avatar" style="background:#3C8DFF22">${n.avatar || '🐕'}</span>
-            <div class="dog-main"><b>${n.name}${n.is_friend ? ' <em class="friend-tag">друг</em>' : ''}</b><small>${n.breed || 'Собака'} · ${n.note || 'гуляет рядом'}</small></div>
+            <span class="dog-avatar" style="background:#3C8DFF22">${escapeHTML(n.avatar || '🐕')}</span>
+            <div class="dog-main"><b>${escapeHTML(n.name)}${n.is_friend ? ' <em class="friend-tag">друг</em>' : ''}</b><small>${escapeHTML(n.breed || 'Собака')} · ${escapeHTML(n.note || 'гуляет рядом')}</small></div>
             <div class="dog-zone"><b>${zoneLabel(n.distance)}</b><small>${zoneHint(n.distance)}</small></div>
             ${n.demo_peer && !API.isDemo
               ? '<span class="demo-pill" title="Сосед из демо-набора">демо</span>'
@@ -1896,7 +1916,15 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const ava = $('#acc-avatar');
     if (ava) ava.textContent = active ? active.avatar : '🐕';
     const sel = $('#acc-pet-select');
-    sel.innerHTML = relay.pets.map(p => `<option value="${p.id}" ${active && p.id === active.id ? 'selected' : ''}>${p.avatar} ${p.name}${p.breed ? ' · ' + p.breed : ''}</option>`).join('');
+    // <option> собираем узлами, а не строкой: имя и порода приходят с сервера
+    sel.textContent = '';
+    relay.pets.forEach((p) => {
+      const opt = document.createElement('option');
+      opt.value = String(p.id);
+      opt.selected = !!(active && p.id === active.id);
+      opt.textContent = [p.avatar, p.name, p.breed ? '· ' + p.breed : ''].filter(Boolean).join(' ');
+      sel.appendChild(opt);
+    });
     sel.onchange = () => { accPetId = Number(sel.value); renderAccount(); };
     const open = !!(active && active.presence && new Date(active.presence.until) > new Date());
     $('#acc-nearby-sub').textContent = open
@@ -2820,7 +2848,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const stack = currentScreen === 'nearby' ? '#toast-stack-nearby' : '#toast-stack';
     const who = item.group_id ? (item.last && item.last.from_name ? item.last.from_name + ' · ' : '') + item.title : item.peer.name;
     toast(`<b>${escapeHTML(who)}</b>: ${escapeHTML(item.last.text)}`, {
-      icon: item.group_id ? 'group' : 'send', kind: 'ok', stack, time: 8000,
+      html: true, icon: item.group_id ? 'group' : 'send', kind: 'ok', stack, time: 8000,
       action: { label: 'Открыть', run: () => (item.group_id ? openGroupThread(item.group_id) : openThread(item.thread_id)) },
     });
   }
@@ -3114,15 +3142,14 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   });
   window.addEventListener('tail:chat', () => { if ($('#modal-chat').classList.contains('on')) loadThread(false); });
 
-  function escapeHTML(v) {
-    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  }
+  /* escapeHTML живёт рядом с toast() — см. комментарий там, почему именно
+     там: функция нужна раньше этого места файла. */
 
   /* ---------------- здоровье ---------------- */
   function petSwitchHTML() {
     return S.pets.map(pet => `<button class="pet-pill ${pet.id === S.petId ? 'active' : ''}" data-pet="${pet.id}" role="tab">
-        <i>${pet.avatar}</i>
-        <span>${pet.name}<small>${pet.walks.length ? pet.walks.length + ' ' + walksWord(pet.walks.length) : 'нет прогулок'}</small></span>
+        <i>${escapeHTML(pet.avatar)}</i>
+        <span>${escapeHTML(pet.name)}<small>${pet.walks.length ? pet.walks.length + ' ' + walksWord(pet.walks.length) : 'нет прогулок'}</small></span>
       </button>`).join('')
       + '<button class="pet-pill add" id="btn-add-pet-pill"><svg><use href="#i-plus"/></svg> Питомец</button>';
   }
@@ -3179,7 +3206,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       const icon = r.type === 'ticks' ? 'i-pill' : r.type === 'vaccine' ? 'i-syringe' : 'i-bell';
       return `<div class="reminder ${cls}">
         <span class="r-ico"><svg><use href="#${icon}"/></svg></span>
-        <div class="r-main"><b>${r.title}</b>${label}</div>
+        <div class="r-main"><b>${escapeHTML(r.title)}</b>${label}</div>
         <button class="r-done" data-done="${r.id}" aria-label="Отметить выполненным"><svg><use href="#i-check"/></svg></button>
       </div>`;
     }).join('');
@@ -3188,7 +3215,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#vaccine-list').innerHTML = S.vaccines.map(v => `
       <div class="vaccine">
         <svg><use href="#i-${v.valid ? 'check' : 'warn'}"/></svg>
-        <b>${v.name}</b>
+        <b>${escapeHTML(v.name)}</b>
         <small>${new Date(v.date).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' })}</small>
       </div>`).join('');
   }
@@ -3243,7 +3270,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   }
   $('#btn-edit-pet').addEventListener('click', openProfile);
   $('#btn-pet-note').addEventListener('click', () => {
-    toast(`<b>Только для вас.</b> ${S.pet.note}`, { icon: 'lock', time: 5200, stack: '#toast-stack-health' });
+    toast(`<b>Только для вас.</b> ${S.pet.note}`, { icon: 'lock', time: 5200, stack: '#toast-stack-health', html: true });
   });
   $('#btn-save-profile').addEventListener('click', () => {
     Object.assign(S.pet, {
@@ -3320,8 +3347,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const box = $('#pet-list');
     box.innerHTML = S.pets.map(pet => `
       <button class="pet-row ${pet.id === S.petId ? 'active' : ''}" data-pick="${pet.id}">
-        <span class="i-ava">${pet.avatar}</span>
-        <span class="i-main"><b>${pet.name}</b><small>${pet.breed} · ${pet.walks.length ? pet.walks.length + ' ' + walksWord(pet.walks.length) : 'прогулок пока нет'}</small></span>
+        <span class="i-ava">${escapeHTML(pet.avatar)}</span>
+        <span class="i-main"><b>${escapeHTML(pet.name)}</b><small>${escapeHTML(pet.breed)} · ${pet.walks.length ? pet.walks.length + ' ' + walksWord(pet.walks.length) : 'прогулок пока нет'}</small></span>
         ${pet.id === S.petId ? '<svg class="i-check"><use href="#i-check"/></svg>' : ''}
         <span class="i-edit-pet" data-edit="${pet.id}"><svg><use href="#i-edit"/></svg></span>
       </button>`).join('')
@@ -3530,8 +3557,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
       .map(x => x.t);
     $('#toxin-list').innerHTML = list.map(t => `
       <button class="toxin-card" data-tox="${t.id}">
-        <span class="t-emoji">${t.icon}</span>
-        <span class="t-main"><b>${t.name}</b><small>${t.summary}</small></span>
+        <span class="t-emoji">${escapeHTML(t.icon)}</span>
+        <span class="t-main"><b>${escapeHTML(t.name)}</b><small>${escapeHTML(t.summary)}</small></span>
         <span class="level-pill l${t.level}">${t.level === 3 ? 'смертельно' : t.level === 2 ? 'высокая' : 'умеренно'}</span>
       </button>`).join('');
     $('#toxin-empty').classList.toggle('hidden', !!list.length);
@@ -3543,11 +3570,11 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     $('#tox-group').textContent = `${t.group} · проверено ветеринаром`;
     $('#tox-name').textContent = t.icon + ' ' + t.name;
     $('#tox-body').innerHTML = `
-      <div class="tox-hero"><span>${t.icon}</span><p>${t.summary}</p></div>
+      <div class="tox-hero"><span>${escapeHTML(t.icon)}</span><p>${escapeHTML(t.summary)}</p></div>
       <h3>Симптомы</h3>
-      <div class="tox-symptoms">${t.symptoms.map(s => `<span>${s}</span>`).join('')}</div>
-      <div class="firstaid-box"><h3 style="margin-top:0">Что делать</h3><p>${t.firstAid}</p></div>
-      <div class="dose">⚠️ Опасная доза: ${t.dangerDose}</div>`;
+      <div class="tox-symptoms">${t.symptoms.map(s => `<span>${escapeHTML(s)}</span>`).join('')}</div>
+      <div class="firstaid-box"><h3 style="margin-top:0">Что делать</h3><p>${escapeHTML(t.firstAid)}</p></div>
+      <div class="dose">⚠️ Опасная доза: ${escapeHTML(t.dangerDose)}</div>`;
     openModal('modal-toxin');
   }
   $('#toxin-search').addEventListener('input', e => {
@@ -3786,12 +3813,12 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const tel = (p.phone || '').replace(/[^+\d]/g, '');
     $('#place-body').innerHTML = `
       <div class="place-rows">
-        <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${p.address}</b><small>${p.metro || (p.src === 'osm' || (p.city && p.city !== 'moscow') ? (p.cityName || cityName()) : (PLACE.district || 'район рядом'))}</small></div></div>
-        <div class="place-row"><svg><use href="#i-clock"/></svg><div><b>${p.open || 'уточняется'}</b><small>часы работы</small></div></div>
+        <div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${escapeHTML(p.address)}</b><small>${escapeHTML(p.metro || (p.src === 'osm' || (p.city && p.city !== 'moscow') ? (p.cityName || cityName()) : (PLACE.district || 'район рядом')))}</small></div></div>
+        <div class="place-row"><svg><use href="#i-clock"/></svg><div><b>${escapeHTML(p.open || 'уточняется')}</b><small>часы работы</small></div></div>
         ${p._d != null ? `<div class="place-row"><svg><use href="#i-pin"/></svg><div><b>${distLabel(p._d)}</b><small>примерно, по прямой от вас</small></div></div>` : ''}
-        ${p.phone ? `<div class="place-row"><svg><use href="#i-phone"/></svg><div><b>${p.phone}</b><small>телефон</small></div></div>` : ''}
+        ${p.phone ? `<div class="place-row"><svg><use href="#i-phone"/></svg><div><b>${escapeHTML(p.phone)}</b><small>телефон</small></div></div>` : ''}
         ${kind === 'dogpark' ? `<div class="place-row"><svg><use href="#i-shield"/></svg><div><b>${p.fenced ? 'Огороженная площадка' : 'Открытая зона'}</b><small>${p.lighting ? 'есть освещение' : 'без освещения'}${p.size ? ' · ' + p.size : ''}</small></div></div>` : ''}
-        ${p.note ? `<p class="place-note">${p.note}</p>` : ''}
+        ${p.note ? `<p class="place-note">${escapeHTML(p.note)}</p>` : ''}
         ${p.verified ? '<p class="place-verified">Проверено сообществом</p>' : ''}
       </div>`;
     const call = $('#place-call');
@@ -3818,7 +3845,7 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     box.innerHTML = list.length
       ? list.map(c => `
         <button class="city-opt${c.id === CITY.id ? ' sel' : ''}" data-city="${c.id}">
-          <b>${c.name}</b><small>${c.region || ''}</small>
+          <b>${escapeHTML(c.name)}</b><small>${escapeHTML(c.region || '')}</small>
           ${c.id === CITY.id ? '<span class="city-check">выбран</span>' : ''}
         </button>`).join('')
       : '<p class="empty-note">Такого города нет в списке. Включите геолокацию — места подтянутся вокруг вас из OpenStreetMap.</p>';

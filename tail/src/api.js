@@ -438,10 +438,27 @@ const q = {
 
 /* ---------- утилиты ---------- */
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
+/*
+ * Обёртка обработчиков.
+ *
+ * Наружу отдаём текст только для ошибок, которые мы сами создали через bad():
+ * там сообщение написано для человека. Всё остальное (500) — обезличенное
+ * «Ошибка сервера»: раньше клиент получал e.message, то есть сообщения SQLite
+ * и Node с именами таблиц и внутренних полей (аудит релиза, W3).
+ *
+ * Отдельно: тело запроса не в JSON. express.json() тогда не заполняет req.body,
+ * и обработчик падал на req.body.nick с 500 и текстом «Cannot read properties
+ * of undefined» (W2). Теперь это честный 400 без подробностей — и в том числе
+ * ответ на CSRF-форму с Content-Type: text/plain.
+ */
 const h = (fn) => (req, res) => Promise.resolve().then(() => fn(req, res)).catch((e) => {
   const status = e.status || 500;
-  if (status === 500) console.error('[tail]', e);
-  res.status(status).json({ error: e.message || 'Ошибка сервера' });
+  if (status === 500) {
+    console.error('[tail]', e);
+    res.status(500).json({ error: 'Ошибка сервера' });
+    return;
+  }
+  res.status(status).json({ error: e.message || 'Ошибка запроса' });
 });
 
 function publicPet(pet) {
@@ -601,7 +618,33 @@ function tailRouter(opts) {
   const r = express.Router();
   r.use(express.json({ limit: '32kb' }));
 
-  const ip = (req) => (req.ip || req.socket.remoteAddress || 'unknown');
+  /*
+   * IP клиента для лимитов частоты. req.ip берётся из X-Forwarded-For, и при
+   * доверии одному хопу Express верит левому концу цепочки — то есть тому,
+   * что прислал клиент. Проверено: подменой заголовка 40 попыток пароля
+   * прошли подряд, лимит не сработал ни разу (аудит релиза, блокер B3).
+   * Поэтому по умолчанию смотрим только на адрес сокета, а X-Forwarded-For
+   * учитываем лишь при явном TAIL_TRUST_FORWARDED=1, когда прокси доказанно
+   * перезаписывает заголовок своим значением.
+   */
+  const trustForwarded = process.env.TAIL_TRUST_FORWARDED === '1';
+  /*
+   * Верхний предел длины пароля. scrypt — намеренно дорогая функция, и строка
+   * в 1 МБ (тело запроса это позволяет) занимает процессор на секунды: один
+   * запрос превращается в отказ в обслуживании. 128 символов с запасом
+   * покрывают любые менеджеры паролей.
+   */
+  const PASSWORD_MAX = 128;
+  function checkPassword(value) {
+    const password = String(value == null ? '' : value);
+    if (password.length < 8) throw bad('Пароль короче 8 символов');
+    if (password.length > PASSWORD_MAX) throw bad(`Пароль длиннее ${PASSWORD_MAX} символов`);
+    return password;
+  }
+  const ip = (req) => {
+    if (trustForwarded && req.ip) return req.ip;
+    return (req.socket && req.socket.remoteAddress) || 'unknown';
+  };
 
   /* Район по координатам (обратный геокодер с кэшем в базе). */
   const geo = (opts && opts.geo === false) ? null : createGeocode(db);
@@ -718,12 +761,11 @@ function tailRouter(opts) {
     // Лимит по IP защищает от массового создания аккаунтов, но не мешает тестам.
     if (!A.rateLimit('reg:' + ip(req), 20, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
     const nick = String(req.body.nick || '').trim().toLowerCase();
-    const password = String(req.body.password || '');
+    const password = checkPassword(req.body.password);
     const pet = req.body.pet || {};
     if (!A.isValidNick(nick)) {
       throw bad('Ник: 3–20 символов, латиница, цифры, точка, дефис или подчёркивание');
     }
-    if (password.length < 8) throw bad('Пароль короче 8 символов');
     const name = A.cleanText(pet.name, 24) || 'Собака';
     if (q.ownerByNick.get(nick)) throw bad('Этот ник уже занят, придумайте другой', 409);
 
@@ -782,8 +824,7 @@ function tailRouter(opts) {
     if (!A.rateLimit('recover:' + ip(req), 10, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
     const nick = String(req.body.nick || '').trim().toLowerCase();
     const code = String(req.body.recovery_code || '');
-    const password = String(req.body.password || '');
-    if (password.length < 8) throw bad('Пароль короче 8 символов');
+    const password = checkPassword(req.body.password);
     const owner = q.ownerByNick.get(nick);
     // тот же ответ, что и при неудаче входа: не подсказываем, есть ли ник
     if (!owner || !owner.recovery_hash

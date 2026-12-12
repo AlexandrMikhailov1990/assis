@@ -339,9 +339,10 @@
       const t = row.t;
       const last = t.last;
       const when = last ? (dayLabel(new Date(last.created_at).getTime()) + ', ' + timeLabel(new Date(last.created_at).getTime())) : '';
+      // имя собаки и текст сообщения приходят от других людей — только через esc()
       return `<button class="thread-row${row.hidden ? ' is-hidden' : ''}" data-thread="${t.id}">
-        <span class="t-ava">${t.peer.avatar || '🐕'}</span>
-        <span class="t-main"><b>${t.peer.name}</b><small>${last ? (last.from_pet === t.my_pet.id ? 'Вы: ' : '') + last.text : 'новый диалог'}</small></span>
+        <span class="t-ava">${esc(t.peer.avatar || '🐕')}</span>
+        <span class="t-main"><b>${esc(t.peer.name)}</b><small>${last ? (last.from_pet === t.my_pet.id ? 'Вы: ' : '') + esc(last.text) : 'новый диалог'}</small></span>
         <span class="t-time">${when}</span>
         ${threadUnread(t) ? '<span class="t-unread" aria-label="новое сообщение"></span>' : ''}
       </button>`;
@@ -485,7 +486,7 @@
     const nick = esc(f.nick || '');
     return `<label class="group-friend${checked ? ' on' : ''}" data-gf="${f.id}">
       <input type="checkbox" data-gf-box="${f.id}"${checked ? ' checked' : ''}>
-      <span class="gf-ava">${pet.avatar || '🐕'}</span>
+      <span class="gf-ava">${esc(pet.avatar || '🐕')}</span>
       <span class="gf-main"><b>@${nick}</b><small>${pet.name ? esc(pet.name) + (pet.breed ? ' · ' + esc(pet.breed) : '') : 'друг'}</small></span>
     </label>`;
   }
