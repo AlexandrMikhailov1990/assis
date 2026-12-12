@@ -1328,6 +1328,22 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 }
 .btn-micro:active { border-color: var(--green); }
 .btn-micro.muted-act { color: var(--muted); background: #F2EFE7; }
+/* Настройка уведомлений внутри окна уведомлений: только когда пуши не включены */
+.alerts-push {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 11px; margin-bottom: 10px; border-radius: 14px;
+  background: #FFF6E5; border: 1px solid #F0DDB8;
+}
+.alerts-push .ap-ico {
+  width: 32px; height: 32px; flex: 0 0 auto; border-radius: 11px;
+  display: grid; place-items: center; background: #fff; border: 1px solid #F0DDB8;
+}
+.alerts-push .ap-ico svg { width: 17px; height: 17px; color: #8A5A12; }
+.alerts-push .ap-main { min-width: 0; flex: 1 1 auto; }
+.alerts-push b { display: block; font-size: 12.5px; font-weight: 800; color: #6F4A0E; }
+.alerts-push small { display: block; font-size: 11px; line-height: 1.4; font-weight: 600; color: #8A5A12; margin-top: 2px; }
+.alerts-push #alerts-push-turn { flex: 0 0 auto; color: #6F4A0E; background: #fff; border-color: #F0DDB8; }
+.alerts-push #alerts-push-turn:active { border-color: #8A5A12; }
 .alerts-list { display: flex; flex-direction: column; gap: 8px; }
 .alert-card {
   display: flex; gap: 10px; padding: 12px; border-radius: 16px;
