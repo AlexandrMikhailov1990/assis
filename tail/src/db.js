@@ -293,6 +293,43 @@ ensureColumn('owners', 'nick', 'TEXT');
 // старые базы: у сессий появился номер (для списка устройств) и отметка
 // последней активности. Сессии без last_seen_at считаются созданными только что.
 ensureColumn('sessions', 'last_seen_at', 'TEXT');
+
+/*
+ * Номер сессии для списка «Мои устройства».
+ *
+ * На базах, созданных до этого, sessions.token — PRIMARY KEY, id нет, а
+ * ALTER TABLE ADD COLUMN ... PRIMARY KEY SQLite не умеет. Просто `ADD COLUMN id
+ * INTEGER` без ключа даёт NULL у старых строк, и запросы `WHERE id = ?` тихо
+ * ничего не находят — список устройств выглядит пустым.
+ *
+ * Поэтому таблицу в таком случае пересобираем: переносим строки и только
+ * потом ставим AUTOINCREMENT. Сессии — это вход, потерять их нельзя: после
+ * пересборки любой токен продолжает работать (проверено тестом на старой базе).
+ * Новая схема (id в CREATE TABLE) сюда не попадает — там id уже есть.
+ */
+function ensureSessionsId() {
+  const cols = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
+  if (cols.includes('id')) return;
+  db.exec(`
+    BEGIN;
+    CREATE TABLE sessions_new (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      token        TEXT NOT NULL UNIQUE,
+      owner_id     INTEGER NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
+      created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+      last_seen_at TEXT,
+      expires_at   TEXT NOT NULL
+    );
+    INSERT INTO sessions_new (token, owner_id, created_at, last_seen_at, expires_at)
+      SELECT token, owner_id, created_at, COALESCE(last_seen_at, created_at), expires_at FROM sessions;
+    DROP TABLE sessions;
+    ALTER TABLE sessions_new RENAME TO sessions;
+    CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(owner_id);
+    COMMIT;
+  `);
+  console.log('[db] сессии пересобраны: у устройств появился номер');
+}
+ensureSessionsId();
 ensureColumn('owners', 'recovery_hash', 'TEXT');
 // профиль питомца и его здоровье переехали на сервер, чтобы данные были
 // одинаковыми на всех устройствах владельца
