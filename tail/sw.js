@@ -1,7 +1,7 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v59';
+const CACHE = 'tail-nearby-v60';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './data-ru.js', './data-regions.js', './osm-shared.js', './map.js', './api.js', './app.js',
@@ -55,22 +55,39 @@ self.addEventListener('notificationclick', event => {
   event.notification.close();
   if (event.action && event.action !== 'open') return;
   event.waitUntil((async () => {
+    const scope = new URL('./', self.location.href).href;
+    /*
+     * Куда ведёт клик. Если приложение уже открыто и мы можем передать ему
+     * сообщение — адрес не нужен. Если открываем заново — адрес должен сразу
+     * вести в нужное место, потому что после открытия сообщение передать уже
+     * некому: страница только загружается.
+     *
+     * Поэтому у личной переписки адрес — ./?open=thread&id=N (приложение
+     * откроет именно этот чат), у группы — ./?open=group&id=N, у рассылки —
+     * ./?open=alerts. Раньше у личной переписки был общий «#nearby»: клик по
+     * уведомлению о сообщении открывал приложение, но не чат.
+     */
+    let url;
+    if (data.open === 'alerts' || data.type === 'tail-broadcast') {
+      url = scope + '?open=alerts';
+    } else if (data.group_id) {
+      url = scope + '?open=group&id=' + encodeURIComponent(data.group_id);
+    } else if (data.thread_id) {
+      url = scope + '?open=thread&id=' + encodeURIComponent(data.thread_id);
+    } else {
+      url = new URL(data.url || './', self.location.href).href;
+    }
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    const url = new URL(data.url || './', self.location.href).href;
     for (const c of all) {
-      if (c.url.startsWith(new URL('./', self.location.href).href)) {
-        await c.focus();
-        try { c.postMessage({ type: 'tail-open-thread', thread_id: data.thread_id }); } catch {}
-        // клик по пушу группы: приложение откроет общий чат этой группы
-        if (data.group_id) {
-          try { c.postMessage({ type: 'tail-open-group', group_id: data.group_id }); } catch {}
-        }
-        // клик по рассылке: не только фокусируем приложение, но и открываем уведомления
-        if (data.open === 'alerts' || data.type === 'tail-broadcast') {
-          try { c.postMessage({ type: 'tail-open-alerts' }); } catch {}
-        }
-        return;
+      if (!c.url.startsWith(scope)) continue;
+      await c.focus();
+      // тот же адрес несёт всю информацию: и личный чат, и группа, и рассылка
+      try { c.postMessage({ type: 'tail-open-thread', thread_id: data.thread_id || null, group_id: data.group_id || null }); } catch {}
+      // клик по рассылке: не только фокусируем приложение, но и открываем уведомления
+      if (data.open === 'alerts' || data.type === 'tail-broadcast') {
+        try { c.postMessage({ type: 'tail-open-alerts' }); } catch {}
       }
+      return;
     }
     if (self.clients.openWindow) await self.clients.openWindow(url);
   })());
@@ -107,7 +124,7 @@ async function checkInbox() {
     await self.registration.showNotification(title, {
       body,
       tag: 'tail-msg-' + item.thread_id,
-      data: { type: 'tail-message', thread_id: item.thread_id, url: self.registration.scope + '#nearby' },
+      data: { type: 'tail-message', thread_id: item.thread_id, url: self.registration.scope + '?open=thread&id=' + encodeURIComponent(item.thread_id) },
       icon: 'assets/icon-192.png',
       badge: 'assets/icon-192.png',
       renotify: true,
@@ -137,7 +154,10 @@ self.addEventListener('push', event => {
   const isMessage = (payload.type || 'tail-message') === 'tail-message';
   // рассылка ведёт в уведомления кабинета — там её текст ждёт, пока не прочитают
   const isAlert = payload.alerts === true || payload.type === 'tail-broadcast';
-  const openUrl = payload.url || (isAlert ? './?open=alerts' : './#nearby');
+  // адрес по умолчанию ведёт в нужное место: личный чат, группа, рассылка
+  const openUrl = payload.url || (isAlert ? './?open=alerts'
+    : (payload.group_id ? './?open=group&id=' + encodeURIComponent(payload.group_id)
+      : (payload.thread_id ? './?open=thread&id=' + encodeURIComponent(payload.thread_id) : './#nearby')));
   const title = payload.title || 'Хвост Рядом';
   const options = {
     body: payload.body || 'Новое сообщение',

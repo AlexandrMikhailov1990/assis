@@ -14,7 +14,8 @@
     "test:mail": "node scripts/test-mail-reset.js",
     "test:toast": "node scripts/test-toast.js",
     "test:keyboard": "node scripts/test-keyboard-ui.js",
-    "test:hazards": "node scripts/test-hazards-ui.js"
+    "test:hazards": "node scripts/test-hazards-ui.js",
+    "test:notify": "node scripts/test-notify-click-ui.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

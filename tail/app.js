@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.25';
+  const BUILD = '2026-12-13.26';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -3598,7 +3598,9 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     }
     const title = `${item.peer.avatar || '🐕'} ${item.peer.name}`;
     const body = item.unread > 1 ? `${item.last.text} (+${item.unread - 1})` : (item.last.text || 'Новое сообщение');
-    const data = { type: 'tail-message', thread_id: item.thread_id, url: location.pathname + '#' + 'nearby', tag: 'tail-msg-' + item.thread_id };
+    // адрес ведёт в этот чат: если приложение откроется заново по клику, оно
+    // должно показать переписку, а не главный экран (?open=thread&id=N)
+    const data = { type: 'tail-message', thread_id: item.thread_id, url: location.pathname + '?open=thread&id=' + Number(item.thread_id), tag: 'tail-msg-' + item.thread_id };
     const fallback = () => { try { new Notification(title, { body, tag: data.tag }); } catch (e) {} };
     try {
       if (navigator.serviceWorker && navigator.serviceWorker.ready) {
@@ -5145,6 +5147,24 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     const joinToken = new URLSearchParams(location.search).get('join');
     if (joinToken) waitForOwner().then(() => openInvite(joinToken));
     const openParam = new URLSearchParams(location.search).get('open');
+    /*
+     * ?open=thread&id=N — клик по уведомлению о сообщении в личной переписке.
+     *
+     * Service worker, когда приложение было закрыто, открывает именно этот
+     * адрес. Раньше такого параметра не было: клик открывал приложение, но не
+     * чат. Параметры из адреса убираем — обновление страницы не должно снова
+     * распахивать окно чата.
+     */
+    if (openParam === 'thread') {
+      const tid = Number(new URLSearchParams(location.search).get('id'));
+      try {
+        const clean = new URL(location.href);
+        clean.searchParams.delete('open');
+        clean.searchParams.delete('id');
+        history.replaceState(null, '', clean.pathname + (clean.search ? clean.search : '') + clean.hash);
+      } catch (e) {}
+      if (tid) openThreadFromNotice(tid, 0);
+    }
     if (openParam === 'group') {
       const gid = Number(new URLSearchParams(location.search).get('id'));
       try {
@@ -5270,12 +5290,45 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
 
   function SERVICE_USER() { return { lat: USER.lat, lng: USER.lng }; }
 
+  /*
+   * Открыть чат по клику на уведомление.
+   *
+   * Уведомление о новом сообщении должно вести в этот самый чат, а не просто
+   * «куда-нибудь в приложение». Путь один для всех случаев: страница уже
+   * открыта (service worker присылает сообщение) или приложение открывается
+   * заново (service worker открывает ./?open=thread&id=N).
+   *
+   * Ждём ответа «кто мы»: до него список диалогов пуст, а окно чата открылось
+   * бы человеку, который ещё не вошёл. Если владельца нет — чат не открываем,
+   * но и не молчим: подсказываем, что нужно войти.
+   */
+  function openThreadFromNotice(threadId, groupId) {
+    const id = Number(threadId) || 0;
+    const gid = Number(groupId) || 0;
+    if (!id && !gid) return;
+    waitForOwner(3500).then(owner => {
+      if (!owner) {
+        toast('Войдите в аккаунт, чтобы открыть переписку', { icon: 'lock', kind: 'warn' });
+        return;
+      }
+      if (gid) { openGroupThread(gid); return; }
+      openThread(id);
+      /*
+       * Окно чата открылось раньше, чем пришёл список переписок, — тогда в
+       * шапке было бы «Бублик» (своя собака) вместо собеседника. Догоняем:
+       * как только список появился, шапка и лента перерисовываются из него.
+       */
+      const t = (relay.threads || []).find(x => Number(x.id) === id);
+      if (t && t.peer) chatModule().openThread(id);
+    });
+  }
+
   // клик по уведомлению из service worker: открыть нужный диалог
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.addEventListener('message', e => {
       const d = e.data || {};
-      if (d.type === 'tail-open-thread' && d.thread_id && relay.owner) {
-        setTimeout(() => openThread(Number(d.thread_id)), 120);
+      if (d.type === 'tail-open-thread') {
+        setTimeout(() => openThreadFromNotice(d.thread_id, d.group_id), 120);
       }
       // сервер прислал пуш: обновляем значки/список, не мешая человеку
       if (d.type === 'tail-push') { pollInbox(true); fetchAlerts(); }
@@ -5323,6 +5376,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
     // опасности: окно карточки, набор точек и загрузка общих меток — для тестов
     // и для случаев, когда их нужно открыть из другого модуля
     openHazardDetail, openHazardList, openHazardModal, liveHazards, loadHazards, syncMap, flushQueue, S,
+    // клик по уведомлению: открыть конкретный чат (нужно тестам и sw-сообщению)
+    openThreadFromNotice,
     // координаты, от которых считается «вокруг меня»: нужны тестам и фиксам
     get user() { return USER; },
     // «Позвать друзей»: одно окно для кабинета и пустого списка переписок
