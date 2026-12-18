@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.26';
+  const BUILD = '2026-12-13.27';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -5348,12 +5348,31 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', async () => {
       try {
+        /*
+         * Был ли service worker ещё до этой загрузки. При ПЕРВОЙ установке
+         * controllerchange сработает тоже (claim забирает страницу), но тогда
+         * страница только что загрузилась со свежих файлов — перезагрузка не
+         * нужна и вредна: на медленной сети установка догоняла человека, когда
+         * он заполнял форму, и обрывала его запрос (жалоба «не могу
+         * зарегистрироваться»).
+         */
+        const hadController = !!navigator.serviceWorker.controller;
         const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
         reg.update().catch(() => {});
         navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (!hadController) return; // первая установка: страница и так свежая
           if (window.__swReloading) return;
+          /*
+           * Не срываем то, чем занят человек: открытая модалка (вход,
+           * регистрация, чат) или положенный на что-то фокус. Версия
+           * догонит при следующем запуске — это лучше потерянного ответа
+           * от сервера. Раньше здесь была безусловная перезагрузка.
+           */
+          const focus = document.activeElement;
+          const busy = document.querySelector('.modal.on') || (focus && focus !== document.body);
+          if (busy) return;
           window.__swReloading = true;
-          // новый SW взял управление — показываем актуальную версию
+          // новый SW взял управление — показываем актуальную версию (раз за сессию)
           if (!sessionStorage.getItem('tail-sw-reloaded')) {
             sessionStorage.setItem('tail-sw-reloaded', '1');
             location.reload();

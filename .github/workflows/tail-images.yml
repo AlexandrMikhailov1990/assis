@@ -66,6 +66,9 @@ jobs:
       # клик по уведомлению о сообщении должен открывать именно этот чат, а не
       # просто приложение: раньше service worker вёл на общий экран «Рядом»
       - run: node scripts/test-notify-click-ui.js
+      # жалоба «долгая загрузка + не регистрируются»: gzip, кэш статики,
+      # квоты регистрации и перезагрузка service worker не срывают форму
+      - run: node scripts/test-load-speed.js
       - name: Собрать отдельный образ
         run: docker build -t tail-nearby:test .
       # Dockerfile копирует интерфейс поимённым списком: забытый файл не ломает

@@ -802,6 +802,16 @@ function tailRouter(opts) {
    */
   const trustForwarded = process.env.TAIL_TRUST_FORWARDED === '1';
   /*
+   * Потолки лимитов (см. README, «IP для лимитов»): по умолчанию 20 регистраций
+   * в час и 20 попыток входа за 15 минут на один ключ. Если ключ общий (лимиты
+   * считают по адресу прокси — TAIL_TRUST_FORWARDED не включён), этих 20 на весь
+   * сайт хватает на пару десятков минут активности, и остальные получают
+   * «Слишком много попыток». Задайте переменные выше, чтобы поднять потолки,
+   * не пересобирая приложение.
+   */
+  const REG_PER_HOUR = Math.max(1, Number(process.env.TAIL_RATE_REG_PER_HOUR) || 20);
+  const LOGIN_PER_15MIN = Math.max(1, Number(process.env.TAIL_RATE_LOGIN_PER_15MIN) || 20);
+  /*
    * Верхний предел длины пароля. scrypt — намеренно дорогая функция, и строка
    * в 1 МБ (тело запроса это позволяет) занимает процессор на секунды: один
    * запрос превращается в отказ в обслуживании. 128 символов с запасом
@@ -952,9 +962,23 @@ function tailRouter(opts) {
   applyAdminSetup();
 
   r.post('/auth/register', h((req, res) => {
-    // 20 регистраций в час с одного адреса: хватает семье и гостям с одного Wi-Fi.
-    // Лимит по IP защищает от массового создания аккаунтов, но не мешает тестам.
-    if (!A.rateLimit('reg:' + ip(req), 20, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
+    /*
+     * Два лимита вместо одного — и это чинит жалобу «не могу зарегистрироваться».
+     *
+     * Раньше любая попыта (включая опечатку в нике, короткий пароль или занятый
+     * ник) сгорала в квоте 20/час. За общим адресом прокси (TAIL_TRUST_FORWARDED
+     * не включён — см. README) эта квота была общей на весь сайт: пара десятков
+     * попыток в час от всех посетителей — и остальные получают 429.
+     *
+     * Теперь:
+     *   1. reg-any — защита от потока и перебора: все попытки подряд, щедро
+     *      (100/час), дорогие операции (scrypt, запись) она не пропускает;
+     *   2. проверки формы: неверный ник/пароль/занятый ник — это ответ человеку,
+     *      а не создание аккаунта, квоту регистрации они не едят;
+     *   3. reg — квота собственно создания: столько аккаунтов в час и позволяет
+     *      ключ (по умолчанию 20, TAIL_RATE_REG_PER_HOUR).
+     */
+    if (!A.rateLimit('reg-any:' + ip(req), 100, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
     const nick = String(req.body.nick || '').trim().toLowerCase();
     const password = checkPassword(req.body.password);
     const pet = req.body.pet || {};
@@ -963,6 +987,8 @@ function tailRouter(opts) {
     }
     const name = A.cleanText(pet.name, 24) || 'Собака';
     if (q.ownerByNick.get(nick)) throw bad('Этот ник уже занят, придумайте другой', 409);
+    // Квота создания — только здесь: дошли до создания, значит попытка настоящая.
+    if (!A.rateLimit('reg:' + ip(req), REG_PER_HOUR, 3600e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
 
     const recoveryCode = A.newRecoveryCode();
     const ownerId = Number(q.createOwner.run(
@@ -995,7 +1021,7 @@ function tailRouter(opts) {
   /* Вход по нику. */
   r.post('/auth/login', h((req, res) => {
     const nick = String(req.body.nick || '').trim().toLowerCase();
-    if (!A.rateLimit('login:' + ip(req), 20, 15 * 60e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
+    if (!A.rateLimit('login:' + ip(req), LOGIN_PER_15MIN, 15 * 60e3)) throw bad('Слишком много попыток, попробуйте позже', 429);
     const owner = q.ownerByNick.get(nick);
     // намеренно одинаковый ответ: не подсказываем, существует ли такой ник
     if (!owner || !A.verifyPassword(req.body.password, owner.password_hash)) {
