@@ -1,7 +1,7 @@
 /* Офлайн-кэш приложения «Хвост Рядом».
    Важно: HTML и JS/CSS всегда берём из сети (иначе после обновления у пользователя
    остаётся старая версия). Из кэша отдаём только шрифты и иконки — их можно кэшировать. */
-const CACHE = 'tail-nearby-v60';
+const CACHE = 'tail-nearby-v61';
 const VERSION = CACHE.replace('tail-nearby-', '');
 const ASSETS = [
   './', './index.html', './styles.css', './data.js', './data-ru.js', './data-regions.js', './osm-shared.js', './map.js', './api.js', './app.js',
@@ -18,9 +18,15 @@ self.addEventListener('activate', event => {
     const keys = await caches.keys();
     await Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)));
     await self.clients.claim();
-    // если у пользователя открыта старая (сломанная) версия — перезагрузить её автоматически
-    const clients = await self.clients.matchAll({ type: 'window' });
-    clients.forEach(c => { try { c.navigate(c.url); } catch {} });
+    /*
+     * Клиентов отсюда больше НЕ перезагружаем. Раньше здесь стояла
+     * принудительная навигация окон «за старую сломанную версию» — и на медленной сети
+     * установка как раз догоняла человека, когда он заполнял форму входа или
+     * регистрации: страница перезагрывалась, запрос обрывался, ответ терялся
+     * (аккаунт создавался, а код восстановления человек уже не видел).
+     * Обновлением версии теперь занимается сама страница — в app.js, на
+     * controllerchange: там видно, чем занят человек, и форма не срывается.
+     */
   })());
 });
 

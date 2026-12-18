@@ -19,6 +19,7 @@ const express = require('express');
 const { tailRouter } = require('./api');
 const health = require('./health');
 const { mountLegal } = require('./legal');
+const { compressText } = require('./compress');
 const { db: tailDb } = require('./db');
 
 const app = express();
@@ -76,6 +77,14 @@ app.use((req, res, next) => {
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
   next();
 });
+
+/*
+ * Сжатие ответов: первый экран приложения — ~965 КБ текста, и без gzip
+ * он ехал на медленном мобильном интернете целиком (жалоба «долгая
+ * загрузка»). Правила — в src/compress.js: только текст, только 200,
+ * всегда Vary: Accept-Encoding.
+ */
+app.use(compressText);
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -211,10 +220,26 @@ app.use((req, res, next) => {
 app.use(express.static(root, {
   setHeaders: (res, filePath) => {
     res.setHeader('Service-Worker-Allowed', '/');
-    // Страницы не кэшируем: раньше /admin.html отдавал index.html, и этот
-    // ответ успевал осесть в кэше браузера/прокси. После исправления старый
-    // «карта вместо панели» прилетал именно из кэша.
-    if (/\.html$/i.test(filePath)) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    /*
+     * Свежесть против скорости.
+     *
+     * Страницы и сам service worker не кэшируем: раньше /admin.html отдавал
+     * index.html, и этот ответ успевал осесть в кэше — старый «карта вместо
+     * панели» прилетал именно оттуда. sw.js всегда читается из сети
+     * (register с updateViaCache: 'none'), поэтому версия обновляется сразу.
+     *
+     * Остальное отдаём с запасом свежести: service worker и так перепроверяет
+     * код в сети при каждом запуске (fetch с cache: 'no-cache' → 304 при
+     * неизменном файле), а установка кэша service worker перестаёт качать
+     * те же файлы второй раз. Сроки консервативные: файлы не версионированы,
+     * поэтому часами не кэшируем ничего, кроме шрифтов и картинок — они
+     * меняются только вместе с редизайном.
+     */
+    if (/\.html$/i.test(filePath)) { res.setHeader('Cache-Control', 'no-cache, must-revalidate'); return; }
+    if (/[\\/]sw\.js$/.test(filePath)) { res.setHeader('Cache-Control', 'no-cache, must-revalidate'); return; }
+    if (/\.(woff2?|ttf|otf)$/i.test(filePath)) { res.setHeader('Cache-Control', 'public, max-age=604800'); return; }
+    if (/\.(png|jpe?g|gif|svg|webp|ico)$/i.test(filePath)) { res.setHeader('Cache-Control', 'public, max-age=86400'); return; }
+    if (/\.(js|css|webmanifest|json)$/i.test(filePath)) { res.setHeader('Cache-Control', 'public, max-age=600'); return; }
   },
   extensions: ['html'],
 }));
@@ -247,6 +272,18 @@ app.listen(port, host, () => {
   }
   if (process.env.TAIL_SECURE_COOKIE === '1' && process.env.NODE_ENV !== 'production') {
     console.warn('TAIL_SECURE_COOKIE=1 при NODE_ENV != production: cookie Secure не будет выставлена по http');
+  }
+  /*
+   * Лимиты частоты (регистрация, вход) считают по адресу клиента. За прокси
+   * без TAIL_TRUST_FORWARDED это адрес прокси — ОДИН на всех посетителей, и
+   * квота 20 регистраций в час кончается за пару десятков минут (жалоба
+   * «не могу зарегистрироваться»). Строку видно в логе хостинга, чтобы
+   * режим не приходилось восстанавливать по памяти.
+   */
+  const byForwarded = process.env.TAIL_TRUST_FORWARDED === '1';
+  console.log(`Лимиты частоты: по ${byForwarded ? 'X-Forwarded-For (реальный IP клиента)' : 'адресу соединения (за прокси — общий на всех)'}`);
+  if (!byForwarded && Number(process.env.TRUST_PROXY_HOPS ?? 1) > 0 && process.env.NODE_ENV === 'production') {
+    console.warn('⚠️  Все посетители делят один лимит попыток. Если прокси перезаписывает X-Forwarded-For, задайте TAIL_TRUST_FORWARDED=1 (README, «IP для лимитов») — и лимиты пойдут по реальным IP.');
   }
   startBackups(dbFile);
   // Состояние почты видно одной строкой в логе: без этого «забыл пароль» молча
