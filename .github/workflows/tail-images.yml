@@ -69,6 +69,9 @@ jobs:
       # жалоба «долгая загрузка + не регистрируются»: gzip, кэш статики,
       # квоты регистрации и перезагрузка service worker не срывают форму
       - run: node scripts/test-load-speed.js
+      # кнопка «Написать»: раньше падала с Can't find variable: accPetId —
+      # переменная живёт в app.js, а функция переехала в js/chat.js
+      - run: node scripts/test-start-chat-ui.js
       - name: Собрать отдельный образ
         run: docker build -t tail-nearby:test .
       # Dockerfile копирует интерфейс поимённым списком: забытый файл не ломает
