@@ -396,10 +396,21 @@
   /** Начать диалог с соседом: создаёт (или переиспользует) переписку и открывает чат. */
   function startChatWith(peerPetId) {
     if (!relay().owner) { openAccount(); return; }
-    if (!accPetId) { toast('Сначала выберите питомца в аккаунте', { icon: 'warn', kind: 'warn' }); openAccount(); return; }
-    api().startThread(accPetId, peerPetId)
+    /*
+     * Свой питомец — отправитель письма. Переменная accPetId живёт внутри
+     * app.js (закрытая область модуля) и отсюда не видна: раньше здесь стояла
+     * прямая ссылка, и у вошедшего человека клик «Написать» падал с
+     * «Can't find variable: accPetId» — чат не открывался вовсе (у
+     * незалогиненного человека код не доходил до строки и ошибки не было,
+     * поэтому это долго не замечали). Приложение отдаёт готовое значение
+     * через TailApp.currentAccPetId() — с теми же запасными вариантами,
+     * что и в профиле.
+     */
+    const myPetId = typeof T().currentAccPetId === 'function' ? T().currentAccPetId() : null;
+    if (!myPetId) { toast('Сначала выберите питомца в аккаунте', 'warn'); openAccount(); return; }
+    api().startThread(myPetId, peerPetId)
       .then(res => { openThread(res.thread.id); fetchThreads(); })
-      .catch(err => toast(err.message || 'Не удалось начать переписку', { icon: 'warn', kind: 'warn', stack: '#toast-stack-nearby' }));
+      .catch(err => toast(err.message || 'Не удалось начать переписку', 'warn'));
   }
 
   /** Клик по метке соседа: если рядом один питомец сервера — открываем диалог с ним. */

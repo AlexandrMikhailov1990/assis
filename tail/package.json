@@ -16,7 +16,8 @@
     "test:keyboard": "node scripts/test-keyboard-ui.js",
     "test:hazards": "node scripts/test-hazards-ui.js",
     "test:notify": "node scripts/test-notify-click-ui.js",
-    "test:load": "node scripts/test-load-speed.js"
+    "test:load": "node scripts/test-load-speed.js",
+    "test:start-chat": "node scripts/test-start-chat-ui.js"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

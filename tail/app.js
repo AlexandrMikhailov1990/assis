@@ -17,7 +17,7 @@
   const M = window.TailMap;
   const KEY = 'tail-nearby-v1';
   const HOUR = 3600e3, DAY = 86400e3;
-  const BUILD = '2026-12-13.27';
+  const BUILD = '2026-12-13.28';
 
   /* ---------------- Россия: города и точка отсчёта ----------------
    * Раньше без геолокации приложение считало всё от «демо-района» в
@@ -5386,6 +5386,8 @@ walkMap.layers.places = true; walkMap.layers.vets = true;
   window.TailApp = {
     openSettings, openMe,
     S, map, walkMap, nearbyMap, syncMap, goto, toast, relay, API,
+    // текущий питомец аккаунта: им пользуется js/chat.js (своя область видимости у модулей)
+    currentAccPetId,
     openAccount, openChatPanel, openThreads, openThread, openGroupThread, openGroupNew, openGroupMembers, openInvite, startChatWith, fetchNearby, fetchThreads, refreshAccountMe, renderNearby,
     // модалки и экраны
     openModal, closeModal, closeAllModals, get screen() { return currentScreen; },
